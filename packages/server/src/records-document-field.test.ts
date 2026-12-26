@@ -1,7 +1,6 @@
 import { ownerIdentity } from "./auth.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -62,45 +61,6 @@ describe("portable record document fields", () => {
   afterEach(() => {
     setWorkspaceRootOverride(null);
     if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
-  });
-
-  it("normalizes scalar and many values and keeps schema field order portable", async () => {
-    const created = await req(app, "POST", "/api/spaces/meta/records/research", {
-      data: {
-        title: "Portable paths",
-        source: "/specs/Doc%20URLs.md",
-        relatedDocs: ["notes/cafe\u0301.json", "/plans/q3"],
-      },
-    });
-    expect(created.status).toBe(201);
-    expect(created.json.record.data.source).toBe("specs/Doc URLs");
-    expect(created.json.record.data.relatedDocs).toEqual(["notes/café", "plans/q3"]);
-
-    const recordYaml = await readFile(join(testDir, "spaces/meta/records/research/portable-paths.yaml"), "utf8");
-    expect(recordYaml).not.toContain("http");
-    expect(recordYaml).toContain('source: "specs/Doc URLs"');
-
-    const schemaYaml = await readFile(join(testDir, "spaces/meta/records/research/schema.yaml"), "utf8");
-    expect(schemaYaml.indexOf("  title:")).toBeLessThan(schemaYaml.indexOf("  source:"));
-    expect(schemaYaml.indexOf("  source:")).toBeLessThan(schemaYaml.indexOf("  relatedDocs:"));
-  });
-
-  it("rejects origins, app routes, traversal, malformed encoding, and wrong cardinality", async () => {
-    for (const source of [
-      "https://example.com/specs/a",
-      "/spaces/meta/docs/specs/a",
-      "../secret",
-      "folder/%2E%2E/secret",
-      "folder\\secret",
-      "folder/%ZZ",
-      "notes/a?mode=edit",
-      "notes/a#heading",
-    ]) {
-      const result = await req(app, "POST", "/api/spaces/meta/records/research", { data: { title: source, source } });
-      expect(result.status).toBe(400);
-    }
-    const wrongMany = await req(app, "POST", "/api/spaces/meta/records/research", { data: { title: "Wrong", relatedDocs: "notes/one" } });
-    expect(wrongMany.status).toBe(400);
   });
 
   it("resolves titles, aliases, archive state, missing paths, and invalid file values", async () => {

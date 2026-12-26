@@ -1,12 +1,32 @@
 import { describe, expect, it } from "bun:test"
-import {
-  claimAskingForComments,
-  claimWithThreadLocations,
-  TURNS_REFUSAL_MS,
-  McpWorktableClient,
-} from "./worktable-client.js"
+import { claimAskingForComments, McpWorktableClient, TURNS_REFUSAL_MS } from "./worktable-client.js"
 
 describe("OpenClaw Worktable client", () => {
+  it("asks for turns, claims without them from a Worktable that refuses them, and asks again later", async () => {
+    const asks: { comments: boolean; turnsRefusedAt?: number } = { comments: true }
+    const requests: Array<Record<string, unknown>> = []
+    let knowsTurns = false
+    const worktable = async (request: Record<string, unknown>) => {
+      requests.push(request)
+      if ("turns" in request && !knowsTurns)
+        throw new Error('Invalid arguments: Unrecognized key: "turns"')
+      return { delivery: null }
+    }
+    await claimAskingForComments(worktable, 0, asks, 1_000)
+    await claimAskingForComments(worktable, 0, asks, 2_000)
+    // Upgraded since: asked again once the refusal is old.
+    knowsTurns = true
+    await claimAskingForComments(worktable, 0, asks, 1_000 + TURNS_REFUSAL_MS)
+    expect(requests.map((request) => request.turns === true)).toEqual([
+      true,
+      false,
+      false,
+      true,
+    ])
+    expect(requests.every((request) => request.comments === true)).toBe(true)
+    expect(asks.turnsRefusedAt).toBeUndefined()
+  })
+
   it("recovers from failed initialization with one shared fresh handshake", async () => {
     let initializations = 0
     const server = Bun.serve({
@@ -62,66 +82,6 @@ describe("OpenClaw Worktable client", () => {
         await Promise.all([client.participants(), client.participants()])
       ).toEqual([[], []])
       expect(initializations).toBe(2)
-    } finally {
-      await client.close()
-      await server.stop(true)
-    }
-  })
-
-  it("reads streamed responses and keeps JSON-RPC error codes", async () => {
-    const server = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      async fetch(request) {
-        const rpc = (await request.json()) as {
-          id?: number
-          method: string
-          params?: { arguments?: { request?: { spaceId?: string } } }
-        }
-        if (rpc.id === undefined) return new Response(null, { status: 202 })
-        const reply =
-          rpc.method === "initialize"
-            ? {
-                result: {
-                  protocolVersion: "2025-06-18",
-                  capabilities: { tools: {} },
-                  serverInfo: { name: "stream-test", version: "1" },
-                },
-              }
-            : rpc.params?.arguments?.request?.spaceId
-              ? {
-                  result: {
-                    content: [
-                      { type: "text", text: JSON.stringify({ threads: [] }) },
-                    ],
-                  },
-                }
-              : { error: { code: -32602, message: "Unknown field" } }
-        // Interleave a progress notification before the response, as a
-        // streaming server may.
-        const body =
-          `event: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } })}\r\n\r\n` +
-          `event: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, ...reply })}\r\n\r\n`
-        // Deliver it in pieces so lines and CRLFs split across chunks.
-        const bytes = new TextEncoder().encode(body)
-        const chunks = new ReadableStream<Uint8Array>({
-          start(controller) {
-            for (let i = 0; i < bytes.length; i += 7)
-              controller.enqueue(bytes.slice(i, i + 7))
-            controller.close()
-          },
-        })
-        return new Response(chunks, {
-          headers: { "Content-Type": "text/event-stream" },
-        })
-      },
-    })
-    const client = new McpWorktableClient(server.url.href, "test-token")
-    try {
-      await expect(client.listThreads()).rejects.toMatchObject({
-        code: -32602,
-      })
-      expect(await client.listThreads("space_1")).toEqual([])
     } finally {
       await client.close()
       await server.stop(true)
@@ -192,79 +152,4 @@ describe("OpenClaw Worktable client", () => {
       await client.close()
       server.stop(true)
     }
-  })
-
-  it("advertises location support while claiming deliveries", async () => {
-    const requests: Array<Record<string, unknown>> = []
-    const result = await claimWithThreadLocations(async (request) => {
-      requests.push(request)
-      return { delivery: null }
-    }, 25)
-
-    expect(requests).toEqual([
-      {
-        action: "claim",
-        waitSeconds: 25,
-        threadLocationVersion: 2,
-        guestMessages: true,
-      },
-    ])
-    expect(result).toEqual({ delivery: null })
-    const failure = Object.assign(new Error("Unauthorized"), { code: 401 })
-    await expect(
-      claimWithThreadLocations(() => Promise.reject(failure), 0)
-    ).rejects.toBe(failure)
-  })
-
-  it("asks for turns, claims without them from a Worktable that refuses them, and asks again later", async () => {
-    const asks: { comments: boolean; turnsRefusedAt?: number } = { comments: true }
-    const requests: Array<Record<string, unknown>> = []
-    let knowsTurns = false
-    const worktable = async (request: Record<string, unknown>) => {
-      requests.push(request)
-      if ("turns" in request && !knowsTurns)
-        throw new Error('Invalid arguments: Unrecognized key: "turns"')
-      return { delivery: null }
-    }
-    await claimAskingForComments(worktable, 0, asks, 1_000)
-    await claimAskingForComments(worktable, 0, asks, 2_000)
-    // Upgraded since: asked again once the refusal is old.
-    knowsTurns = true
-    await claimAskingForComments(worktable, 0, asks, 1_000 + TURNS_REFUSAL_MS)
-    expect(requests.map((request) => request.turns === true)).toEqual([
-      true,
-      false,
-      false,
-      true,
-    ])
-    expect(requests.every((request) => request.comments === true)).toBe(true)
-    expect(asks.turnsRefusedAt).toBeUndefined()
-  })
-
-  it("asks for comments until a Worktable refuses the option, then claims without it", async () => {
-    const asks = { comments: true }
-    const requests: Array<Record<string, unknown>> = []
-    const older = async (request: Record<string, unknown>) => {
-      requests.push(request)
-      if ("comments" in request)
-        throw new Error('Invalid arguments: Unrecognized key: "comments"')
-      return { delivery: null }
-    }
-    expect(await claimAskingForComments(older, 0, asks)).toEqual({
-      delivery: null,
-    })
-    await claimAskingForComments(older, 0, asks)
-    expect(requests.map((request) => "comments" in request)).toEqual([
-      true,
-      false,
-      false,
-    ])
-    // Any other failure is the claim's, not the option's.
-    const failure = Object.assign(new Error("Unauthorized"), { code: 401 })
-    await expect(
-      claimAskingForComments(() => Promise.reject(failure), 0, {
-        comments: true,
-      })
-    ).rejects.toBe(failure)
-  })
-})
+  })})

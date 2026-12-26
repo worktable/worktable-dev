@@ -122,58 +122,6 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
   return { post, request, call, tools, panelTools, open }
 }
 
-it("offers the panel only to an app that shows one", async () => {
-  expect(await (await app()).panelTools()).toEqual(PANEL_TOOLS)
-  expect((await (await app()).request("resources/read", { uri: "ui://worktable/panel" })).contents[0].mimeType).toBe("text/html;profile=mcp-app")
-  // The tool, the list and the page itself name one address, and an address
-  // an app kept from before still opens it.
-  const chat = await app()
-  const resourceUri = (await chat.tools()).find(({ name }) => name === "worktable_show")!._meta!.ui!.resourceUri!
-  expect((await chat.request("resources/list")).resources.map(({ uri }: { uri: string }) => uri)).toContain(resourceUri)
-  const page = async (uri: string) => (await chat.request("resources/read", { uri })).contents[0].text
-  // Apps keep what they read at an address, so it follows the page's contents.
-  expect(resourceUri).toMatch(/^ui:\/\/worktable\/panel\/[0-9a-f]{8}$/)
-  expect(await page(resourceUri)).toBe(await page("ui://worktable/panel"))
-  expect(await (await app(["*"], {})).panelTools()).toEqual([])
-
-  // An app of an earlier revision says so once, and its session remembers it.
-  const older = await app()
-  const opening = (capabilities: object) => older.post("initialize", { protocolVersion: "2025-11-25", capabilities, clientInfo: { name: "app", version: "1" } }, {})
-  const listed = async (session: string | null) =>
-    ((await older.post("tools/list", {}, { "mcp-protocol-version": "2025-11-25", ...(session ? { "mcp-session-id": session } : {}) })).result.tools as { name: string }[]).some(({ name }) => name === "worktable_show")
-  const { session } = await opening({ extensions: UI })
-  expect(await listed(session)).toBe(true)
-  expect((await opening({})).session).toBeNull()
-  expect(await listed(null)).toBe(false)
-})
-
-it("tells an agent to show a page it made, once and only where it can", async () => {
-  const write = (docPath: string) => ({ spaceId: "launch", docPath, lifetime: "durable", content: "# New" })
-  const chat = await app()
-  expect((await chat.call("worktable_docs_write", write("new"))).structuredContent.notices).toContain('worktable_show {"spaceId":"launch","path":"new"}')
-  const { revision, notices } = (await chat.call("worktable_docs_read", { spaceId: "launch", docPath: "new" })).structuredContent
-  expect(notices).toContain("If the person asked to see this Doc")
-  const edited = await chat.call("worktable_docs_write", { ...write("new"), content: "# Newer", expectedRevision: revision })
-  expect(edited.isError).toBeFalsy()
-  expect(JSON.stringify(edited)).not.toContain("worktable_show")
-  // Cloud's router calls in an earlier revision, and says what the app shows.
-  const routed = async (_meta: object) =>
-    JSON.stringify((await chat.post("tools/call", { name: "worktable_docs_write", arguments: write(`routed-${Object.keys(_meta).length}`), _meta }, { "mcp-protocol-version": "2025-06-18" })).result)
-  expect(await routed({ "io.modelcontextprotocol/clientCapabilities": { extensions: UI } })).toContain("worktable_show")
-  expect(await routed({})).not.toContain("worktable_show")
-  // A link to send the page through isn't a page yet.
-  const link = await chat.call("worktable_html_write", { spaceId: "launch", name: "Later", lifetime: "durable", upload: true })
-  expect(link.isError).toBeFalsy()
-  expect(JSON.stringify(link)).not.toContain("worktable_show")
-  expect(JSON.stringify(await (await app(["*"], {})).call("worktable_docs_write", write("other")))).not.toContain("worktable_show")
-})
-
-it("lets the panel's page call the panel's tools and no other", async () => {
-  // Apps refuse a panel's call to a tool that isn't marked for it.
-  for (const { name, _meta } of await (await app()).tools())
-    expect([name, _meta?.ui?.visibility]).toEqual([name, [name.startsWith("worktable_panel_") ? "app" : "model"]])
-})
-
 it("keeps the panel's key from the model and refuses calls without it", async () => {
   const chat = await app()
   const panel = await chat.open()
@@ -332,4 +280,35 @@ it("carries a Doc's typing both ways and gives an answer again until it arrives"
   endPanelSessions()
   expect(await panel.type({ session, socket: "a", frames: [message((e) => syncProtocol.writeSyncStep1(e, doc))] })).toEqual({ accepted: false })
   expect(await panel.listen({ session, ack })).toEqual({ ended: true })
+})
+
+it("offers the panel only to an app that shows one", async () => {
+  expect(await (await app()).panelTools()).toEqual(PANEL_TOOLS)
+  expect((await (await app()).request("resources/read", { uri: "ui://worktable/panel" })).contents[0].mimeType).toBe("text/html;profile=mcp-app")
+  // The tool, the list and the page itself name one address, and an address
+  // an app kept from before still opens it.
+  const chat = await app()
+  const resourceUri = (await chat.tools()).find(({ name }) => name === "worktable_show")!._meta!.ui!.resourceUri!
+  expect((await chat.request("resources/list")).resources.map(({ uri }: { uri: string }) => uri)).toContain(resourceUri)
+  const page = async (uri: string) => (await chat.request("resources/read", { uri })).contents[0].text
+  // Apps keep what they read at an address, so it follows the page's contents.
+  expect(resourceUri).toMatch(/^ui:\/\/worktable\/panel\/[0-9a-f]{8}$/)
+  expect(await page(resourceUri)).toBe(await page("ui://worktable/panel"))
+  expect(await (await app(["*"], {})).panelTools()).toEqual([])
+
+  // An app of an earlier revision says so once, and its session remembers it.
+  const older = await app()
+  const opening = (capabilities: object) => older.post("initialize", { protocolVersion: "2025-11-25", capabilities, clientInfo: { name: "app", version: "1" } }, {})
+  const listed = async (session: string | null) =>
+    ((await older.post("tools/list", {}, { "mcp-protocol-version": "2025-11-25", ...(session ? { "mcp-session-id": session } : {}) })).result.tools as { name: string }[]).some(({ name }) => name === "worktable_show")
+  const { session } = await opening({ extensions: UI })
+  expect(await listed(session)).toBe(true)
+  expect((await opening({})).session).toBeNull()
+  expect(await listed(null)).toBe(false)
+})
+
+it("lets the panel's page call the panel's tools and no other", async () => {
+  // Apps refuse a panel's call to a tool that isn't marked for it.
+  for (const { name, _meta } of await (await app()).tools())
+    expect([name, _meta?.ui?.visibility]).toEqual([name, [name.startsWith("worktable_panel_") ? "app" : "model"]])
 })

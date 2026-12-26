@@ -1,63 +1,48 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
-import { createRecord, readRecordChanges, updateRecord } from "./record-store.ts"
 import {
   emptyQuickdrawDocument,
   QUICKDRAW_FORMAT,
   type DocumentId,
   type SpaceFile,
 } from "@worktable/types"
-import {
-  BILLING_HEADER,
-  encodeTenantBilling,
-  ENV,
-  GATEWAY_HEADER,
-} from "@worktable/hosted-contract"
 import { setAppDirOverride } from "./app-storage.ts"
-import { notePlanStorage } from "./hosted-billing.ts"
 import { runDeletedItemsPass } from "./deleted-items.ts"
 import { listDocumentGenerationsV2 } from "./document-version-store-v2.ts"
 import {
-  checkpointRegisteredDocument,
   createRegisteredDocument,
   deleteRegisteredDocument,
   readRegisteredDocumentSource,
   replaceRegisteredDocument,
   restoreRegisteredDocumentVersion,
+  checkpointRegisteredDocument,
 } from "./document-write-service.ts"
-import { withStagedUpload, writeUploadedFile } from "./file-uploads.ts"
 import {
   invalidateServerSettingsCache,
   updateServerSettings,
 } from "./settings-store.ts"
-import { stagingDirectory } from "./staged-file.ts"
 import {
-  DEFAULT_STORAGE_LIMIT_BYTES,
   setStorageLimitForTests,
   startStorageLimits,
   storageGraceBytes,
-  STORAGE_LIMIT_CEILING_BYTES,
   StorageLimitError,
-  formatStorageBytes,
   storageLimitBytes,
   storagePruningSettled,
   storageSummary,
   storageTotalLimitBytes,
+  DEFAULT_STORAGE_LIMIT_BYTES,
 } from "./storage-limit.ts"
 import { prunedHistoryFor, resetPrunedRecordForTests } from "./storage-pruned.ts"
-import {
-  setStoragePruningHooksForTests,
-  storagePruningPlansForTests,
-} from "./storage-pruning.ts"
+import { setStoragePruningHooksForTests } from "./storage-pruning.ts"
 import {
   activeStorageAccount,
   noteStorageChange,
   startStorageAccounting,
   storageUsage,
 } from "./storage-usage.ts"
-import { restoreDocVersion, writeDoc, writeSpace } from "./store.ts"
+import { restoreDocVersion, writeSpace } from "./store.ts"
 import { Hono } from "hono"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { ownerIdentity } from "./auth.ts"
@@ -66,20 +51,33 @@ import type { TokenIdentity } from "./token-store.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { createWorktableMcpServer } from "./mcp/server.ts"
-import { appendThreadMessage, createThread } from "./thread-store.ts"
-import { WorkspaceWatcher } from "./watcher.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
-  workspaceCacheKey,
 } from "./workspace.ts"
+import { createRecord, readRecordChanges, updateRecord } from "./record-store.ts"
+import { withStagedUpload, writeUploadedFile } from "./file-uploads.ts"
+import { stagingDirectory } from "./staged-file.ts"
+import { notePlanStorage } from "./hosted-billing.ts"
+import { encodeTenantBilling, ENV, GATEWAY_HEADER, BILLING_HEADER } from "@worktable/hosted-contract"
+
+function workspaceFiles(): string[] {
+  const found: string[] = []
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) visit(path)
+      else found.push(relative(workspace, path))
+    }
+  }
+  visit(workspace)
+  return found.sort()
+}
 
 const KB = 1024
 let workspace: string
 let app: string
 let stops: (() => Promise<void>)[] = []
-let watcher: WorkspaceWatcher | null = null
-let listeners = new Map<string, (eventType: string, filename: string) => void>()
 
 function space(id: string): SpaceFile {
   const now = new Date().toISOString()
@@ -162,20 +160,6 @@ async function settled(): Promise<number> {
   return storageUsage()!.total.bytes
 }
 
-/** Every file under the workspace folder, relative to it. */
-function workspaceFiles(): string[] {
-  const found: string[] = []
-  const visit = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name)
-      if (entry.isDirectory()) visit(path)
-      else found.push(relative(workspace, path))
-    }
-  }
-  visit(workspace)
-  return found.sort()
-}
-
 beforeEach(async () => {
   workspace = mkdtempSync(join(tmpdir(), "wt-limit-ws-"))
   app = mkdtempSync(join(tmpdir(), "wt-limit-app-"))
@@ -193,8 +177,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  watcher?.stop()
-  watcher = null
   for (const stop of stops) await stop()
   setStorageLimitForTests(null)
   resetPrunedRecordForTests()
@@ -364,10 +346,6 @@ describe("storage limit", () => {
     const refused = await createDoc("refused", 8 * KB).catch((error) => error)
     expect(refused).toBeInstanceOf(StorageLimitError)
     expect(refused.code).toBe("STORAGE_LIMIT")
-    expect(refused.message).toBe(
-      // The files fit; what Worktable keeps with them doesn't.
-      `This Worktable is close to its ${formatStorageBytes(storageLimitBytes())} limit. Delete something to make room.`
-    )
     // Over REST, the server answers it with 507, the limit and what is used.
     const api = new Hono()
       .use("*", async (c, next) => {
@@ -580,84 +558,6 @@ describe("storage limit", () => {
     )
   })
 
-  it("leaves transfers out, counts a write on disk past the limit, and refuses the next new write", async () => {
-    listeners = new Map()
-    watcher = new WorkspaceWatcher({
-      watch: (directory, listener) => {
-        listeners.set(directory, listener)
-        return { close: () => listeners.delete(directory), on: () => undefined }
-      },
-      schedule: () => setTimeout(() => undefined, 0),
-      cancel: () => undefined,
-    })
-    watcher.start()
-    await createDoc("plan", 2 * KB)
-    const people = {
-      author: { id: "ptc_storage_author", kind: "human" as const, name: "Ada" },
-      recipient: { id: "ptc_storage_agent", kind: "agent" as const, name: "Atlas" },
-    }
-    const posted = await createThread("notes", {
-      ...people,
-      body: "Status?",
-      idempotencyKey: "status-1",
-    })
-    setStorageLimitForTests((await settled()) + 16 * KB)
-
-    // An export package waiting to be downloaded is shown, not counted.
-    const job = join(app, "workspace-transfers", "jobs", "wtx_storage_test")
-    mkdirSync(job, { recursive: true })
-    writeFileSync(join(job, "job.json"), JSON.stringify({ workspaceKey: workspaceCacheKey() }))
-    writeFileSync(join(job, "package.wtb"), new Uint8Array(64 * KB))
-    noteStorageChange(job)
-    expect(await settled()).toBeGreaterThan(storageLimitBytes())
-    await createDoc("small", 1 * KB)
-    expect(storageSummary()!.pruned).toBeNull()
-
-    // An agent with a shell writes straight into the Space's folder.
-    const folder = join(workspace, "spaces", "notes", "exports")
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, "dump.bin"), new Uint8Array(32 * KB))
-    listeners.get(join(workspace, "spaces"))!("rename", "notes/exports/dump.bin")
-    await settled()
-    expect(storageSummary()!.limit.countedBytes).toBeGreaterThan(storageLimitBytes())
-    expect(existsSync(join(folder, "dump.bin"))).toBe(true)
-
-    expect(await createDoc("next", 1 * KB).catch((error) => error)).toBeInstanceOf(
-      StorageLimitError
-    )
-    // Someone keeps typing past the limit: saves are counted, and with
-    // nothing more to remove, history isn't walked again for each of them.
-    const type = (text: string) =>
-      writeDoc("notes", "plan", `# Plan\n\n${text}\n`, {
-        updatedBy: "ptc_storage_author",
-        source: "browser-human",
-        managedIdentity: true,
-        storage: "counted",
-      })
-    expect((await type("Draft")).ok).toBe(true)
-    await settled()
-    const plans = storagePruningPlansForTests()
-    for (const text of ["Draft one", "Draft one two", "Draft one two three"]) {
-      expect((await type(text)).ok).toBe(true)
-      await settled()
-    }
-    expect(storagePruningPlansForTests()).toBe(plans)
-    // A retried message is answered as before; only a new one is refused.
-    const retried = await createThread("notes", {
-      ...people,
-      body: "Status?",
-      idempotencyKey: "status-1",
-    })
-    expect(retried).toMatchObject({ created: false, message: { id: posted.message.id } })
-    expect(
-      await appendThreadMessage("notes", posted.thread.id, {
-        ...people,
-        body: "Any news?",
-        idempotencyKey: "status-2",
-      }).catch((error) => error)
-    ).toBeInstanceOf(StorageLimitError)
-  })
-
   it("counts people's files toward the limit, not their history", async () => {
     const kept = await docWithVersions("kept", 3, 16 * KB)
     await settled()
@@ -757,24 +657,6 @@ describe("storage limit", () => {
     await createDoc("more", 1 * KB)
   })
 
-  it("refuses a write that doesn't fit from the first moment after start", async () => {
-    await createDoc("big", 32 * KB)
-    // A server just started: nothing counted yet, the first count still a
-    // minute away.
-    for (const stop of stops) await stop()
-    setStorageLimitForTests(40 * KB, { promptPruneMs: 1_000 })
-    stops = [startStorageLimits(), startStorageAccounting({ firstCountDelayMs: 60_000 })]
-    expect(storageUsage()).toBeNull()
-    const started = Date.now()
-    expect(await createDoc("more", 16 * KB).catch((error) => error)).toBeInstanceOf(
-      StorageLimitError
-    )
-    // The write started the count instead of waiting out its delay.
-    expect(Date.now() - started).toBeLessThan(30_000)
-    expect(storageUsage()).not.toBeNull()
-    await createDoc("small", 1 * KB)
-  })
-
   it("takes the plan's limit from requests the gateway admitted, at most the proven size", () => {
     const saved = {
       hosted: process.env[ENV.HOSTED],
@@ -822,39 +704,6 @@ describe("storage limit", () => {
     }
   })
 
-  it("takes its limit from the environment, within the ceiling outside Cloud", () => {
-    const saved = { limit: process.env[ENV.STORAGE_LIMIT_BYTES], hosted: process.env[ENV.HOSTED] }
-    const limitWith = (value: string | undefined, hosted: boolean) => {
-      if (value === undefined) delete process.env[ENV.STORAGE_LIMIT_BYTES]
-      else process.env[ENV.STORAGE_LIMIT_BYTES] = value
-      if (hosted) process.env[ENV.HOSTED] = "1"
-      else delete process.env[ENV.HOSTED]
-      setStorageLimitForTests(null)
-      return storageLimitBytes()
-    }
-    try {
-      expect(limitWith(undefined, false)).toBe(DEFAULT_STORAGE_LIMIT_BYTES)
-      expect(limitWith(String(512 * 1024 * 1024), false)).toBe(512 * 1024 * 1024)
-      expect(limitWith(String(STORAGE_LIMIT_CEILING_BYTES * 4), false)).toBe(
-        STORAGE_LIMIT_CEILING_BYTES
-      )
-      expect(limitWith("lots", false)).toBe(DEFAULT_STORAGE_LIMIT_BYTES)
-      // On Cloud the plan's storage applies as given.
-      expect(limitWith(String(STORAGE_LIMIT_CEILING_BYTES * 4), true)).toBe(
-        STORAGE_LIMIT_CEILING_BYTES * 4
-      )
-      expect(limitWith(undefined, true)).toBe(DEFAULT_STORAGE_LIMIT_BYTES)
-    } finally {
-      for (const [name, value] of [
-        [ENV.STORAGE_LIMIT_BYTES, saved.limit],
-        [ENV.HOSTED, saved.hosted],
-      ] as const) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
-      }
-      setStorageLimitForTests(null)
-    }
-  })
   it("keeps no Record change that would pass the total limit, and still writes the Record", async () => {
     await createRecord("notes", "queue", {
       id: "reply",

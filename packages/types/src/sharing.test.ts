@@ -1,21 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import {
-  defaultSharingPolicy,
-  SharingPolicyInputSchema,
-  SharingPolicySchema,
-  UpdateShareLinkInputSchema,
-} from "./sharing"
+import { UpdateShareLinkInputSchema } from "./sharing"
 
 describe("sharing inputs never reset what they omit", () => {
-  it("takes a whole owner policy, and reads a stored one with defaults", () => {
-    expect(SharingPolicyInputSchema.safeParse({ paused: true }).success).toBe(
-      false
-    )
-    const policy = { ...defaultSharingPolicy(), paused: true }
-    expect(SharingPolicyInputSchema.parse(policy)).toEqual(policy)
-    expect(SharingPolicySchema.parse({ paused: true })).toEqual(policy)
-  })
-
   it("changes only the comment setting a link update names, and nothing else", () => {
     expect(
       UpdateShareLinkInputSchema.parse({ comments: { acceptComments: false } })

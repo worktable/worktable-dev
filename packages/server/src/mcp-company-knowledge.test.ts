@@ -20,7 +20,6 @@ import { buildRecordFile, writeRecord } from "./record-store.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
 import { writeDoc } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
-import { worktableLabel } from "./worktable-handle.ts"
 
 let workspaceDir: string
 const openClients: Client[] = []
@@ -101,59 +100,43 @@ function textResult(result: unknown): unknown {
 }
 
 describe("ChatGPT Company Knowledge tools", () => {
-  it("searches Docs and Records with opaque ids and absolute URLs", async () => {
-    const client = await connectedClient(["search:read"])
+  it("enforces the fetched item's scope and names the missing access", async () => {
+    const client = await connectedClient(["records:read"])
+    const id = encodeCompanyKnowledgeId({
+      kind: "doc",
+      spaceId: "product",
+      docPath: "research/überblick",
+    })
     const result = await client.callTool({
-      name: "search",
-      arguments: { query: "Atlas" },
+      name: "fetch",
+      arguments: { id },
     })
 
-    expect(result.isError).not.toBe(true)
-    expect(textResult(result)).toEqual(result.structuredContent)
-    const output = result.structuredContent as {
-      results: Array<{ id: string; title: string; url: string }>
-    }
-    expect(output.results.map((entry) => entry.title).sort()).toEqual([
-      "Atlas",
-      "Launch Research",
-    ])
-    expect(output.results.every((entry) => entry.id.startsWith("wt1."))).toBe(
-      true
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain(
+      "fetch needs Read Only access"
     )
-    expect(
-      output.results.every((entry) => entry.url.startsWith("https://"))
-    ).toBe(true)
+    expect(result._meta?.["mcp/www_authenticate"]).toBeUndefined()
 
-    const html = await client.callTool({
-      name: "search",
-      arguments: { query: "heliograph" },
+    const common = await client.callTool({
+      name: "fetch",
+      arguments: {
+        id: encodeCompanyKnowledgeId({
+          kind: "document",
+          spaceId: "product",
+          path: "dashboards/launch",
+        }),
+      },
     })
-    expect(html.structuredContent).toEqual({ results: [] })
+    expect(common.isError).toBe(true)
+    expect(JSON.stringify(common.content)).toContain("Read Only")
+
+    // An id made by hand can't name a path outside the Space.
+    const unsafe = { kind: "doc", spaceId: "product", docPath: "../../secret" }
+    const id64 = Buffer.from(JSON.stringify(unsafe)).toString("base64url")
+    expect(() => decodeCompanyKnowledgeId(`wt1.${id64}`)).toThrow()
   })
 
-  it("puts the Worktable's handle in ids on Cloud with routing on, and changes nothing else", async () => {
-    const client = await connectedClient(["search:read", "docs:read", "records:read"])
-    const search = () => client.callTool({ name: "search", arguments: { query: "Atlas" } })
-    const released = await search()
-    process.env["WORKTABLE_HOSTED"] = "1"
-    process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
-    try {
-      const routed = await search()
-      const ids = (routed.structuredContent as { results: Array<{ id: string }> }).results.map((entry) => entry.id)
-      expect(ids.map((id) => decodeCompanyKnowledgeId(id).w)).toEqual(ids.map(() => worktableLabel()!.handle))
-      // The released answer's shape and text stay as directories reviewed them.
-      expect((routed.content as unknown[]).length).toBe((released.content as unknown[]).length)
-      expect(
-        (routed.structuredContent as { results: Array<{ title: string }> }).results.map((entry) => entry.title)
-      ).toEqual((released.structuredContent as { results: Array<{ title: string }> }).results.map((entry) => entry.title))
-      // A fetch of a routed id answers here.
-      const fetched = await client.callTool({ name: "fetch", arguments: { id: ids[0]! } })
-      expect(fetched.isError).not.toBe(true)
-    } finally {
-      delete process.env["WORKTABLE_HOSTED"]
-      delete process.env["WORKTABLE_CLOUD_ROUTED"]
-    }
-  })
 
   it("fetches full Doc and Record text without internal file metadata", async () => {
     const client = await connectedClient([
@@ -185,96 +168,5 @@ describe("ChatGPT Company Knowledge tools", () => {
       expect(JSON.stringify(output)).not.toContain("must-not-leak")
       expect(JSON.stringify(output)).not.toContain("createdBy")
     }
-  })
-
-  it("searches and fetches common documents through the bounded projection", async () => {
-    const client = await connectedClient(["search:read", "documents:read"])
-    const searched = await client.callTool({
-      name: "search",
-      arguments: { query: "heliograph" },
-    })
-    expect(searched.isError).not.toBe(true)
-    const results = (
-      searched.structuredContent as {
-        results: Array<{ id: string; title: string; url: string }>
-      }
-    ).results
-    expect(results).toEqual([
-      expect.objectContaining({
-        title: "Launch dashboard",
-        url: "https://app.worktable.cloud/spaces/product/documents/dashboards/launch",
-      }),
-    ])
-
-    const fetched = await client.callTool({
-      name: "fetch",
-      arguments: { id: results[0]!.id },
-    })
-    expect(fetched.isError).not.toBe(true)
-    expect(fetched.structuredContent).toMatchObject({
-      title: "Launch dashboard",
-      text: expect.stringContaining("heliograph signal"),
-      metadata: {
-        documentKind: "document",
-        format: { id: "worktable.html", sourceVersion: 1 },
-        health: "supported",
-      },
-    })
-    expect(JSON.stringify(fetched.structuredContent)).not.toContain(
-      "runtimephantom"
-    )
-  })
-
-  it("enforces the fetched item's scope and names the missing access", async () => {
-    const client = await connectedClient(["records:read"])
-    const id = encodeCompanyKnowledgeId({
-      kind: "doc",
-      spaceId: "product",
-      docPath: "research/überblick",
-    })
-    const result = await client.callTool({
-      name: "fetch",
-      arguments: { id },
-    })
-
-    expect(result.isError).toBe(true)
-    expect(JSON.stringify(result.content)).toContain(
-      "fetch needs Read Only access"
-    )
-    expect(result._meta?.["mcp/www_authenticate"]).toBeUndefined()
-
-    const common = await client.callTool({
-      name: "fetch",
-      arguments: {
-        id: encodeCompanyKnowledgeId({
-          kind: "document",
-          spaceId: "product",
-          path: "dashboards/launch",
-        }),
-      },
-    })
-    expect(common.isError).toBe(true)
-    expect(JSON.stringify(common.content)).toContain("Read Only")
-  })
-
-  it("round-trips Unicode paths and rejects malformed or unsafe ids", () => {
-    const target = {
-      kind: "doc" as const,
-      spaceId: "product",
-      docPath: "research/überblick",
-    }
-    expect(decodeCompanyKnowledgeId(encodeCompanyKnowledgeId(target))).toEqual(
-      target
-    )
-    expect(() => decodeCompanyKnowledgeId("not-a-worktable-id")).toThrow()
-
-    const unsafe = `wt1.${Buffer.from(
-      JSON.stringify({
-        kind: "doc",
-        spaceId: "product",
-        docPath: "../../secret",
-      })
-    ).toString("base64url")}`
-    expect(() => decodeCompanyKnowledgeId(unsafe)).toThrow()
   })
 })

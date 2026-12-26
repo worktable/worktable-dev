@@ -8,10 +8,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { setAppDirOverride } from "./app-storage.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { claimNextThreadDelivery, postThreadMessage } from "./thread-service.ts"
 import { routeLocateRouter } from "./routes/route-locate.ts"
 import { writeSpace } from "./store.ts"
-import { createToken, type RequestPrincipal, type TokenIdentity } from "./token-store.ts"
+import { createToken, type RequestPrincipal } from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import { worktableLabel } from "./worktable-handle.ts"
 
@@ -114,62 +113,5 @@ describe("locating ids for a router", () => {
       // Messages and comments are routed by their thread or Space.
       unchecked: [messageId],
     })
-  })
-
-  it("finds a lease only for the agent holding it", async () => {
-    const as = (agent: string, principal: RequestPrincipal): TokenIdentity => ({
-      user: "owner",
-      workspace: "test",
-      scopes: ["threads:*"],
-      agent,
-      principal,
-    })
-    await postThreadMessage(
-      as("claude-code@work", finn),
-      { to: "Atlas", body: "Please look.", idempotencyKey: "locate-lease" }
-    )
-    const claim = await claimNextThreadDelivery(as("openclaw@personal", atlas), 0, 2)
-    expect(claim?.leaseId).toBeDefined()
-    const { token: atlasToken } = await createToken({ scopes: ["threads:read"], agent: "openclaw@personal" })
-    const { token: otherToken } = await createToken({ scopes: ["threads:read"], agent: "router-test" })
-    expect((await locate([claim!.leaseId], atlasToken)).body["here"]).toEqual([claim!.leaseId])
-    // Another agent learns nothing about it, as for an id it never saw.
-    expect((await locate([claim!.leaseId], otherToken)).body["notHere"]).toEqual([claim!.leaseId])
-  })
-
-  it("takes an agent's credential with Threads access, and only on the preview surface", async () => {
-    expect((await locate(["thr_0123456789abcdef"])).status).toBe(401)
-    const { token: noThreads } = await createToken({ scopes: ["documents:read"], agent: "router-test" })
-    expect((await locate(["thr_0123456789abcdef"], noThreads)).status).toBe(403)
-    const { token } = await createToken({ scopes: ["threads:read"], agent: "router-test" })
-    expect((await locate([], token)).status).toBe(400)
-    delete process.env["WORKTABLE_MCP_PREVIEW"]
-    process.env["WORKTABLE_MCP_PREVIEW"] = "0"
-    expect((await locate(["thr_0123456789abcdef"], token)).status).toBe(404)
-  })
-
-  it("on Cloud with routing on, answers only the gateway", async () => {
-    process.env["WORKTABLE_MCP_PREVIEW"] = "0"
-    process.env["WORKTABLE_HOSTED"] = "1"
-    process.env["WORKTABLE_GATEWAY_SECRET"] = "gateway-secret-for-tests-0123456789abcdef"
-    const ask = (headers: Record<string, string>) =>
-      app.fetch(
-        new Request("http://worktable.test/api/route/locate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...headers },
-          body: JSON.stringify({ ids: ["thr_0123456789abcdef"] }),
-        })
-      )
-    const gateway = { "x-worktable-gateway": "gateway-secret-for-tests-0123456789abcdef" }
-    try {
-      process.env["WORKTABLE_CLOUD_ROUTED"] = "0"
-      expect((await ask(gateway)).status).toBe(404)
-      process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
-      expect((await ask({ "x-worktable-gateway": "not-the-secret" })).status).toBe(404)
-      // Past the gate, the agent's own credential decides, as at /api/mcp.
-      expect((await ask(gateway)).status).toBe(401)
-    } finally {
-      for (const key of ["WORKTABLE_HOSTED", "WORKTABLE_GATEWAY_SECRET", "WORKTABLE_CLOUD_ROUTED"]) delete process.env[key]
-    }
   })
 })

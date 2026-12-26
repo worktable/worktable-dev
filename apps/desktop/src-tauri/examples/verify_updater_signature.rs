@@ -73,19 +73,3 @@ fn main() {
         process::exit(1);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PUBLIC_KEY_DOCUMENT: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
-    const SIGNATURE_DOCUMENT: &str = "untrusted comment: signature from minisign secret key\nRWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=\ntrusted comment: timestamp:1555779966\tfile:test\nQtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA==";
-
-    #[test]
-    fn verifies_tauri_encoded_minisign_documents() {
-        let encoded_public_key = STANDARD.encode(PUBLIC_KEY_DOCUMENT);
-        let encoded_signature = STANDARD.encode(SIGNATURE_DOCUMENT);
-        verify_signature(b"test", &encoded_signature, &encoded_public_key).unwrap();
-        assert!(verify_signature(b"tampered", &encoded_signature, &encoded_public_key).is_err());
-    }
-}

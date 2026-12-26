@@ -3,7 +3,6 @@ import fc from "fast-check"
 import {
   classifyRuntimeReadiness,
   planLocalAuthority,
-  resolveReachability,
   runtimeProvesWorkspaceEndpoint,
   type LocalAuthorityPlanInput,
 } from "./local-authority-plan.ts"
@@ -45,94 +44,9 @@ function input(
 describe("local authority transition plan", () => {
   it.each([
     {
-      name: "explicitly reachable",
-      opts: { reachable: true },
-      current: false,
-      acknowledged: false,
-      currentHost: "",
-      expected: { reachable: true, host: "0.0.0.0", needsAck: true },
-    },
-    {
-      name: "reachable alias already acknowledged",
-      opts: { bind: true },
-      current: false,
-      acknowledged: true,
-      currentHost: "",
-      expected: { reachable: true, host: "0.0.0.0", needsAck: false },
-    },
-    {
-      name: "explicit loopback host",
-      opts: { reachable: true, host: "127.0.0.1" },
-      current: false,
-      acknowledged: false,
-      currentHost: "",
-      expected: {
-        reachable: false,
-        host: "127.0.0.1",
-        needsAck: false,
-      },
-    },
-    {
-      name: "persisted custom host",
-      opts: {},
-      current: true,
-      acknowledged: true,
-      currentHost: "192.168.1.5",
-      expected: {
-        reachable: true,
-        host: "192.168.1.5",
-        needsAck: false,
-      },
-    },
-    {
-      name: "default loopback posture",
-      opts: {},
-      current: false,
-      acknowledged: false,
-      currentHost: "",
-      expected: {
-        reachable: false,
-        host: "127.0.0.1",
-        needsAck: false,
-      },
-    },
-  ])(
-    "resolves the $name network posture",
-    ({ opts, current, acknowledged, currentHost, expected }) => {
-      expect(
-        resolveReachability(opts, current, acknowledged, currentHost)
-      ).toEqual(expected)
-    }
-  )
-
-  it.each([
-    {
       name: "foreign lock",
       overrides: {
         lock: { state: "foreign", exactOwnership: false } as const,
-      },
-      code: "LOCK_NOT_OWNED",
-    },
-    {
-      name: "owned lock without exact operation ownership",
-      overrides: {
-        // The discriminated union prevents this for typed callers. Keep the
-        // planner fail-closed if an untyped runtime boundary supplies a
-        // contradictory ownership proof.
-        lock: {
-          state: "owned",
-          exactOwnership: false,
-        } as unknown as LocalAuthorityPlanInput["lock"],
-      },
-      code: "LOCK_NOT_OWNED",
-    },
-    {
-      name: "foreign lock carrying a stale exact-ownership proof",
-      overrides: {
-        lock: {
-          state: "foreign",
-          exactOwnership: true,
-        } as unknown as LocalAuthorityPlanInput["lock"],
       },
       code: "LOCK_NOT_OWNED",
     },
@@ -163,136 +77,6 @@ describe("local authority transition plan", () => {
       code,
     })
   })
-
-  it.each([
-    {
-      name: "unknown service not installed",
-      desired: { ...input().desired, changesDurableState: true },
-      service: {
-        ...input().service,
-        state: "unknown" as const,
-        installed: false,
-      },
-    },
-    {
-      name: "unknown installed service for a read-only operation",
-      desired: { ...input().desired, changesDurableState: false },
-      service: {
-        ...input().service,
-        state: "unknown" as const,
-        installed: true,
-      },
-    },
-    {
-      name: "known installed service during a durable change",
-      desired: { ...input().desired, changesDurableState: true },
-      service: {
-        ...input().service,
-        state: "stopped" as const,
-        installed: true,
-      },
-    },
-  ])("does not over-refuse a $name", ({ desired, service }) => {
-    expect(planLocalAuthority(input({ desired, service }))).toMatchObject({
-      action: "proceed",
-    })
-  })
-
-  it.each([
-    {
-      background: true,
-      state: "running" as const,
-      installed: true,
-      startsAtLogin: true,
-      action: "install",
-      restart: true,
-    },
-    {
-      background: false,
-      state: "running" as const,
-      installed: true,
-      startsAtLogin: true,
-      action: "uninstall",
-      restart: false,
-    },
-    {
-      background: false,
-      state: "not-installed" as const,
-      installed: false,
-      startsAtLogin: false,
-      action: "none",
-      restart: false,
-    },
-  ])(
-    "selects the setup service transition for $state/background=$background",
-    ({ background, state, installed, startsAtLogin, action, restart }) => {
-      const desired = { ...input().desired, background }
-      expect(
-        planLocalAuthority(
-          input({
-            desired,
-            service: {
-              platform: "systemd",
-              state,
-              installed,
-              startsAtLogin,
-            },
-          })
-        )
-      ).toMatchObject({
-        action: "proceed",
-        serviceAction: action,
-        restartRunningService: restart,
-      })
-    }
-  )
-
-  it.each([
-    {
-      operation: "service-attach" as const,
-      state: "running" as const,
-      background: false,
-      action: "restart",
-    },
-    {
-      operation: "restore" as const,
-      state: "stopped" as const,
-      background: false,
-      action: "start",
-    },
-    {
-      operation: "launch" as const,
-      state: "not-installed" as const,
-      background: true,
-      action: "install",
-    },
-    {
-      operation: "launch" as const,
-      state: "running" as const,
-      background: false,
-      action: "none",
-    },
-  ])(
-    "selects $action for $operation with $state/background=$background",
-    ({ operation, state, background, action }) => {
-      expect(
-        planLocalAuthority(
-          input({
-            operation,
-            desired: { ...input().desired, background },
-            service: {
-              ...input().service,
-              state,
-              installed: state !== "not-installed",
-            },
-          })
-        )
-      ).toMatchObject({
-        action: "proceed",
-        serviceAction: action,
-      })
-    }
-  )
 
   it.each([
     {

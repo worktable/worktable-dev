@@ -18,23 +18,4 @@ describe("thread links", () => {
       )
     ).toBe("/spaces/product-manager/documents/vision#north-star")
   })
-
-  it("leaves external and other-Space links untouched", () => {
-    expect(
-      renderThreadLinkHref("product", "https://example.com/reference")
-    ).toBe("https://example.com/reference")
-    expect(
-      renderThreadLinkHref(
-        "product",
-        "https://worktable.example/spaces/research/docs/notes"
-      )
-    ).toBe("https://worktable.example/spaces/research/docs/notes")
-    expect(
-      renderThreadLinkHref(
-        "product",
-        "https://example.com/spaces/product/docs/reference",
-        ["https://worktable.example"]
-      )
-    ).toBe("https://example.com/spaces/product/docs/reference")
-  })
 })

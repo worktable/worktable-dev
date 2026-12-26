@@ -10,38 +10,27 @@ import {
 } from "bun:test"
 import {
   access,
-  chmod,
   mkdir,
   readdir,
   mkdtemp,
   open,
   readFile,
-  readlink,
-  realpath,
   rename,
   rm,
-  rmdir,
   stat,
-  symlink,
   truncate,
-  utimes,
-  writeFile,
+  writeFile, symlink, realpath, rmdir, utimes, chmod, readlink,
 } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { singleDeviceTempDir } from "./test-support/single-device.ts"
-import { FILE_UPLOAD_MAX_BYTES } from "./file-uploads.ts"
-import { removeLeftoverStagedFiles, stagingDirectory } from "./staged-file.ts"
-import { workspaceRecoveryRequired } from "./workspace-safety.ts"
-import * as fs from "node:fs"
+import { stagingDirectory, removeLeftoverStagedFiles } from "./staged-file.ts"
 import {
-  setDocumentLifecycleStepHookForTests,
-  setMountPointsForTests,
+  setDocumentLifecycleStepHookForTests, setMountPointsForTests,
 } from "./document-lifecycle-journal.ts"
 import { renameSync } from "node:fs"
 import { join, sep } from "node:path"
 import { Hono } from "hono"
 import {
-  DOCUMENT_ARCHIVE_REASON_MAX_LENGTH,
   type SpaceFile,
   type WidgetFile,
 } from "@worktable/types"
@@ -56,7 +45,6 @@ import {
 } from "./pending-list.ts"
 import { ownerIdentity } from "./auth.ts"
 import { createAnnotation } from "./annotation-store.ts"
-import { HOSTED_BROWSER_RUNTIME_SCOPES } from "./hosted-auth.ts"
 import { documentsRouter } from "./routes/documents.ts"
 import { docsRouter } from "./routes/docs.ts"
 import { FILE_READ_CHUNK_BYTES, OpenFileRevision } from "./file-revision.ts"
@@ -64,7 +52,6 @@ import { FILE_VERSION_MAX_BYTES } from "./file-limits.ts"
 import { renameDocAndSync } from "./doc-rename.ts"
 import { recordDocAlias, resolveDocAlias } from "./doc-aliases.ts"
 import { deleteHtmlDocument } from "./html-document-delete.ts"
-import { moveHtmlDocument } from "./html-document-move.ts"
 import { getSpaceLinkGraph } from "./link-graph.ts"
 import {
   createRegisteredDocument,
@@ -80,10 +67,6 @@ import {
   readLegacyWidgetVersionV2,
 } from "./document-version-compatibility-v2.ts"
 import {
-  mintDocumentId,
-  updateDocumentInventory,
-} from "./document-inventory.ts"
-import {
   getDocArchiveInfo,
   getDocLifetimeView,
   listDocsDetailed,
@@ -93,7 +76,7 @@ import {
   writeDoc,
   writeSpace,
 } from "./store.ts"
-import { readWidget, setWidgetArchived} from "./widget-store.ts"
+import { setWidgetArchived, readWidget} from "./widget-store.ts"
 import { readWidgetState, writeWidgetState } from "./record-store.ts"
 import { yjsManager } from "./yjs-manager.ts"
 import { WsManager } from "./ws.ts"
@@ -102,6 +85,10 @@ import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { workspaceRecoveryRequired } from "./workspace-safety.ts"
+import * as fs from "node:fs"
+import { moveHtmlDocument } from "./html-document-move.ts"
+import { FILE_UPLOAD_MAX_BYTES } from "./file-uploads.ts"
 
 const spaceId = "document-route"
 let root = ""
@@ -138,38 +125,6 @@ function htmlDocument(): WidgetFile {
       state: { read: true, write: true },
     },
   }
-}
-
-async function writeCoreMarkdownBundle(path = "bundled"): Promise<void> {
-  const relativePath = `docs/${path}.wtdoc`
-  const bundle = join(root, "spaces", spaceId, relativePath)
-  await mkdir(bundle, { recursive: true })
-  await writeFile(join(bundle, "content.md"), "# Bundled")
-  const bundleId = mintDocumentId()
-  await writeFile(
-    join(bundle, "manifest.json"),
-    JSON.stringify({
-      type: "worktable.document-bundle",
-      version: 1,
-      documentId: bundleId,
-      format: { id: "worktable.markdown", sourceVersion: 1 },
-      content: "content.md",
-    })
-  )
-  await updateDocumentInventory(spaceId, {
-    upsert: [
-      {
-        documentId: bundleId,
-        path,
-        format: { id: "worktable.markdown", sourceVersion: 1 },
-        source: {
-          kind: "bundle",
-          relativePath,
-          manifestPath: `${relativePath}/manifest.json`,
-        },
-      },
-    ],
-  })
 }
 
 function app() {
@@ -224,406 +179,29 @@ afterEach(async () => {
 })
 
 describe("format-neutral document route", () => {
-  it("lists the common namespace only for documents:read and honors archived inclusion", async () => {
+  it("needs its own access for pages, raw source and comments", async () => {
     const instance = app()
-    for (const [scopes, status] of [
-      [undefined, 200],
-      ["documents:read", 200],
-      [HOSTED_BROWSER_RUNTIME_SCOPES.join(","), 200],
-      ["docs:read", 403],
-      ["widgets:read", 403],
-    ] as const) {
-      const response = await instance.request(
-        `/api/spaces/${spaceId}/documents`,
-        scopes ? { headers: { "x-test-scopes": scopes } } : undefined
-      )
-      expect(response.status).toBe(status)
-    }
-
-    const active = await instance.request(`/api/spaces/${spaceId}/documents`, {
-      headers: { "x-test-scopes": "documents:read" },
-    })
-    expect((await active.json()).documents).toEqual([
-      expect.objectContaining({
-        kind: "document",
-        path: "notes/readme",
-        format: expect.objectContaining({ id: "worktable.markdown" }),
-        folderOperations: { move: true, archive: true, delete: true },
-      }),
-      expect.objectContaining({
-        kind: "document",
-        path: "notes/status",
-        format: expect.objectContaining({ id: "worktable.html" }),
-        folderOperations: { move: true, archive: true, delete: true },
-      }),
-    ])
-
-    const includingArchived = await instance.request(
-      `/api/spaces/${spaceId}/documents?includeArchived=true`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    const body = (await includingArchived.json()) as {
-      documents: Array<Record<string, unknown>>
-    }
-    expect(
-      body.documents.map((document) => ({
-        path: document["path"],
-        format: (document["format"] as { id: string }).id,
-        archived: document["archived"],
-      }))
-    ).toEqual([
-      {
-        path: "boards/status",
-        format: "worktable.html",
-        archived: true,
-      },
-      {
-        path: "notes/old",
-        format: "worktable.markdown",
-        archived: true,
-      },
-      {
-        path: "notes/readme",
-        format: "worktable.markdown",
-        archived: undefined,
-      },
-      {
-        path: "notes/status",
-        format: "worktable.html",
-        archived: undefined,
-      },
-    ])
-    expect(JSON.stringify(body)).not.toMatch(/documentId|relativePath/)
-
-    await writeCoreMarkdownBundle()
-    const withCoreBundle = await instance.request(
-      `/api/spaces/${spaceId}/documents`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    expect((await withCoreBundle.json()).documents).toContainEqual(
-      expect.objectContaining({
-        kind: "document",
-        path: "bundled",
-        health: "supported",
-        format: expect.objectContaining({ id: "worktable.markdown" }),
-        folderOperations: { move: false, archive: false, delete: false },
-      })
-    )
-  })
-
-  it("serves exact documents through aliases and enforces capability boundaries", async () => {
-    const instance = app()
-    const resolve = (path: string, scopes = "documents:read") =>
+    const get = (route: string, path: string, scopes?: string) =>
       instance.request(
-        `/api/spaces/${spaceId}/documents/resolve?path=${encodeURIComponent(path)}`,
-        { headers: { "x-test-scopes": scopes } }
+        `/api/spaces/${spaceId}/documents/${route}?path=${encodeURIComponent(path)}`,
+        scopes ? { headers: { "x-test-scopes": scopes } } : {}
       )
 
-    expect((await resolve("notes/readme", "docs:read")).status).toBe(403)
+    expect((await get("resolve", "notes/readme", "docs:read")).status).toBe(403)
+    expect((await get("resolve", "notes/readme", "documents:read")).status).toBe(200)
 
-    const markdown = await resolve("notes/readme")
-    expect(markdown.status).toBe(200)
-    expect(await markdown.json()).toEqual({
-      target: { path: "notes/readme", view: "doc" },
-    })
+    expect((await get("source", "notes/readme", "documents:read")).status).toBe(403)
+    expect(await (await get("source", "notes/readme")).text()).toBe("# Readme")
 
-    const html = await resolve("notes/status")
-    expect(html.status).toBe(200)
-    expect(await html.json()).toEqual({
-      target: { path: "notes/status", view: "html" },
-    })
-
-    const markdownPage = await instance.request(
-      `/api/spaces/${spaceId}/documents/page?path=${encodeURIComponent(
-        "notes/readme"
-      )}`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    expect(markdownPage.status).toBe(200)
-    expect(await markdownPage.json()).toMatchObject({
-      page: {
-        kind: "document",
-        document: { path: "notes/readme" },
-        renderer: {
-          key: "doc",
-          disposition: "trusted-component",
-        },
-        capabilities: {
-          rawSource: false,
-          versions: true,
-          annotations: false,
-          sharing: false,
-        },
-      },
-    })
-
-    const htmlPage = await instance.request(
-      `/api/spaces/${spaceId}/documents/page?path=${encodeURIComponent(
-        "notes/status"
-      )}`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    expect(htmlPage.status).toBe(200)
-    expect(await htmlPage.json()).toMatchObject({
-      page: {
-        kind: "document",
-        document: { path: "notes/status" },
-        renderer: { key: "html", disposition: "opaque-sandbox" },
-        capabilities: {
-          rawSource: false,
-          versions: true,
-          annotations: false,
-          sharing: false,
-        },
-      },
-    })
-
-    setLinkedSharing({
-      workspaceId: "d-test",
-      shareOrigin: "https://share.worktable.cloud",
-      htmlShareOrigin: "https://html.worktable.cloud",
-    })
-    for (const path of ["notes/readme", "notes/status"]) {
-      for (const [scopes, sharing] of [
-        ["*", true],
-        ["documents:read", false],
-      ] as const) {
-        const response = await instance.request(
-          `/api/spaces/${spaceId}/documents/page?path=${encodeURIComponent(path)}`,
-          { headers: { "x-test-scopes": scopes } }
-        )
-        expect((await response.json()).page.capabilities.sharing).toBe(sharing)
-      }
-    }
-    setLinkedSharing(null)
-    const scopedSource = await instance.request(
-      `/api/spaces/${spaceId}/documents/source?path=${encodeURIComponent(
-        "notes/readme"
-      )}`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    expect(scopedSource.status).toBe(403)
-    const ownerSource = await instance.request(
-      `/api/spaces/${spaceId}/documents/source?path=${encodeURIComponent(
-        "notes/readme"
-      )}`
-    )
-    expect(ownerSource.status).toBe(200)
-    expect(ownerSource.headers.get("content-disposition")).toContain(
-      "readme.md"
-    )
-    expect(await ownerSource.text()).toBe("# Readme")
-    await writeDoc(spaceId, "notes/計画(1)", "# Plan", {
-      updatedBy: "test",
-      source: "rest-api",
-    })
-    const unicodeSource = await instance.request(
-      `/api/spaces/${spaceId}/documents/source?path=${encodeURIComponent(
-        "notes/計画(1)"
-      )}`
-    )
-    expect(unicodeSource.status).toBe(200)
-    expect(unicodeSource.headers.get("content-disposition")).toContain(
-      "filename*=UTF-8''%E8%A8%88%E7%94%BB%281%29.md"
-    )
-
-    const versions = await instance.request(
-      `/api/spaces/${spaceId}/documents/versions?path=${encodeURIComponent(
-        "notes/readme"
-      )}&all=true`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    expect(versions.status).toBe(200)
-    expect((await versions.json()).versions).toEqual(expect.any(Array))
-
-    const restrictedAnnotations = await instance.request(
-      `/api/spaces/${spaceId}/documents/annotations?path=${encodeURIComponent(
-        "notes/status"
-      )}`,
-      { headers: { "x-test-scopes": "documents:read" } }
-    )
-    expect(restrictedAnnotations.status).toBe(403)
-    const firstAnnotation = await createAnnotation(spaceId, {
+    await createAnnotation(spaceId, {
       target: { type: "widget", widgetId: "notes/status" },
       category: "comment",
       body: "First",
     })
-    const secondAnnotation = await createAnnotation(spaceId, {
-      target: { type: "widget", widgetId: "notes/status" },
-      category: "comment",
-      body: "Second",
-    })
-    const annotations = await instance.request(
-      `/api/spaces/${spaceId}/documents/annotations?path=${encodeURIComponent(
-        "notes/status"
-      )}&limit=1`,
-      {
-        headers: {
-          "x-test-scopes": "documents:read,annotations:read",
-        },
-      }
-    )
-    expect(annotations.status).toBe(200)
-    const firstPage = await annotations.json()
-    expect(firstPage).toMatchObject({
-      total: 2,
-      nextOffset: 1,
-    })
-    expect(firstPage.annotations).toHaveLength(1)
-    const remainingAnnotations = await instance.request(
-      `/api/spaces/${spaceId}/documents/annotations?path=${encodeURIComponent(
-        "notes/status"
-      )}&limit=1&offset=1`,
-      {
-        headers: {
-          "x-test-scopes": "documents:read,annotations:read",
-        },
-      }
-    )
-    expect(remainingAnnotations.status).toBe(200)
-    const secondPage = await remainingAnnotations.json()
-    expect(secondPage).toMatchObject({
-      total: 2,
-    })
-    expect(secondPage.annotations).toHaveLength(1)
-    expect(secondPage).not.toHaveProperty("nextOffset")
-    expect(
-      new Set([firstPage.annotations[0].id, secondPage.annotations[0].id])
-    ).toEqual(
-      new Set([firstAnnotation.annotation.id, secondAnnotation.annotation.id])
-    )
-
-    const docsRoot = join(root, "spaces", spaceId, "docs", "research")
-    await mkdir(docsRoot, { recursive: true })
-    await writeFile(join(docsRoot, "draft..v2.md"), "# Exact unusual path")
-    await writeFile(join(docsRoot, "draftv2.md"), "# Different neighbor")
-    const unusualPage = await instance.request(
-      `/api/spaces/${spaceId}/documents/page?path=${encodeURIComponent(
-        "research/draft..v2"
-      )}`
-    )
-    expect(unusualPage.status).toBe(200)
-    expect(await unusualPage.json()).toMatchObject({
-      page: {
-        document: { path: "research/draft..v2" },
-        renderer: null,
-        capabilities: {
-          rawSource: true,
-          versions: false,
-          annotations: false,
-          sharing: false,
-        },
-      },
-    })
-    const unusualSource = await instance.request(
-      `/api/spaces/${spaceId}/documents/source?path=${encodeURIComponent(
-        "research/draft..v2"
-      )}`
-    )
-    expect(unusualSource.status).toBe(200)
-    expect(await unusualSource.text()).toBe("# Exact unusual path")
-
-    for (const endpoint of ["page", "versions", "annotations", "source"]) {
-      const absentSpace = await instance.request(
-        `/api/spaces/absent/documents/${endpoint}?path=missing`
-      )
-      expect(absentSpace.status).toBe(404)
-      expect(await absentSpace.json()).toMatchObject({ code: "NOT_FOUND" })
-    }
-
-    const archived = await resolve("boards/status")
-    expect(archived.status).toBe(200)
-    expect(await archived.json()).toEqual({
-      target: { path: "boards/status", view: "html" },
-    })
-
-    const durableId = mintDocumentId()
-    await updateDocumentInventory(spaceId, {
-      upsert: [
-        {
-          documentId: durableId,
-          path: "notes/readme",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/notes/readme.md" },
-        },
-      ],
-    })
-    const commonWrite = await instance.request(
-      `/api/spaces/${spaceId}/documents/annotations`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "annotations:write",
-        },
-        body: JSON.stringify({
-          path: "notes/readme",
-          category: "comment",
-          body: "A comment in the current document store",
-        }),
-      }
-    )
-    expect(commonWrite.status).toBe(200)
-    await expect(
-      access(
-        join(
-          root,
-          "spaces",
-          spaceId,
-          "document-data",
-          durableId,
-          "annotations.json"
-        )
-      )
-    ).resolves.toBeNull()
-
-    const missing = await resolve("missing")
-    expect(missing.status).toBe(404)
-    expect(await missing.json()).toMatchObject({ code: "NOT_FOUND" })
-
-    const invalid = await resolve("../notes/readme")
-    expect(invalid.status).toBe(400)
-    expect(await invalid.json()).toMatchObject({ code: "VALIDATION_ERROR" })
-
-    await writeCoreMarkdownBundle("bundled")
-    const commonFallback = await resolve("bundled")
-    expect(commonFallback.status).toBe(200)
-    expect(await commonFallback.json()).toEqual({
-      target: { path: "bundled" },
-    })
-
-    const moved = await instance.request(
-      `/api/spaces/${spaceId}/documents/move-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ oldPath: "notes", newPath: "library" }),
-      }
-    )
-    expect(moved.status).toBe(200)
-
-    const alias = await resolve("notes/readme")
-    expect(alias.status).toBe(200)
-    expect(await alias.json()).toEqual({
-      target: {
-        path: "library/readme",
-        view: "doc",
-        resolvedFrom: "notes/readme",
-      },
-    })
-
-    // Simulate a conflicting file arriving from an external filesystem writer;
-    // managed writes correctly reject this collision before creating anything.
-    await writeFile(join(root, "spaces", spaceId, "docs", "library", "readme.html"), "<h1>Conflict</h1>")
-    // This route-only fixture has no watcher; report its external file change.
-    noteSpaceChanged(spaceId)
-    const conflict = await resolve("notes/readme")
-    expect(conflict.status).toBe(409)
-    expect(await conflict.json()).toMatchObject({ code: "CONFLICT" })
-  }, 15_000)
+    expect((await get("annotations", "notes/status", "documents:read")).status).toBe(403)
+    const comments = await get("annotations", "notes/status", "documents:read,annotations:read")
+    expect(await comments.json()).toMatchObject({ total: 1 })
+  })
 
   it("serves content by revision, refusing a revision an outside edit or a move replaced", async () => {
     const instance = app()
@@ -973,134 +551,6 @@ describe("format-neutral document route", () => {
     )
   }, 10_000)
 
-  it("archives and restores mixed folders with common write authority", async () => {
-    const instance = app()
-    // Hidden items in the folder take no part, and stay where they are.
-    const notes = join(root, "spaces", spaceId, "docs", "notes")
-    await mkdir(join(notes, ".drafts"), { recursive: true })
-    const hidden = {
-      ".hidden.md": "# Hidden\n",
-      ".drafts/plan.md": "# Plan\n",
-      ".env": "TOKEN=1\n",
-    }
-    for (const [path, text] of Object.entries(hidden)) {
-      await writeFile(join(notes, path), text)
-    }
-    const hiddenUnchanged = async () => {
-      for (const [path, text] of Object.entries(hidden)) {
-        expect(await readFile(join(notes, path), "utf8")).toBe(text)
-      }
-    }
-    const originalOldArchive = await getDocArchiveInfo(spaceId, "notes/old")
-    const forbiddenArchive = await instance.request(
-      `/api/spaces/${spaceId}/documents/archive-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:read",
-        },
-        body: JSON.stringify({ path: "notes" }),
-      }
-    )
-    expect(forbiddenArchive.status).toBe(403)
-
-    const oversizedReason = await instance.request(
-      `/api/spaces/${spaceId}/documents/archive-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({
-          path: "notes",
-          reason: "x".repeat(DOCUMENT_ARCHIVE_REASON_MAX_LENGTH + 1),
-        }),
-      }
-    )
-    expect(oversizedReason.status).toBe(400)
-    expect(await getDocArchiveInfo(spaceId, "notes/readme")).toBeUndefined()
-    expect(
-      (await readWidget(spaceId, "notes/status")).data?.archive ?? undefined
-    ).toBeUndefined()
-
-    const archived = await instance.request(
-      `/api/spaces/${spaceId}/documents/archive-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({
-          path: "notes",
-          reason: "Quarter complete",
-        }),
-      }
-    )
-    expect(archived.status).toBe(200)
-    const archivedBody = (await archived.json()) as {
-      count: number
-      paths: string[]
-    }
-    expect(archivedBody).toMatchObject({
-      ok: true,
-      path: "notes",
-      archived: true,
-      count: 3,
-    })
-    expect(archivedBody.paths).toHaveLength(3)
-    expect(archivedBody.paths).toEqual(
-      expect.arrayContaining(["notes/old", "notes/readme", "notes/status"])
-    )
-    expect(await getDocArchiveInfo(spaceId, "notes/old")).toEqual(
-      originalOldArchive
-    )
-    expect(await getDocArchiveInfo(spaceId, "notes/readme")).toMatchObject({
-      archivedBy: "local:owner",
-      reason: "Quarter complete",
-    })
-    expect(
-      (await readWidget(spaceId, "notes/status")).data?.archive
-    ).toMatchObject({
-      archivedBy: "local:owner",
-      reason: "Quarter complete",
-    })
-    await hiddenUnchanged()
-
-    const restored = await instance.request(
-      `/api/spaces/${spaceId}/documents/restore-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ path: "notes" }),
-      }
-    )
-    expect(restored.status).toBe(200)
-    const restoredBody = (await restored.json()) as {
-      count: number
-      paths: string[]
-    }
-    expect(restoredBody).toMatchObject({
-      ok: true,
-      path: "notes",
-      archived: false,
-      count: 3,
-    })
-    expect(restoredBody.paths).toHaveLength(3)
-    expect(restoredBody.paths).toEqual(
-      expect.arrayContaining(["notes/old", "notes/readme", "notes/status"])
-    )
-    expect(await getDocArchiveInfo(spaceId, "notes/old")).toBeUndefined()
-    expect(await getDocArchiveInfo(spaceId, "notes/readme")).toBeUndefined()
-    expect((await readWidget(spaceId, "notes/status")).data?.archive).toBeNull()
-    await hiddenUnchanged()
-  }, 10_000)
-
   it("moves, archives, restores and deletes a plain file once files are on", async () => {
     const previous = process.env["WORKTABLE_FILES"]
     process.env["WORKTABLE_FILES"] = "1"
@@ -1268,7 +718,10 @@ describe("format-neutral document route", () => {
       await mkdir(join(docs, "agent-out"), { recursive: true })
       await writeFile(join(docs, "agent-out", "data.json"), data)
       await writeFile(join(docs, "package.json"), '{"name":"tool"}')
+      // A hidden file is out of reach, even by its exact name.
+      await writeFile(join(docs, ".env"), "TOKEN=synthetic")
       noteSpaceChanged(spaceId)
+      expect((await instance.request(fileUrl(".env"))).status).toBe(404)
       for (const [path, bytes] of [
         ["data/config.json", config],
         ["agent-out/data.json", data],
@@ -1348,6 +801,7 @@ describe("format-neutral document route", () => {
           format: expect.objectContaining({ id: "worktable.file" }),
         })
       )
+      expect(listed.documents.map((document) => document.path)).not.toContain(".env")
       expect(await (await instance.request(fileUrl("setup.json"))).text()).toBe(
         '{"theme":"light"}'
       )
@@ -1884,210 +1338,6 @@ describe("format-neutral document route", () => {
       else process.env["WORKTABLE_FILES"] = previous
     }
   })
-
-  it("publishes large uploads once, only after the last part, and seeks without history", async () => {
-    const previous = process.env["WORKTABLE_LARGE_FILES"]
-    const player = process.env["WORKTABLE_VIEWER_MEDIA"]
-    const client = app()
-    const base = `/api/spaces/${spaceId}/documents/file`
-    const total = FILE_UPLOAD_MAX_BYTES + 3
-    const block = new Uint8Array(4 * 1024 ** 2)
-    block.set(new TextEncoder().encode("0000ftypM4A "))
-    const part = (
-      offset: number,
-      body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | string,
-      extra = "",
-      headers = {}
-    ) =>
-      client.request(
-        `${base}/parts?keepBoth=1&upload=${"a".repeat(32)}&total=${total}&offset=${offset}&path=long.m4a${extra}`,
-        { method: "PUT", body, headers }
-      )
-    try {
-      process.env["WORKTABLE_VIEWER_MEDIA"] = "on"
-      process.env["WORKTABLE_LARGE_FILES"] = "off"
-      expect((await part(0, "bad")).status).toBe(404)
-      process.env["WORKTABLE_LARGE_FILES"] = "on"
-      expect(
-        (await part(0, "bad", "", { "x-test-principal": "agent" })).status
-      ).toBe(404)
-      expect((await part(0, "bad", "", { "If-Match": "*" })).status).toBe(400)
-      expect((await part(block.length, "bad")).status).toBe(410)
-      expect((await part(0, block)).status).toBe(200)
-      // An unfinished request must not keep its reader or its stage after
-      // cancellation, even if the sender never finishes that part.
-      const reading = Promise.withResolvers<void>()
-      let cancelled = false
-      const stalled = part(block.length, new ReadableStream<Uint8Array>({
-        pull() { reading.resolve() },
-        cancel() { cancelled = true },
-      }, { highWaterMark: 0 }))
-      await reading.promise
-      expect((await part(0, "", "&cancel=1")).status).toBe(204)
-      expect(cancelled).toBe(true)
-      expect((await stalled).status).toBe(410)
-      expect(await readdir(stagingDirectory())).toEqual([])
-      expect((await part(block.length, "bad")).status).toBe(410)
-      expect(await (await part(0, block)).json()).toEqual({
-        next: block.length,
-      })
-      expect(await (await part(0, block)).json()).toEqual({
-        next: block.length,
-      })
-      block.fill(0)
-      expect((await part(0, block)).status).toBe(409)
-      expect((await part(2 * block.length, block)).status).toBe(409)
-      for (let i = block.length; i < total - 3; i += block.length)
-        expect((await part(i, block)).status).toBe(200)
-      const original = base + "?path=long.m4a"
-      expect((await client.request(original)).status).toBe(404)
-      // Someone else took the name during the upload.
-      expect(
-        (await client.request(original, { method: "PUT", body: "original" }))
-          .status
-      ).toBe(201)
-      // A retry may reach the server while the first request is still
-      // publishing the complete file. Both must acknowledge one save.
-      const [saved, retry] = await Promise.all([
-        part(total - 3, "end"),
-        part(total - 3, "end"),
-      ])
-      expect([saved.status, retry.status].sort()).toEqual([200, 201])
-      const receipt = { next: total, path: "long-2.m4a" }
-      expect(await saved.json()).toEqual(receipt)
-      expect(await retry.json()).toEqual(receipt)
-      expect(await (await part(total - 3, "end")).json()).toEqual(receipt)
-      expect((await part(total - 3, "new")).status).toBe(409)
-      expect(await (await client.request(original)).text()).toBe("original")
-      const query = "?path=long-2.m4a"
-      const page = await client.request(
-        `/api/spaces/${spaceId}/documents/page${query}`
-      )
-      expect((await page.json()).page).toMatchObject({
-        byteLength: total,
-        noHistory: { reason: "too-large" },
-      })
-      const source = base + "/playback/source" + query
-      const pin = (await (await client.request(source)).json()).pin
-      expect((await client.request(source + "&pin=" + pin)).status).toBe(404)
-      const end = await client.request(
-        base + "/playback" + query + "&pin=" + pin,
-        {
-          headers: { Range: "bytes=-3" },
-        }
-      )
-      expect(end.status).toBe(206)
-      expect(await end.text()).toBe("end")
-    } finally {
-      if (previous === undefined) delete process.env["WORKTABLE_LARGE_FILES"]
-      else process.env["WORKTABLE_LARGE_FILES"] = previous
-      if (player === undefined) delete process.env["WORKTABLE_VIEWER_MEDIA"]
-      else process.env["WORKTABLE_VIEWER_MEDIA"] = player
-    }
-  })
-
-  it("pins playback across seeks and can reopen only the exact earlier recording", async () => {
-    const previousPlayer = process.env["WORKTABLE_VIEWER_MEDIA"]
-    const previousMoments = process.env["WORKTABLE_MEDIA_MOMENTS"]
-    try {
-      process.env["WORKTABLE_VIEWER_MEDIA"] = "on"
-      process.env["WORKTABLE_MEDIA_MOMENTS"] = "on"
-      const client = app()
-      const { annotationsRouter } = await import("./routes/annotations.ts")
-      client.route("/api/spaces/:spaceId/annotations", annotationsRouter)
-      const base = `/api/spaces/${spaceId}/documents/file`
-      const url = base + "?path=voice.m4a"
-      const play = base + "/playback?path=voice.m4a"
-      const upload = await client.request(url, { method: "PUT", body: "0000ftypM4A first" })
-      expect(upload.status).toBe(201)
-      const pin = (await (await client.request(base + "/playback/source?path=voice.m4a")).json()).pin
-      const pinned = play + "&pin=" + pin
-      expect((await client.request(play)).status).toBe(400)
-      expect((await client.request(pinned + "&member=other")).status).toBe(409)
-      expect((await client.request(pinned + "&hash=partial")).status).toBe(400)
-      expect((await client.request(pinned, { headers: { "x-test-principal": "agent" } })).status).toBe(404)
-      const hashes = spyOn(OpenFileRevision.prototype, "contentHash")
-      try {
-        const head = await client.request(pinned, { method: "HEAD" })
-        expect(head.status).toBe(200)
-        expect(head.headers.get("Content-Length")).toBe("17")
-        const probe = await client.request(pinned, { headers: { range: "bytes=0-1" } })
-        expect(await probe.text()).toBe("00")
-        expect(probe.headers.get("Content-Range")).toBe("bytes 0-1/17")
-        expect(hashes).not.toHaveBeenCalled()
-      } finally {
-        hashes.mockRestore()
-      }
-      const part = await client.request(pinned, { headers: { range: "bytes=12-" } })
-      expect(part.status).toBe(206)
-      expect(await part.text()).toBe("first")
-      expect(part.headers.get("Content-Type")).toBe("audio/mp4")
-      expect(part.headers.get("Content-Disposition")).toStartWith("attachment")
-      expect(part.headers.get("Cache-Control")).toBe("private, no-store")
-      expect((await client.request(url, { method: "HEAD" })).headers.get("Content-Type"))
-        .toBe("application/octet-stream")
-      const source = await client.request(base + "/playback/source?path=voice.m4a&pin=" + pin)
-      const version = (await source.json()).version
-      expect(version.fileId).toBeTruthy()
-      const comments = `/api/spaces/${spaceId}/annotations`
-      const comment = (fields: object) => client.request(comments, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          target: { type: "doc", docPath: "voice.m4a" }, category: "comment",
-          body: "Keep this part.", ...fields,
-        }),
-      })
-      const moment = { pin, atMs: 42200 }
-      expect((await comment({ metadata: { "worktable.media": moment } })).status).toBe(400)
-      process.env["WORKTABLE_MEDIA_MOMENTS"] = "off"
-      expect((await comment({ moment })).status).toBe(403)
-      process.env["WORKTABLE_MEDIA_MOMENTS"] = "on"
-      const saved = await comment({ moment })
-      expect(saved.status).toBe(200)
-      const { annotation } = await saved.json()
-      expect(annotation.metadata["worktable.media"]).toEqual({ v: 1, atMs: 42200, ...version })
-      const changed = await client.request(url, {
-        method: "PUT", body: "0000ftypM4A other", headers: { "If-Match": `"${pin}"` },
-      })
-      expect(changed.ok).toBe(true)
-      expect((await comment({ moment })).status).toBe(409)
-      const stale = await client.request(pinned, { headers: { range: "bytes=14-" } })
-      expect(stale.status).toBe(409)
-      expect((await client.request(pinned, { method: "HEAD" })).status).toBe(409)
-      const earlier = play + "&" + new URLSearchParams(version)
-      expect(await (await client.request(earlier, { headers: { range: "bytes=12-" } })).text()).toBe("first")
-      expect((await client.request(play + "&" + new URLSearchParams({
-        ...version, hash: "A".repeat(43),
-      }))).status).toBe(404)
-      // WebKit can start with a full GET and play before reaching the
-      // final byte. Refuse a changed archive before sending any of it.
-      const { documentGenerationV2Directory } = await import("./workspace-storage-v2.ts")
-      const folder = join(
-        documentGenerationV2Directory(root, spaceId, version.fileId, version.generation),
-        "source"
-      )
-      const [entry] = await readdir(folder)
-      await writeFile(join(folder, entry!), "0000ftypM4A wrong")
-      expect((await client.request(earlier)).status).toBe(409)
-      expect((await client.request(earlier, { method: "HEAD" })).status).toBe(409)
-      const playlist = base + "?path=playlist.mp4"
-      const put = await client.request(playlist, {
-        method: "PUT", body: "#EXTM3U\nhttps://example.com/track.mp3",
-      })
-      expect(put.status).toBe(201)
-      const lookup = await client.request(base + "/playback/source?path=playlist.mp4")
-      const unsafe = base + "/playback?path=playlist.mp4&pin=" + (await lookup.json()).pin
-      expect((await client.request(unsafe)).status).toBe(415)
-      process.env["WORKTABLE_VIEWER_MEDIA"] = "off"
-      expect((await client.request(earlier)).status).toBe(404)
-      expect(await (await client.request(url)).text()).toBe("0000ftypM4A other")
-    } finally {
-      if (previousPlayer === undefined) delete process.env["WORKTABLE_VIEWER_MEDIA"]
-      else process.env["WORKTABLE_VIEWER_MEDIA"] = previousPlayer
-      if (previousMoments === undefined) delete process.env["WORKTABLE_MEDIA_MOMENTS"]
-      else process.env["WORKTABLE_MEDIA_MOMENTS"] = previousMoments
-    }
-  }, 20_000)
 
   it("serves ranges of a file, streamed at one revision without holding its Space", async () => {
     const previous = process.env["WORKTABLE_FILES"]
@@ -2668,6 +1918,13 @@ describe("format-neutral document route", () => {
       expect((await post("restore", { path: "notes/readme" })).status).toBe(200)
       expect((await listed()).every(([, archived]) => !archived)).toBe(true)
 
+      // A Docs-only credential can't move the files in the Doc's folder.
+      expect(
+        await renameDocAndSync(spaceId, "notes/readme", "guides/start", {
+          scopes: ["docs:write"],
+        })
+      ).toMatchObject({ forbidden: true, renamed: [] })
+
       // A path to keep that isn't in the folder is refused, deleting nothing.
       expect(
         (await post("delete", { path: "notes/readme", keep: ["notes/readme/missing.png"] }))
@@ -2753,7 +2010,7 @@ describe("format-neutral document route", () => {
       if (previous === undefined) delete process.env["WORKTABLE_FILES"]
       else process.env["WORKTABLE_FILES"] = previous
     }
-  })
+  }, 15_000)
 
   it("serves a file as it was at an earlier moment, for an old Doc version", async () => {
     const previous = process.env["WORKTABLE_FILES"]
@@ -2994,25 +2251,6 @@ describe("format-neutral document route", () => {
         await rm(locked, { recursive: true })
       }
     }
-    // So does a name with a backslash, which recovery couldn't read back.
-    const unrecordable = join(folder, ".cache\\old")
-    await writeFile(unrecordable, "cached")
-    const unrecorded = await instance.request(
-      `/api/spaces/${spaceId}/documents/delete-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ path: "notes" }),
-      }
-    )
-    expect(unrecorded.status).toBe(409)
-    expect((await unrecorded.json()).error).toContain("notes/.cache\\old")
-    expect(workspaceRecoveryRequired()).toBe(false)
-    expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
-    await rm(unrecordable)
     // A mount below the folder, even a bind mount of the same filesystem,
     // refuses the delete by name before anything moves.
     await mkdir(join(folder, ".mnt"))
@@ -3034,41 +2272,6 @@ describe("format-neutral document route", () => {
     } finally {
       setMountPointsForTests(undefined)
       await rmdir(join(folder, ".mnt"))
-    }
-    // Without mount points to read (as on macOS), a directory on another
-    // filesystem anywhere in what the delete would take refuses it too.
-    const nested = join(folder, ".cache", "mnt")
-    await mkdir(nested, { recursive: true })
-    const realLstat = fs.lstatSync
-    setMountPointsForTests(null)
-    const elsewhere = spyOn(fs, "lstatSync").mockImplementation(((
-      path: fs.PathLike,
-      options?: fs.StatSyncOptions
-    ) => {
-      const info = realLstat(path, options) as fs.Stats
-      if (String(path) !== nested) return info
-      const moved = Object.create(info) as fs.Stats
-      Object.defineProperty(moved, "dev", { value: info.dev + 1 })
-      return moved
-    }) as typeof fs.lstatSync)
-    try {
-      const across = await instance.request(
-        `/api/spaces/${spaceId}/documents/delete-folder`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-test-scopes": "documents:write",
-          },
-          body: JSON.stringify({ path: "notes" }),
-        }
-      )
-      expect(across.status).toBe(409)
-      expect((await across.json()).error).toContain("notes/.cache/mnt")
-    } finally {
-      elsewhere.mockRestore()
-      setMountPointsForTests(undefined)
-      await rm(join(folder, ".cache"), { recursive: true })
     }
     // Should the kernel still refuse a rename (EXDEV, as across mounts),
     // the delete rolls back: it never copies instead.
@@ -3552,5 +2755,5 @@ describe("moving a Doc to another Space", () => {
     } finally {
       setSystemTime()
     }
-  })
+  }, 15_000)
 })

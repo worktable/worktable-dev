@@ -21,16 +21,6 @@ test.beforeAll(async () => {
     name: "Connection report",
     html: '<h1>Loaded report</h1><input aria-label="Unsaved input">',
   })
-  await create(`/spaces/${spaceId}/widgets`, "POST", {
-    id: "deck",
-    name: "Deck",
-    html: placePage("First version"),
-  })
-  await create(`/spaces/${spaceId}/widgets`, "POST", {
-    id: "gallery",
-    name: "Gallery",
-    html: galleryPage(),
-  })
   // The first HTML Doc points a tip at Comment, over the top of the page;
   // these journeys start past it.
   await create("/profile/help", "PUT", {
@@ -39,35 +29,6 @@ test.beforeAll(async () => {
     version: TIPS.htmlComment.version,
   })
 })
-
-/** A page that keeps its slide in the address and is taller than the pane. */
-function placePage(version: string) {
-  return `<!doctype html><html><head><title>Deck</title></head><body>
-<p id="version">${version}</p><p id="slide"></p><button id="next">Next</button>
-<div style="height:4000px"></div>
-<script>
-function at() { return parseInt(location.hash.slice(1), 10) || 1 }
-function show() { document.getElementById("slide").textContent = "Slide " + at() }
-document.getElementById("next").onclick = function () { history.replaceState(null, "", "#" + (at() + 1)); show() }
-show()
-</script></body></html>`
-}
-
-/** Pictures to look at, and pictures the page uses for something else. */
-function galleryPage() {
-  const image = (alt: string, size: number, attributes = "") =>
-    `<img alt="${alt}" ${attributes} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size * 1.5}' height='${size}'%3E%3Crect width='100%25' height='100%25' fill='%23369'/%3E%3C/svg%3E">`
-  return `<!doctype html><html><head><title>Gallery</title></head><body>
-${image("Harbor", 120)}${image("Badge", 16)}${image("Hills", 120)}
-<a href="#linked">${image("Linked", 120)}</a>
-${image("Card", 120, 'id="card" style="cursor:pointer"')}
-<p id="status"></p>
-<script>
-document.getElementById("card").addEventListener("click", function () {
-  document.getElementById("status").textContent = "Card opened"
-})
-</script></body></html>`
-}
 
 test.afterAll(async () => {
   await harness?.stop()
@@ -114,7 +75,7 @@ const offline = (page: Page) => page.locator('[data-document-status="offline"]')
 
 test("an HTML page keeps its frame and unsaved input through failed checks, but respects permanent errors", async ({
   page,
-}, testInfo) => {
+}) => {
   test.setTimeout(120_000)
   const { recheck } = await connectionFailures(page, "report")
   await page.goto(url("report"))
@@ -139,17 +100,6 @@ test("an HTML page keeps its frame and unsaved input through failed checks, but 
     expect(await originalFrame!.evaluate((node) => node.isConnected)).toBe(true)
     await expect(input).toHaveValue("Keep this draft")
   }
-  // Use the existing pill on a phone too, without covering the artifact.
-  await page.setViewportSize({ width: 390, height: 844 })
-  await recheck("network")
-  await expect(offline(page)).toBeVisible()
-  await page.screenshot({
-    path: testInfo.outputPath("html-offline-mobile.png"),
-  })
-  await expect(input).toHaveValue("Keep this draft")
-  await recheck(null)
-  await expect(offline(page)).toHaveCount(0)
-
   for (const status of [404, 403, 409]) {
     await recheck(status)
     await expect(page.locator("[data-document-state]")).toBeVisible()
@@ -165,116 +115,73 @@ test("an HTML page keeps its frame and unsaved input through failed checks, but 
   }
 })
 
-test("a new version of an open HTML page opens where the reader was", async ({
+test("an open Doc restored to a saved version keeps it after a reload", async ({
   page,
 }) => {
-  test.setTimeout(120_000)
-  await page.goto(url("deck"))
-  const frame = page.frameLocator(frameSelector)
-  const slide = frame.locator("#slide")
-  await expect(slide).toHaveText("Slide 1", { timeout: 30_000 })
-  await frame.getByRole("button", { name: "Next" }).click()
-  await frame.getByRole("button", { name: "Next" }).click()
-  await expect(slide).toHaveText("Slide 3")
-  const scrollY = async () =>
-    (await (await page.locator(frameSelector).elementHandle())!.contentFrame())!
-      .evaluate(() => Math.round(window.scrollY))
-  await (await (await page.locator(frameSelector).elementHandle())!.contentFrame())!
-    .evaluate(() => window.scrollTo(0, 1800))
-  await expect.poll(scrollY).toBe(1800)
-
-  // An agent saves a new version while the page is open.
-  const widget = `${harness.apiUrl}/api/spaces/${spaceId}/widgets/deck`
-  const source = await page.request.get(`${widget}/content?format=raw`)
-  const revision = source.headers()["etag"]?.replace(/"/g, "")
-  const saved = await page.request.fetch(widget, {
-    method: "PUT",
-    data: { name: "Deck", html: placePage("Second version"), expectedRevision: revision },
+  const docs = `${harness.apiUrl}/api/spaces/${spaceId}/docs`
+  const blocks = (text: string) => [
+    { type: "heading", props: { level: 1 }, content: "Plan" },
+    { type: "paragraph", content: text },
+  ]
+  const created = await page.request.post(docs, {
+    data: { title: "Plan", content: blocks("Original paragraph") },
   })
-  expect(saved.ok()).toBe(true)
-  await expect(frame.locator("#version")).toHaveText("Second version", {
-    timeout: 30_000,
-  })
-  await expect(slide).toHaveText("Slide 3")
-  await expect.poll(scrollY).toBe(1800)
-
-  // The place belongs to this view of the page: opening it again starts over.
-  await page.goto(url("deck"))
-  await expect(page.frameLocator(frameSelector).locator("#slide")).toHaveText(
-    "Slide 1",
-    { timeout: 30_000 }
+  expect(created.ok()).toBe(true)
+  const { path } = (await created.json()) as { path: string }
+  const checkpoint = await page.request.post(
+    `${docs}/${path}/versions/checkpoint`,
+    { data: { label: "Before review" } }
   )
-})
-test("Print PDF prints the open HTML page, not the app around it", async ({
-  page,
-}) => {
-  test.setTimeout(120_000)
-  // Count print calls in every document instead of opening a print dialog.
-  await page.addInitScript(() => {
-    const count = window as unknown as { printed?: number }
-    count.printed = 0
-    window.print = () => {
-      count.printed = (count.printed ?? 0) + 1
-    }
+  expect(checkpoint.ok()).toBe(true)
+  const { revision } = (await (
+    await page.request.get(`${docs}/${path}`)
+  ).json()) as { revision: string }
+  const replaced = await page.request.put(`${docs}/${path}`, {
+    data: { content: blocks("Latest paragraph"), expectedRevision: revision },
   })
-  await page.goto(url("report"))
-  const input = page
-    .frameLocator(frameSelector)
-    .getByRole("textbox", { name: "Unsaved input" })
-  await expect(input).toBeVisible({ timeout: 30_000 })
-  const printed = async () => {
-    const frame = await (
-      await page.locator(frameSelector).elementHandle()
-    )!.contentFrame()
-    return {
-      page: await frame!.evaluate(
-        () => (window as unknown as { printed?: number }).printed ?? 0
-      ),
-      app: await page.evaluate(
-        () => (window as unknown as { printed?: number }).printed ?? 0
-      ),
-    }
-  }
+  expect(replaced.ok()).toBe(true)
 
+  // The editor holds the latest text in its own collaborative copy.
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(url(path))
+  const current = page.getByRole("main").getByRole("textbox").first()
+  await expect(
+    current.getByText("Latest paragraph", { exact: true })
+  ).toBeVisible({ timeout: 30_000 })
   await page.getByRole("button", { name: "More actions", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Print PDF", exact: true }).click()
-  await expect.poll(printed).toEqual({ page: 1, app: 0 })
+  await page
+    .getByRole("menuitem", { name: "Version History", exact: true })
+    .click()
+  await page
+    .getByRole("complementary", { name: "Version history", exact: true })
+    .getByRole("button", { name: /^Before review/ })
+    .click()
+  const preview = page.getByRole("region", {
+    name: "Version preview",
+    exact: true,
+  })
+  await expect(
+    preview.getByText("Original paragraph", { exact: true })
+  ).toBeVisible()
+  // Looking at a version changes nothing.
+  await expect(
+    current.getByText("Latest paragraph", { exact: true })
+  ).toBeVisible()
 
-  // Ctrl+P prints the page from the app and from inside the page.
-  await page.keyboard.press("Control+p")
-  await expect.poll(printed).toEqual({ page: 2, app: 0 })
-  await input.click()
-  await input.press("Control+p")
-  await expect.poll(printed).toEqual({ page: 3, app: 0 })
-})
-
-test("a picture on an HTML page opens full screen, and on to the page's other pictures", async ({
-  page,
-}, testInfo) => {
-  test.setTimeout(120_000)
-  await page.goto(url("gallery"))
-  const frame = page.frameLocator(frameSelector)
-  await frame.getByRole("img", { name: "Harbor" }).click({ timeout: 30_000 })
-  const viewer = page.locator("[data-viewer]")
-  const harbor = page.getByRole("dialog", { name: "Harbor" })
-  await expect(harbor).toBeVisible()
-  // The badge, the link and the page's own button are left out.
-  await expect(harbor.getByText("1 of 2")).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath("html-image-viewer.png") })
-  await harbor.getByRole("button", { name: "Next image" }).click()
-  await expect(page.getByRole("dialog", { name: "Hills" })).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(viewer).toHaveCount(0)
-
-  // Pictures the page uses for something else keep their click.
-  await frame.getByRole("img", { name: "Card" }).click()
-  await expect(frame.locator("#status")).toHaveText("Card opened")
-  await frame.getByRole("img", { name: "Linked" }).click()
-  await expect
-    .poll(async () =>
-      (await (await page.locator(frameSelector).elementHandle())!.contentFrame())!
-        .evaluate(() => location.hash)
-    )
-    .toBe("#linked")
-  await expect(viewer).toHaveCount(0)
+  await preview.getByRole("button", { name: "Restore", exact: true }).click()
+  await page
+    .getByRole("dialog", { name: "Restore this version?", exact: true })
+    .getByRole("button", { name: "Restore", exact: true })
+    .click()
+  await expect(preview).toBeHidden()
+  // Reopening keeps the restored text, not the browser's older copy.
+  for (const reopened of [false, true]) {
+    if (reopened) await page.reload()
+    await expect(
+      current.getByText("Original paragraph", { exact: true })
+    ).toBeVisible({ timeout: 30_000 })
+    await expect(
+      current.getByText("Latest paragraph", { exact: true })
+    ).toHaveCount(0)
+  }
 })

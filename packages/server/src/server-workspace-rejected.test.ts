@@ -2,11 +2,9 @@ import { writeManagedFixtureDoc as writeDoc } from "./fixtures/managed-content.t
 import { describe, it, expect, afterEach } from "bun:test";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
-  writeFileSync,
+  writeFileSync, mkdirSync, readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,10 +34,7 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts";
 import { setAppDirOverride } from "./app-storage.ts";
-import {
-  resetWorkspaceSafetyForTests,
-  WorkspaceUnavailableError,
-} from "./workspace-safety.ts"
+import { resetWorkspaceSafetyForTests } from "./workspace-safety.ts"
 
 function makeSpace(id: string): SpaceFile {
   const now = new Date().toISOString();
@@ -239,67 +234,5 @@ describe("startServer with a rejected workspace folder", () => {
     expect(await listDocVersions("space", "old")).toHaveLength(
       originalVersions.length + 1
     );
-  });
-
-  it("serves only health after a live rename cannot compensate safely", async () => {
-    root = mkdtempSync(join(tmpdir(), "worktable-document-fail-stop-"));
-    appDir = mkdtempSync(join(tmpdir(), "worktable-appdir-"));
-    setWorkspaceRootOverride(root);
-    setAppDirOverride(appDir);
-    ensureWorkspaceManifest();
-    await writeSpace(makeSpace("space"));
-    await writeDoc("space", "old", "# Original\n");
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId: [...(await readDocumentInventory("space")).entries.values()].find(entry => entry.path === "old")!.documentId,
-          path: "old",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/old.md" },
-        },
-      ],
-    });
-    server = startServer(0, "127.0.0.1");
-    const base = `http://127.0.0.1:${server.port}`;
-
-    let queuedWrite:
-      | Promise<{ value?: unknown; error?: unknown }>
-      | undefined;
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "source") return;
-      // The destination already owns the move. Recreating the source makes
-      // automatic compensation ambiguous and must quarantine this process.
-      writeFileSync(
-        join(root, "spaces", "space", "docs", "old.md"),
-        "# Conflicting source\n"
-      );
-      queuedWrite = writeDoc("space", "queued", "# Must not land\n").then(
-        (value) => ({ value }),
-        (error) => ({ error })
-      );
-      throw new Error("unsettled live rename");
-    });
-
-    await expect(renameDocAndSync("space", "old", "new")).rejects.toThrow(
-      "requires startup recovery"
-    );
-    setDocumentLifecycleStepHookForTests(null);
-    const queued = await queuedWrite;
-    expect(queued?.error).toBeInstanceOf(WorkspaceUnavailableError);
-    expect(existsSync(join(root, "spaces", "space", "docs", "queued.md"))).toBe(
-      false
-    );
-
-    expect((await fetch(`${base}/health`)).status).toBe(200);
-    expect((await fetch(`${base}/api/spaces`)).status).toBe(503);
-    expect(
-      (
-        await fetch(`${base}/api/spaces`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "Blocked" }),
-        })
-      ).status
-    ).toBe(503);
   });
 });

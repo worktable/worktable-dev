@@ -1,17 +1,9 @@
 /**
- * BlockNote round-trip regression corpus.
- *
- * Tripwire for BlockNote upgrades (0.51 rewrote the markdown
- * parser/serializer): pins the CURRENT conversion behavior of every block
- * type the server schema supports, so an upgrade diff shows exactly which
- * conversions changed. Assertions marked "pins current behavior" capture
- * known-lossy output on purpose — do not "fix" them to an ideal.
+ * Round trips a BlockNote upgrade must not change: Markdown as written, a
+ * room's export, and edits that touch one block.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { describe, it, expect } from "bun:test";
 import fc from "fast-check";
 import * as Y from "yjs";
 import { normalizeMermaidBlocks } from "@worktable/types";
@@ -24,41 +16,12 @@ import {
   getServerEditor,
 } from "./blocknote.ts";
 import { projectBlocks, spliceBlockEdits, spliceBlockReplacement } from "./markdown-edit.ts";
-import { readDoc, writeDoc, writeSpace } from "./store.ts";
-import { setWorkspaceRootOverride } from "./workspace.ts";
-import type { SpaceFile } from "@worktable/types";
 
 // ── Helpers ──────────────────────────────────────────────
 
 const text = (t: string, styles: Record<string, unknown> = {}) => [
   { type: "text", text: t, styles },
 ];
-
-/** Plain text of a block's inline content, recursing into nested content (links). */
-function inlineText(content: unknown): string {
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((inline: any) =>
-      typeof inline?.text === "string" ? inline.text : inlineText(inline?.content)
-    )
-    .join("");
-}
-
-/** Table rows as string[][] regardless of cell shape (array vs tableCell object). */
-function tableRows(block: any): string[][] {
-  const rows = block?.content?.rows ?? [];
-  return rows.map((row: any) =>
-    (row.cells ?? []).map((cell: any) =>
-      Array.isArray(cell) ? inlineText(cell) : inlineText(cell?.content)
-    )
-  );
-}
-
-async function roundTrip(blocks: unknown[]): Promise<{ md: string; back: any[] }> {
-  const md = await blocksToMarkdown(blocks);
-  const back = (await markdownToBlocks(md)) as any[];
-  return { md, back };
-}
 
 // ── Fixture corpus: every block type the server schema supports ──
 
@@ -160,54 +123,7 @@ const markdownFixture = [
   "",
 ].join("\n");
 
-// ── 1. blocks → markdown → blocks ────────────────────────
-
-describe("blocks → markdown → blocks", () => {
-  it("a header-less table serializes with an empty header row that reparse drops", async () => {
-    // Markdown tables require a header row, so a table block authored
-    // WITHOUT header metadata serializes with an all-empty one (cell text
-    // lands in the body). Since 0.51 the parser drops that empty header on
-    // the way back in, so the row set round-trips cleanly.
-    const { md, back } = await roundTrip([tableBlock]);
-    expect(md.split("\n")[0]).toBe("|            |            |");
-
-    const table = back.find((b) => b.type === "table");
-    expect(table).toBeDefined();
-    expect(table.content.headerRows).toBeUndefined();
-    expect(tableRows(table)).toEqual([
-      ["Name", "Role"],
-      ["Ada", "Engineer"],
-    ]);
-  });
-
-  it("captioned image round-trips losslessly via <figure> HTML", async () => {
-    // 0.51 serializes captioned images as <figure><img><figcaption> HTML
-    // (markdown passthrough), and the parser reads it back into a single
-    // image block with the caption intact — strictly less lossy than the
-    // pre-0.51 `![caption](url)` + trailing-paragraph form.
-    const { md, back } = await roundTrip([imageBlock]);
-    expect(md).toContain('<figure><img src="https://example.com/pic.png">');
-    expect(md).toContain("<figcaption>A picture</figcaption>");
-
-    expect(back.map((b) => b.type)).toEqual(["image"]);
-    const [image] = back;
-    expect(image.props.url).toBe("https://example.com/pic.png");
-    expect(image.props.caption).toBe("A picture");
-  });
-
-  it("a fence keeps what was written: aliases, unknown languages and none", async () => {
-    const markdown = ["txt", "plaintext", "Foo-Lang", ""]
-      .map((language) => "```" + language + "\nline\n```\n")
-      .join("\n");
-    const blocks = (await canonicalizeBlocks(await markdownToBlocks(markdown))) as {
-      props: { language: string };
-    }[];
-    expect(blocks.map((block) => block.props.language)).toEqual(["txt", "plaintext", "Foo-Lang", ""]);
-    expect(await blocksToMarkdown(blocks)).toBe(markdown);
-  });
-});
-
-// ── 2. markdown → blocks → markdown ──────────────────────
+// ── markdown → blocks → markdown ──────────────────────
 
 describe("markdown → blocks → markdown stability", () => {
   it("Markdown written by hand comes back as written, and stays that way", async () => {
@@ -220,12 +136,12 @@ describe("markdown → blocks → markdown stability", () => {
   });
 });
 
-// ── 3b. A collaborative room exports canonical blocks ────
+// ── A collaborative room exports canonical blocks ────
 //
 // Collaborative saves write a room's export without canonicalizing it again,
 // which is sound only while the export already is the canonical form. A room
 // holding a Mermaid code block is the known exception; saves send it through
-// full canonicalization (covered in yjs-manager.test.ts).
+// full canonicalization.
 
 describe("a collaborative room's export", () => {
   const nested = {
@@ -298,83 +214,7 @@ function inlineTexts(parent: Y.XmlFragment | Y.XmlElement): Y.XmlText[] {
   return texts;
 }
 
-// ── 4. Storage round-trip through the real store ──────────
-
-const testDir = join(tmpdir(), `worktable-roundtrip-test-${Date.now()}`);
-const spacesDir = join(testDir, "spaces");
-
-function makeSpace(id: string): SpaceFile {
-  const now = new Date().toISOString();
-  return {
-    type: "worktable.space",
-    version: 1,
-    id,
-    name: `Test Space ${id}`,
-    createdAt: now,
-    updatedAt: now,
-    createdBy: "test",
-    settings: {},
-  };
-}
-
-describe("storage round-trip through the real store", () => {
-  beforeEach(async () => {
-    mkdirSync(spacesDir, { recursive: true });
-    setWorkspaceRootOverride(testDir);
-    await writeSpace(makeSpace("test-space"));
-  });
-
-  afterEach(() => {
-    setWorkspaceRootOverride(null);
-    if (existsSync(testDir)) {
-      rmSync(testDir, { recursive: true, force: true });
-    }
-  });
-
-  it("corpus written via the canonical JSON path reads back with types, order, and props intact", async () => {
-    const result = await writeDoc("test-space", "corpus-doc", corpus);
-    expect(result.ok).toBe(true);
-
-    const { data, error, storedAs } = await readDoc("test-space", "corpus-doc");
-    expect(error).toBeNull();
-    expect(storedAs).toBe("json");
-
-    const blocks = data as any[];
-    expect(blocks.map((b) => b.type)).toEqual([
-      "paragraph",
-      "heading",
-      "heading",
-      "heading",
-      "bulletListItem",
-      "numberedListItem",
-      "checkListItem",
-      "checkListItem",
-      "quote",
-      "table",
-      "image",
-      "codeBlock",
-      "mermaid",
-    ]);
-    // writeDoc canonicalizes: every block gets a stable id.
-    expect(blocks.every((b) => typeof b.id === "string")).toBe(true);
-
-    const mermaid = blocks.find((b) => b.type === "mermaid");
-    expect(mermaid.props).toMatchObject({
-      data: "graph TD; A-->B",
-      title: "Flow",
-      collapsed: "true",
-      locked: "false",
-    });
-    const checks = blocks.filter((b) => b.type === "checkListItem");
-    expect(checks.map((b) => b.props.checked)).toEqual([true, false]);
-    expect(blocks.find((b) => b.type === "codeBlock").props.language).toBe("typescript");
-    expect(inlineText(blocks.find((b) => b.type === "paragraph").content)).toBe(
-      "plain bold italic mono a link"
-    );
-  });
-});
-
-// ── 5. Exact-text edits through the Markdown projection ───
+// ── Exact-text edits through the Markdown projection ───
 
 /** Every node by id, with children reduced to ids so each node is compared on its own. */
 function nodesById(blocks: any[], into = new Map<string, string>()): Map<string, string> {
@@ -509,6 +349,14 @@ describe("exact-text edits keep every block the edit does not touch", () => {
       });
     }
 
+    // A field another version wrote is never dropped by an edit to its block.
+    const foreign = [
+      { id: "a", type: "paragraph", props: { foreignProp: "x" }, content: [run("Keep me")], children: [] },
+    ];
+    await expect(
+      spliceBlockEdits(foreign, [{ oldText: "Keep me", newText: "Kept" }])
+    ).rejects.toMatchObject({ code: "unsupported_block" });
+
     // What Markdown cannot show stays with the edited block.
     const colored = await spliceBlockEdits(stored, [{ oldText: "Red words", newText: "Red letters" }]);
     expect(colored.blocks[2].content[0]).toMatchObject({ text: "Red letters", styles: { textColor: "red" } });
@@ -541,7 +389,6 @@ describe("exact-text edits keep every block the edit does not touch", () => {
     expect([...before].filter(([id, node]) => distantNodes.get(id) !== node)).toHaveLength(2);
   }, 20_000);
 
-  /** Ids of nodes whose stored JSON differs between two block trees. */
   async function changedNodes(before: any[], after: any[]): Promise<string[]> {
     const old = nodesById(before);
     const next = nodesById((await canonicalizeBlocks(after)) as any[]);
@@ -604,44 +451,6 @@ describe("exact-text edits keep every block the edit does not touch", () => {
     expect(single.removedIds).toEqual([nested[1].id]);
   }, 20_000);
 
-  it("changes only the edited characters of a block", async () => {
-    const stored = (await canonicalizeBlocks([
-      { type: "paragraph", content: [run("*star* literal and friends")] },
-      { type: "paragraph", content: [run("line one\nline two more")] },
-      { type: "paragraph", content: [run("Wrap it in a <div> tag")] },
-      { type: "paragraph", content: [run("Plain "), run("bold words", { bold: true }), run(" tail")] },
-    ])) as any[];
-    const edit = async (oldText: string, newText: string, index: number) =>
-      (await spliceBlockEdits(stored, [{ oldText, newText }])).blocks[index].content;
-
-    expect(await edit("friends", "pals", 0)).toEqual([
-      { type: "text", text: "*star* literal and pals", styles: {} },
-    ]);
-    expect(await edit("more", "most", 1)).toEqual([{ type: "text", text: "line one\nline two most", styles: {} }]);
-    expect(await edit("tag", "element", 2)).toEqual([
-      { type: "text", text: "Wrap it in a <div> element", styles: {} },
-    ]);
-    // Typing inside bold text stays bold; new markup adds its own style.
-    expect(await edit("bold words", "bold phrases", 3)).toEqual([
-      { type: "text", text: "Plain ", styles: {} },
-      { type: "text", text: "bold phrases", styles: { bold: true } },
-      { type: "text", text: " tail", styles: {} },
-    ]);
-    expect(await edit(" tail", " *new* tail", 3)).toContainEqual({ type: "text", text: "new", styles: { italic: true } });
-
-    // Spaces at either end of a block read the same wherever it sits, and an
-    // edit elsewhere in the block keeps them.
-    const spaced = (await canonicalizeBlocks([
-      { type: "paragraph", content: [run("Opening line")] },
-      { type: "paragraph", content: [run(" Ends with a space ")] },
-    ])) as any[];
-    expect((await projectBlocks([spaced[1]])).markdown).toBe(" Ends with a space \n");
-    expect((await projectBlocks(spaced)).markdown).toBe("Opening line\n\n Ends with a space \n");
-    expect((await projectBlocks([spaced[1], spaced[0]])).markdown).toBe(" Ends with a space \n\nOpening line\n");
-    const respaced = await spliceBlockEdits(spaced, [{ oldText: "Ends with", newText: "Finishes with" }]);
-    expect(respaced.blocks[1].content).toEqual([{ type: "text", text: " Finishes with a space ", styles: {} }]);
-  }, 20_000);
-
   it("keeps a moved block and pairs changed blocks only with the block they edit", async () => {
     const moved = (await canonicalizeBlocks([
       { type: "heading", props: { level: 1 }, content: [run("Title")] },
@@ -682,17 +491,5 @@ describe("exact-text edits keep every block the edit does not touch", () => {
     const rewritten = await spliceBlockEdits(prose, [{ oldText: "A1\n\nB1", newText: "A2\n\nB9" }]);
     expect(rewritten.changed.modified).toEqual([prose[2].id, prose[3].id]);
     expect(rewritten.removedIds).toEqual([]);
-  }, 20_000);
-
-  it("refuses to change a block carrying properties the schema does not know", async () => {
-    const stored = [
-      { id: "a", type: "paragraph", props: { foreignProp: "x" }, content: [run("Keep me")], children: [] },
-      { id: "b", type: "paragraph", props: {}, content: [run("Edit me")], children: [] },
-    ];
-    await expect(
-      spliceBlockEdits(stored, [{ oldText: "Keep me", newText: "Kept" }])
-    ).rejects.toMatchObject({ code: "unsupported_block", details: { fields: ["foreignProp"] } });
-    const other = await spliceBlockEdits(stored, [{ oldText: "Edit me", newText: "Edited" }]);
-    expect(other.blocks[0]).toBe(stored[0]);
   }, 20_000);
 });

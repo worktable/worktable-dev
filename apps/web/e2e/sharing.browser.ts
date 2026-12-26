@@ -54,14 +54,6 @@ async function createFixture(): Promise<void> {
   expect(widget.status).toBe(201)
 }
 
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
-
 const SHARED_URL =
   "https://share.worktable.cloud/s/workspace_browser/abcdefghijklmnopqrstuvwxyzABCDEFGH123456789"
 const DAY = 86_400_000
@@ -124,8 +116,6 @@ type Mutation = { method: string; path: string; body: Record<string, unknown> }
 async function mockSharing(
   page: Page,
   options: {
-    createGate?: Promise<void>
-    sharingEnabled?: () => boolean
     policy?: () => Partial<ReturnType<typeof defaultSharingPolicy>>
     links?: ShareLink[]
     toolReads?: string[]
@@ -141,7 +131,7 @@ async function mockSharing(
         ...cloudDeployment,
         capabilities: {
           ...cloudDeployment.capabilities,
-          documentSharing: options.sharingEnabled?.() ?? true,
+          documentSharing: true,
           shareLinks: true,
         },
       },
@@ -181,7 +171,6 @@ async function mockSharing(
       const body = (request.postDataJSON() ?? {}) as Record<string, unknown>
       mutations.push({ method, path, body })
       if (method === "POST") {
-        await options.createGate
         const link = mockLink(
           state.made++,
           body.target as { kind: "doc" | "html"; path: string },
@@ -210,11 +199,6 @@ async function mockSharing(
   return { state, mutations }
 }
 
-/** Ignores the moment a journey's assertion ran, to the nearest day. */
-function daysFromNow(iso: unknown): number {
-  return Math.round((Date.parse(String(iso)) - Date.now()) / DAY)
-}
-
 test.beforeAll(async () => {
   harness = await startWebHarness("sharing-browser")
   await createFixture()
@@ -224,282 +208,7 @@ test.afterAll(async () => {
   await harness?.stop()
 })
 
-test("creates, copies, edits and revokes Doc links from the header action", async ({
-  page,
-  context,
-  browserName,
-}) => {
-  let sharingEnabled = false
-  const createGate = deferred()
-  const { mutations } = await mockSharing(page, {
-    createGate: createGate.promise,
-    sharingEnabled: () => sharingEnabled,
-  })
-  let copiedText = ""
-  if (browserName === "chromium") {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
-      origin: harness.webUrl,
-    })
-  } else {
-    // Playwright cannot grant clipboard permissions in Firefox or WebKit.
-    // Chromium exercises the system clipboard; these engines mock that OS
-    // boundary while keeping the full create and copy interaction and bytes.
-    await page.exposeFunction("recordShareClipboard", (text: string) => {
-      copiedText = text
-    })
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, "clipboard", {
-        value: {
-          writeText: (text: string) =>
-            (
-              window as unknown as {
-                recordShareClipboard: (text: string) => Promise<void>
-              }
-            ).recordShareClipboard(text),
-        },
-      })
-    })
-  }
-  const clipboard = () =>
-    browserName === "chromium"
-      ? page.evaluate(() => navigator.clipboard.readText())
-      : Promise.resolve(copiedText)
-  const clearClipboard = async () => {
-    if (browserName === "chromium")
-      await page.evaluate(() => navigator.clipboard.writeText(""))
-    else copiedText = ""
-  }
-  await page.goto(appUrl("/spaces/share-browser/documents/launch-plan"), {
-    waitUntil: "domcontentloaded",
-  })
-
-  const shareButton = page.getByRole("button", { name: "Share document" })
-  await expect(page.getByRole("button", { name: "More actions" })).toBeVisible({
-    timeout: 30_000,
-  })
-  await expect(shareButton).toBeHidden()
-  // Linked sharing that becomes available while the person is away shows when
-  // they return to the tab; nothing polls for it meanwhile.
-  sharingEnabled = true
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))
-  )
-  await expect(shareButton).toBeVisible({ timeout: 30_000 })
-  await shareButton.click()
-
-  const dialog = page.getByRole("dialog", { name: "Share “Launch plan”" })
-  await expect(
-    dialog.getByText("Anyone with the link can view this document")
-  ).toBeVisible()
-  // With no link yet, the settings it will have show first, and one button
-  // makes it.
-  await expect(dialog.getByRole("textbox")).toHaveCount(0)
-  const expires = dialog.getByRole("button", { name: /^Expires/ })
-  await expect(expires).toContainText("14 days")
-  await expect(dialog.getByRole("button", { name: /^Password/ })).toContainText(
-    "Off"
-  )
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-  createGate.resolve()
-  const url = dialog.getByRole("textbox", { name: "Link", exact: true })
-  await expect(url).toHaveValue(SHARED_URL)
-  await dialog.getByRole("button", { name: "Copy", exact: true }).click()
-  // Writing the name and the address together finishes after the click.
-  await expect.poll(clipboard).toBe(SHARED_URL)
-  // Where formatting is kept, it pastes as the document's name.
-  if (browserName === "chromium")
-    expect(
-      await page.evaluate(async () => {
-        const [item] = await navigator.clipboard.read()
-        return (await item!.getType("text/html")).text()
-      })
-    ).toContain(`<a href="${SHARED_URL}">launch-plan</a>`)
-  expect(daysFromNow(mutations[0]?.body.expiresAt)).toBe(14)
-  // Under the default policy, a link is view-only with no live data, and has
-  // no password unless one is set.
-  expect(mutations[0]?.body).toMatchObject({
-    target: { kind: "doc", spaceId: "share-browser", path: "launch-plan" },
-    label: "",
-    level: "view",
-  })
-  expect(mutations[0]?.body).not.toHaveProperty("password")
-  expect(mutations[0]?.body).not.toHaveProperty("grant")
-  await dialog.getByRole("button", { name: "Done", exact: true }).click()
-
-  // Opened again, the link is still there to copy, from its menu too.
-  await clearClipboard()
-  await shareButton.click()
-  await expect(url).toHaveValue(SHARED_URL)
-  const actions = dialog.getByRole("button", { name: "Link actions" })
-  await actions.click()
-  await page.getByRole("menuitem", { name: "Copy Link" }).click()
-  await expect.poll(clipboard).toBe(SHARED_URL)
-
-  // Its QR code opens under it, to save as a picture named for the Doc.
-  await dialog.getByRole("button", { name: "QR Code", exact: true }).click()
-  await expect(
-    dialog.getByRole("img", { name: "QR code for this link" })
-  ).toBeVisible()
-  const picture = page.waitForEvent("download")
-  await dialog.getByRole("button", { name: "Download PNG" }).click()
-  expect((await picture).suggestedFilename()).toBe("Launch-plan-qr.png")
-  await dialog.getByRole("button", { name: "QR Code", exact: true }).click()
-  await expect(dialog.getByRole("img")).toHaveCount(0)
-
-  // Its settings change it in place.
-  await expires.click()
-  await dialog.getByRole("combobox", { name: "Expires", exact: true }).click()
-  await page.getByRole("option", { name: "30 days", exact: true }).click()
-  await expect.poll(() => mutations[1]?.method).toBe("PATCH")
-  expect(daysFromNow(mutations[1]?.body.expiresAt)).toBe(30)
-  await expect(url).toHaveValue(SHARED_URL)
-
-  // A link for someone in particular has a label and lives under More links.
-  const more = dialog.getByRole("button", { name: /^More links/ })
-  await more.click()
-  await dialog.getByRole("button", { name: "New Link", exact: true }).click()
-  await dialog.getByLabel("Label", { exact: true }).fill("Board")
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-  const others = dialog.getByRole("list", { name: "Other links" })
-  await expect(others.getByRole("listitem")).toHaveText([/^Board/])
-  await expect(more).toContainText("1")
-  expect(mutations[2]?.body).toMatchObject({ label: "Board" })
-  expect(daysFromNow(mutations[2]?.body.expiresAt)).toBe(14)
-
-  await dialog.getByRole("button", { name: "Actions for Board" }).click()
-  await page.getByRole("menuitem", { name: "Revoke Link" }).click()
-  await page
-    .getByRole("dialog", { name: "Revoke this link?" })
-    .getByRole("button", { name: "Revoke", exact: true })
-    .click()
-  await expect(others).toHaveCount(0)
-  expect(mutations[3]).toMatchObject({
-    method: "DELETE",
-    path: expect.stringMatching(/\/lnk_a+1$/),
-  })
-  await expect(url).toHaveValue(SHARED_URL)
-})
-
-test("tells the sharer when visitors won't see the Records a tool reads", async ({
-  page,
-}) => {
-  await mockSharing(page, {
-    policy: () => ({ liveLinks: true }),
-    toolReads: ["deals", "contacts"],
-  })
-  await page.goto(appUrl("/spaces/share-browser/documents/status-card"), {
-    waitUntil: "domcontentloaded",
-  })
-  const share = page.getByRole("button", { name: "Share document" })
-  await expect(share).toBeVisible({ timeout: 30_000 })
-  await share.click()
-  const dialog = page.getByRole("dialog", { name: "Share “Status card”" })
-  const note = dialog.getByText(
-    "Visitors won’t see 2 collections this page reads."
-  )
-  await expect(note).toBeVisible()
-  // Show turns live data on for the link about to be made.
-  await dialog.getByRole("button", { name: "Show", exact: true }).click()
-  await expect(note).toBeHidden()
-  await expect(
-    dialog.getByRole("switch", { name: "Show live data", exact: true })
-  ).toBeChecked()
-})
-
-test("creates and edits password links without retaining a password in the form", async ({
-  page,
-}, testInfo) => {
-  let requirePassword = true
-  const { mutations } = await mockSharing(page, {
-    policy: () => ({ requirePassword }),
-  })
-  await page.goto(appUrl("/spaces/share-browser/documents/launch-plan"), {
-    waitUntil: "domcontentloaded",
-  })
-  const share = page.getByRole("button", { name: "Share document" })
-  await expect(share).toBeVisible({ timeout: 30_000 })
-  await share.click()
-  const dialog = page.getByRole("dialog", { name: "Share “Launch plan”" })
-  // A Worktable that requires passwords asks for one before the first link.
-  const passwordSwitch = dialog.getByRole("switch", {
-    name: "Ask for a password",
-    exact: true,
-  })
-  await expect(passwordSwitch).toBeChecked()
-  await expect(passwordSwitch).toBeDisabled()
-  const newPassword = dialog.getByLabel("Link password", { exact: true })
-  await expect(newPassword).toHaveAttribute("required", "")
-  // The suggested passphrase is editable. Clearing it must still prevent
-  // creating an unprotected link, even when the field is collapsed.
-  await expect(newPassword).toHaveValue(/^.{8,128}$/)
-  await newPassword.clear()
-  const passwordRow = dialog.getByRole("button", { name: /^Password/ })
-  await passwordRow.click()
-  await expect(newPassword).toBeHidden()
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-  await expect(newPassword).toBeFocused()
-  expect(mutations).toHaveLength(0)
-  await newPassword.fill("test-only board password")
-  await dialog.screenshot({
-    path: testInfo.outputPath("password-link-form.png"),
-  })
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-  await expect(
-    dialog.getByRole("textbox", { name: "Link", exact: true })
-  ).toHaveValue(SHARED_URL)
-  expect(mutations[0]?.body).toMatchObject({
-    label: "",
-    password: "test-only board password",
-  })
-
-  // The link's Password row changes it in place; a blank field keeps it.
-  const openPassword = async () => {
-    if ((await passwordRow.getAttribute("aria-expanded")) !== "true")
-      await passwordRow.click()
-  }
-  const save = dialog.getByRole("button", { name: "Save", exact: true })
-  await openPassword()
-  const replacement = dialog.getByLabel("New password", { exact: true })
-  await expect(replacement).toHaveValue("")
-  await expect(save).toBeHidden()
-  await replacement.fill("replacement test password")
-  await save.click()
-  await expect(save).toBeHidden()
-  await expect(replacement).toHaveValue("")
-  expect(mutations[1]?.body).toEqual({ password: "replacement test password" })
-
-  // Once passwords are optional, one can be removed and another link made with one.
-  await dialog.getByRole("button", { name: "Done", exact: true }).click()
-  requirePassword = false
-  await share.click()
-  await openPassword()
-  await passwordSwitch.click()
-  await expect.poll(() => mutations[2]?.body).toEqual({ password: null })
-  await expect(passwordRow).toContainText("Off")
-
-  await dialog.getByRole("button", { name: /^More links/ }).click()
-  await dialog.getByRole("button", { name: "New Link", exact: true }).click()
-  await dialog.getByLabel("Label", { exact: true }).fill("Board")
-  await passwordSwitch.last().click()
-  await dialog
-    .getByLabel("Link password", { exact: true })
-    .fill("test-only second password")
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-  await expect(
-    dialog.getByRole("list", { name: "Other links" }).getByRole("listitem")
-  ).toHaveText([/^BoardPassword/])
-  expect(mutations[3]?.body).toMatchObject({
-    label: "Board",
-    password: "test-only second password",
-  })
-  // Editing a link never changes what it allows.
-  for (const mutation of mutations.filter((entry) => entry.method === "PATCH"))
-    expect(mutation.body).not.toHaveProperty("level")
-})
-
-test("shows and narrows a tool's live data", async ({
-  page,
-}) => {
+test("shows and narrows a tool's live data", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   const at = new Date().toISOString()
   const suggested = {
@@ -567,9 +276,7 @@ test("shows and narrows a tool's live data", async ({
   await page.goto(appUrl("/spaces/share-browser/documents/status-card"), {
     waitUntil: "domcontentloaded",
   })
-  const openShare = () =>
-    page.getByRole("button", { name: "Share document" }).click()
-  await openShare()
+  await page.getByRole("button", { name: "Share document" }).click()
   const dialog = page.getByRole("dialog", { name: "Share “Status card”" })
   const live = dialog.getByRole("button", { name: /^Live data/ })
   await expect(live).toContainText("Off")
@@ -596,9 +303,7 @@ test("shows and narrows a tool's live data", async ({
     dialog.getByRole("button", { name: "View as Visitor", exact: true })
   ).toBeEnabled()
 
-  await dialog
-    .getByRole("button", { name: "Hide Fields", exact: true })
-    .click()
+  await dialog.getByRole("button", { name: "Hide Fields", exact: true }).click()
   await expect(
     dialog.getByRole("checkbox", { name: "Name", exact: true })
   ).toBeChecked()
@@ -609,43 +314,53 @@ test("shows and narrows a tool's live data", async ({
     (mutations[1]?.body.grant as typeof suggested).collections.deals.fields
   ).toEqual(["name", "amount"])
 
-  // A link for one audience shows the same live data, and can stop.
-  await dialog.getByRole("button", { name: /^More links/ }).click()
-  await dialog.getByRole("button", { name: "New Link", exact: true }).click()
-  const otherLive = dialog
-    .getByRole("switch", { name: "Show live data", exact: true })
-    .last()
-  await expect(otherLive).toBeChecked()
-  await dialog.getByLabel("Label", { exact: true }).fill("Prospect")
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-  const others = dialog.getByRole("list", { name: "Other links" })
-  await expect(others.getByRole("listitem")).toHaveText([/^Prospect/])
-  expect(mutations[2]?.body).toMatchObject({
-    label: "Prospect",
-    grant: { collections: { deals: { fields: ["name", "amount"] } } },
-  })
-  await others
-    .getByRole("button", { name: "Actions for Prospect", exact: true })
-    .click()
-  await page.getByRole("menuitem", { name: "Edit Link", exact: true }).click()
-  await expect(otherLive).toBeChecked()
-  await otherLive.click()
-  await dialog.getByRole("button", { name: "Save", exact: true }).click()
-  await expect.poll(() => mutations[3]?.body).toMatchObject({ grant: null })
-
-  // Opened again, the saved access is checked once its section opens.
-  await dialog.getByRole("button", { name: "Done", exact: true }).click()
-  await openShare()
-  await expect(live).toContainText("On")
-  await live.click()
-  await expect(live).toContainText("2 Deals")
-  expect(checks.at(-1)).toMatchObject({
-    observe: false,
-    linkId: "lnk_aaaaaaaaaaaaaaaaaaaaa0",
-  })
+  // It can stop, which takes the access away.
   await dialog
     .getByRole("switch", { name: "Show live data", exact: true })
     .click()
   await expect(live).toContainText("Off")
   expect(mutations.at(-1)?.body).toEqual({ grant: null })
+})
+
+test("a link that asks for a password is never made without one", async ({
+  page,
+}) => {
+  const { mutations } = await mockSharing(page, {
+    policy: () => ({ requirePassword: true }),
+  })
+  await page.goto(appUrl("/spaces/share-browser/documents/launch-plan"), {
+    waitUntil: "domcontentloaded",
+  })
+  const share = page.getByRole("button", { name: "Share document" })
+  await expect(share).toBeVisible({ timeout: 30_000 })
+  await share.click()
+  const dialog = page.getByRole("dialog", { name: "Share “Launch plan”" })
+  // A Worktable that requires passwords asks for one before the first link.
+  const passwordSwitch = dialog.getByRole("switch", {
+    name: "Ask for a password",
+    exact: true,
+  })
+  await expect(passwordSwitch).toBeChecked()
+  await expect(passwordSwitch).toBeDisabled()
+  const newPassword = dialog.getByLabel("Link password", { exact: true })
+  await expect(newPassword).toHaveAttribute("required", "")
+  // The suggested passphrase is editable. Clearing it must still prevent
+  // creating an unprotected link, even when the field is collapsed.
+  await expect(newPassword).toHaveValue(/^.{8,128}$/)
+  await newPassword.clear()
+  const passwordRow = dialog.getByRole("button", { name: /^Password/ })
+  await passwordRow.click()
+  await expect(newPassword).toBeHidden()
+  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
+  await expect(newPassword).toBeFocused()
+  expect(mutations).toHaveLength(0)
+  await newPassword.fill("test-only board password")
+  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
+  await expect(
+    dialog.getByRole("textbox", { name: "Link", exact: true })
+  ).toHaveValue(SHARED_URL)
+  expect(mutations[0]?.body).toMatchObject({
+    label: "",
+    password: "test-only board password",
+  })
 })

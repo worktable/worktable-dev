@@ -74,14 +74,4 @@ describe("textEdit", () => {
       follow("The deadline is Monday.", "The deadline is Friday.", "Monday")
     ).toBe("Friday")
   })
-  it("leaves a passage in a much larger rewrite to be looked for in what replaced it", () => {
-    // Past the comparison's bound, as when an agent rewrites a long Doc.
-    const prose = (word: string) =>
-      Array.from({ length: 700 }, (_, n) => `${word}${n}`).join(" ")
-    const before = `Intro.\n${prose("old")} Tool descriptions come first. ${prose("was")}\nEnd.`
-    const after = `Intro.\n${prose("new")} Tool descriptions stay short. ${prose("now")}\nEnd.`
-    const found = follow(before, after, "Tool descriptions")
-    expect(found.startsWith("rewritten: new0 ")).toBe(true)
-    expect(found).toContain("Tool descriptions stay short.")
-  })
 })

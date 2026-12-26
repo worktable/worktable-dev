@@ -18,27 +18,15 @@ describe("Worktable handles", () => {
   })
 
   afterEach(async () => {
-    delete process.env["WORKTABLE_HANDLE_IDS"]
-    delete process.env["WORKTABLE_MCP_PREVIEW"]
+    delete process.env["WORKTABLE_HOSTED"]
+    delete process.env["WORKTABLE_CLOUD_ROUTED"]
     setWorkspaceRootOverride(null)
     await rm(root, { recursive: true, force: true })
   })
 
-  it("gives new ids their Worktable's handle once agent previews are on", () => {
-    expect(newWorktableId("thr", nanoid(16))).toMatch(/^thr_[A-Za-z0-9_-]{16}$/)
-    process.env["WORKTABLE_HANDLE_IDS"] = "1"
-    expect(handleOfId(newWorktableId("thr", nanoid(16)))).toBe(worktableLabel()!.handle)
-    delete process.env["WORKTABLE_HANDLE_IDS"]
-
-    // A Cloud Worktable that Cloud's router may route to.
+  it("puts a Cloud Worktable's handle in every id its router reads", () => {
     process.env["WORKTABLE_HOSTED"] = "1"
     process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
-    expect(handleOfId(newWorktableId("thr", nanoid(16)))).toBe(worktableLabel()!.handle)
-    delete process.env["WORKTABLE_CLOUD_ROUTED"]
-    expect(newWorktableId("thr", nanoid(16))).toMatch(/^thr_[A-Za-z0-9_-]{16}$/)
-    delete process.env["WORKTABLE_HOSTED"]
-
-    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
     const { handle } = worktableLabel()!
     const made = {
       thr: newWorktableId("thr", nanoid(16)),

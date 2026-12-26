@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -10,9 +9,9 @@ import { setWorkspaceRootOverride } from "./workspace.ts";
 import {
   issueSessionCookie,
   SESSION_COOKIE_NAME,
-  setOwnerPassword,
-  verifyRawCookieHeader,
+  verifyRawCookieHeader, setOwnerPassword,
 } from "./session-store.ts";
+import { stat, readFile } from "node:fs/promises";
 
 let appDir: string;
 let workspaceDir: string;
@@ -46,6 +45,26 @@ async function issueCookieValue(): Promise<string> {
   return match[1]!;
 }
 
+describe("session cookie signing (single scheme, one verifier)", () => {
+  it("rejects a tampered cookie payload/signature (fast-check)", async () => {
+    const value = await issueCookieValue();
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: value.length - 1 }),
+        fc.constantFrom(..."ABCXYZ0189-_".split("")),
+        async (idx, ch) => {
+          if (value[idx] === ch) return; // skip a no-op edit
+          const tampered = value.slice(0, idx) + ch + value.slice(idx + 1);
+          expect(
+            await verifyRawCookieHeader(`${SESSION_COOKIE_NAME}=${tampered}`)
+          ).toBe(false);
+        }
+      ),
+      { numRuns: 200 }
+    );
+  });
+});
+
 describe("session store persistence", () => {
   it("stores the password hash and HMAC secret in app-storage at 0o600, not the workspace", async () => {
     await setOwnerPassword("hunter2pass");
@@ -66,24 +85,4 @@ describe("session store persistence", () => {
     // Nothing leaked into the workspace folder.
     expect(readdirSync(workspaceDir)).not.toContain("session.json");
   });
-});
-
-describe("session cookie signing (single scheme, one verifier)", () => {
-  it("rejects a tampered cookie payload/signature (fast-check)", async () => {
-    const value = await issueCookieValue();
-    await fc.assert(
-      fc.asyncProperty(
-        fc.integer({ min: 0, max: value.length - 1 }),
-        fc.constantFrom(..."ABCXYZ0189-_".split("")),
-        async (idx, ch) => {
-          if (value[idx] === ch) return; // skip a no-op edit
-          const tampered = value.slice(0, idx) + ch + value.slice(idx + 1);
-          expect(
-            await verifyRawCookieHeader(`${SESSION_COOKIE_NAME}=${tampered}`)
-          ).toBe(false);
-        }
-      ),
-      { numRuns: 200 }
-    );
-  });
-});
+})

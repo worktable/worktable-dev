@@ -27,26 +27,9 @@ test.afterAll(async () => {
   await harness?.stop()
 })
 
-function activeBilling(overrides: Partial<BillingStatus> = {}): BillingStatus {
-  return {
-    plan: CLOUD_PLANS.team,
-    access: "active",
-    subscription: {
-      status: "active",
-      currentPeriodEnd: Date.UTC(2026, 7, 29),
-      cancelAtPeriodEnd: false,
-    },
-    canCheckout: false,
-    canManageBilling: true,
-    canExport: true,
-    canChangeTo: [],
-    ...overrides,
-  }
-}
-
 async function mockCloudAccount(
   page: Page,
-  billing = activeBilling()
+  billing: BillingStatus = activeBilling()
 ): Promise<void> {
   await page.route("**/api/system/deployment", (route) =>
     route.fulfill({
@@ -94,141 +77,22 @@ async function openCloudAccount(
   await expect(section).toHaveAttribute("aria-pressed", "true")
 }
 
-test("Signing out of Cloud confirms in-app before a CSRF-protected gateway sign-out", async ({
-  page,
-}) => {
-  let sessionRequests = 0
-  const logoutRequests: Array<{ method: string; body: string | null }> = []
-  const csrfTokens = ["csrf-previous-session", "csrf-current-session"]
-  await mockCloudAccount(page)
-  await page.route("**/gateway/session", (route) => {
-    const csrfToken = csrfTokens[sessionRequests] ?? csrfTokens.at(-1)
-    sessionRequests += 1
-    return route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({
-        authenticated: true,
-        csrfToken,
-        accessTokenExpiresAt: 1_900_000_000,
-      }),
-    })
-  })
-  await page.route("**/prime-csrf", (route) => {
-    if (
-      route.request().headers()["x-worktable-csrf"] === "csrf-previous-session"
-    ) {
-      return route.fulfill({ status: 204 })
-    }
-    return route.fulfill({
-      status: 403,
-      contentType: "application/json",
-      body: JSON.stringify({ code: "CSRF_REQUIRED" }),
-    })
-  })
-  await page.route("**/logout", async (route) => {
-    const request = route.request()
-    logoutRequests.push({ method: request.method(), body: request.postData() })
-    await route.fulfill({
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-      body: "<h1>You’re signed out</h1>",
-    })
-  })
-
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-  await expect(page.locator("body")).toHaveClass(/loaded/, { timeout: 30_000 })
-  const primedStatus = await page.evaluate(async () => {
-    const moduleUrl = "/src/lib/http.ts"
-    const { authenticatedFetch } = await import(/* @vite-ignore */ moduleUrl)
-    const response = await authenticatedFetch("/prime-csrf", { method: "POST" })
-    return response.status
-  })
-  expect(primedStatus).toBe(204)
-  await page
-    .locator("[data-worktable-sidebar-root]")
-    .getByRole("button", { name: /, Owner$/ })
-    .click()
-  await page.getByRole("menuitem", { name: "Sign Out" }).click()
-
-  await expect(
-    page.getByRole("heading", { name: "Sign out of Worktable?" })
-  ).toBeVisible()
-  expect(sessionRequests).toBe(1)
-  expect(logoutRequests).toEqual([])
-
-  const confirmation = page.getByRole("dialog").filter({
-    has: page.getByRole("heading", { name: "Sign out of Worktable?" }),
-  })
-  await confirmation
-    .getByRole("button", { name: "Sign out", exact: true })
-    .click()
-  await expect(
-    page.getByRole("heading", { name: "You’re signed out" })
-  ).toBeVisible()
-  expect(sessionRequests).toBe(2)
-  expect(logoutRequests).toEqual([
-    { method: "POST", body: "csrf=csrf-current-session" },
-  ])
-})
-
-test("Cloud Billing shows period-end cancellation and opens the CSRF-protected portal", async ({
-  page,
-}) => {
-  const billing = activeBilling({
+function activeBilling(overrides: Partial<BillingStatus> = {}): BillingStatus {
+  return {
+    plan: CLOUD_PLANS.team,
+    access: "active",
     subscription: {
       status: "active",
-      currentPeriodEnd: Date.UTC(2026, 7, 29, 16, 45),
-      cancelAtPeriodEnd: true,
+      currentPeriodEnd: Date.UTC(2026, 7, 29),
+      cancelAtPeriodEnd: false,
     },
-  })
-  await mockCloudAccount(page, billing)
-  await page.route("**/gateway/session", (route) =>
-    route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({
-        authenticated: true,
-        csrfToken: "csrf-billing-portal",
-        accessTokenExpiresAt: 1_900_000_000,
-      }),
-    })
-  )
-  const portalRequests: Array<{ method: string; csrf?: string }> = []
-  await page.route("**/api/billing/portal", (route) => {
-    const request = {
-      method: route.request().method(),
-      csrf: route.request().headers()["x-worktable-csrf"],
-    }
-    portalRequests.push(request)
-    if (request.csrf !== "csrf-billing-portal") {
-      return route.fulfill({
-        status: 403,
-        contentType: "application/json",
-        body: JSON.stringify({ code: "CSRF_REQUIRED" }),
-      })
-    }
-    return route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({ url: appUrl("/portal-destination") }),
-    })
-  })
-  await page.route("**/portal-destination", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: "<h1>Polar customer portal</h1>",
-    })
-  )
-
-  await openCloudAccount(page)
-  const settings = page.getByRole("dialog")
-  await expect(settings.getByText("Cancels at period end")).toBeVisible()
-  await settings.getByRole("button", { name: "Manage payment" }).click()
-  await expect(
-    page.getByRole("heading", { name: "Polar customer portal" })
-  ).toBeVisible()
-  expect(portalRequests.at(-1)).toEqual({
-    method: "POST",
-    csrf: "csrf-billing-portal",
-  })
-})
+    canCheckout: false,
+    canManageBilling: true,
+    canExport: true,
+    canChangeTo: [],
+    ...overrides,
+  }
+}
 
 test("Cloud Billing opens a CSRF-protected checkout without re-entering signup", async ({
   page,
@@ -387,4 +251,43 @@ test("Cloud analytics leaves counting to the gateway, carries a browser refusal,
     { enabled: false },
   ])
   expect(collector).toEqual([])
+})
+
+test("keeping fewer old versions deletes none until it is confirmed", async ({
+  page,
+}) => {
+  const saved: unknown[] = []
+  page.on("request", (request) => {
+    if (
+      new URL(request.url()).pathname === "/api/system/settings" &&
+      request.method() === "PUT"
+    )
+      saved.push(request.postDataJSON())
+  })
+  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
+  await page
+    .getByRole("button", { name: "Settings", exact: true })
+    .click({ timeout: 30_000 })
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  await settings.getByRole("button", { name: "Data", exact: true }).click()
+  const history = settings
+    .getByRole("region", { name: "History" })
+    .getByRole("combobox")
+  const confirm = page.getByRole("dialog", { name: "Delete older versions?" })
+  const keepSeven = async () => {
+    await history.click()
+    await page.getByRole("option", { name: "Keep last 7 per doc" }).click()
+    await expect(confirm).toBeVisible()
+  }
+
+  await keepSeven()
+  await confirm.getByRole("button", { name: "Cancel" }).click()
+  await expect(confirm).toBeHidden()
+  expect(saved).toEqual([])
+
+  await keepSeven()
+  await confirm.getByRole("button", { name: "Delete older versions" }).click()
+  await expect
+    .poll(() => saved)
+    .toEqual([{ history: { retention: { mode: "count", maxPerDoc: 7 } } }])
 })

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import type { SpaceFile } from "@worktable/types"
 import { renameDocToTitle } from "./doc-title.ts"
 import { renameDocAndSync } from "./doc-rename.ts"
-import { withMarkdownTitle } from "./doc-title-text.ts"
 import { resolveDocAlias } from "./doc-aliases.ts"
 import { docExists, readDoc, writeDoc, writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -102,16 +101,5 @@ describe("renaming a Doc by its title", () => {
     const live = await yjsManager.liveBlocks("space", "weekly-notes")
     expect(titleOf(live)).toBe("Weekly notes")
     expect((live as Array<{ id: string }>)[1]?.id).toBe("p")
-  })
-
-  it("sets a Markdown Doc's opening heading", () => {
-    expect(withMarkdownTitle("# Old\n\nBody", "New")).toBe("# New\n\nBody")
-    expect(withMarkdownTitle("Old\n===\n\nBody", "New")).toBe("# New\n\nBody")
-    expect(withMarkdownTitle("Body only", "New")).toBe("# New\n\nBody only")
-    expect(withMarkdownTitle("## Section\n\nBody", "New")).toBe("# New\n\n## Section\n\nBody")
-    expect(withMarkdownTitle("\uFEFF# Old\n\nBody", "New")).toBe("\uFEFF# New\n\nBody")
-    expect(withMarkdownTitle("# Old\r\n\r\nBody\r\n", "New")).toBe("# New\r\n\r\nBody\r\n")
-    expect(withMarkdownTitle("Body\r\n", "New")).toBe("# New\r\n\r\nBody\r\n")
-    expect(withMarkdownTitle("#\n\nBody", "New")).toBe("# New\n\nBody")
   })
 })

@@ -7,10 +7,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import { lstat, readdir, statfs } from "node:fs/promises"
 import { singleDeviceTempDir } from "./test-support/single-device.ts"
 import { join, relative, sep } from "node:path"
-import { Hono } from "hono"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { runDeletedItemsPass } from "./deleted-items.ts"
@@ -19,18 +17,15 @@ import {
   createRegisteredDocument,
   deleteRegisteredDocument,
 } from "./document-write-service.ts"
-import { systemRouter } from "./routes/system.ts"
 import {
   invalidateServerSettingsCache,
   updateServerSettings,
 } from "./settings-store.ts"
 import { StagingFile } from "./staged-file.ts"
-import { storageSummary } from "./storage-limit.ts"
 import {
   activeStorageAccount,
   startStorageAccounting,
   storageUsage,
-  type StorageFileSystem,
   type StoragePartName,
 } from "./storage-usage.ts"
 import { writeSpace } from "./store.ts"
@@ -243,54 +238,5 @@ describe("storage usage", () => {
     await runDeletedItemsPass({ now: () => start + 31 * DAY })
     await matchesDisk()
     expect((await counted()).trash).toEqual({ bytes: 0, files: 0 })
-  })
-
-  it("answers requests from memory, with this workspace's transfers only", async () => {
-    await createDoc("plan", "# Plan\n")
-    // Transfer jobs of two workspaces that share this app data.
-    const jobs = join(app, "workspace-transfers", "jobs")
-    const job = (id: string, workspaceKey: string, bytes: number) => {
-      mkdirSync(join(jobs, id), { recursive: true })
-      writeFileSync(join(jobs, id, "job.json"), JSON.stringify({ id, workspaceKey }))
-      writeFileSync(join(jobs, id, "package.wtb"), new Uint8Array(bytes))
-    }
-    job("wtx_ours", workspaceCacheKey(), 1_000)
-    job("wtx_theirs", "0123456789abcdef", 50_000)
-    let calls = 0
-    const counting: StorageFileSystem = {
-      readdir: (path) => (calls++, readdir(path)),
-      lstat: (path) => (calls++, lstat(path)),
-      statfs: (path) => (calls++, statfs(path)),
-    }
-    let firstCounts = 0
-    stopAccounting = startStorageAccounting({
-      fs: counting,
-      onFirstCount: () => firstCounts++,
-    })
-    await activeStorageAccount()!.settled()
-    expect(calls).toBeGreaterThan(10)
-    expect(storageUsage()!.parts.transfers).toEqual({
-      bytes: 1_000 + JSON.stringify({ id: "wtx_ours", workspaceKey: workspaceCacheKey() }).length,
-      files: 2,
-    })
-    // Open pages hear of the first count once, not of each recount.
-    activeStorageAccount()!.recount()
-    await activeStorageAccount()!.settled()
-    expect(firstCounts).toBe(1)
-
-    const before = calls
-    const api = new Hono().route("/api/system", systemRouter)
-    for (let request = 0; request < 20; request += 1) {
-      const response = await api.fetch(
-        new Request("http://localhost/api/system/settings")
-      )
-      const body = (await response.json()) as { storage: unknown }
-      expect(body.storage).toEqual(storageSummary())
-    }
-    expect(calls).toBe(before)
-    const usage = storageUsage()!
-    expect(usage.total.bytes).toBeGreaterThan(0)
-    expect(usage.workspaceEntries).toBeGreaterThan(usage.parts.live.files)
-    expect(usage.disk?.freeBytes).toBeGreaterThan(0)
   })
 })

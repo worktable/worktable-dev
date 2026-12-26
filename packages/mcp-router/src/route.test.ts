@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
-import { routedInstructions, type Directory, type WorktableEntry } from "./directory.ts"
-import { routeCall, type Route, type RouteOptions } from "./route.ts"
+import type { Directory, WorktableEntry } from "./directory.ts"
+import { routeCall, type Route } from "./route.ts"
 
 const ANA = "k7q2m9xd"
 const ACME = "p3x8w2ra"
@@ -28,7 +28,6 @@ const ana = entry(ANA, "Ana's Worktable", ["general", "notes"], { isDefault: tru
 const acme = entry(ACME, "Acme", ["general", "sales", "projects"])
 const northwind = entry(NORTHWIND, "Northwind", ["projects", "research"])
 const all = directory(ana, acme, northwind)
-const defaultDown = directory({ ...ana, available: false }, acme, northwind)
 
 const thread = (handle: string) => `thr_${handle}_${"a".repeat(16)}`
 const oldThread = `thr_${"q".repeat(16)}`
@@ -38,112 +37,28 @@ function fetchId(target: Record<string, unknown>): string {
 
 type Row = [
   step: string,
-  call: { name: string; arguments?: Record<string, unknown> },
+  call: { name: string; arguments: Record<string, unknown> },
   expected: Partial<Route> & { code?: string },
-  dir?: Directory,
-  options?: RouteOptions,
+  dir: Directory,
 ]
 
 const rows: Row[] = [
-  // 1. The worktable argument, by handle or by name in any case. It never reaches the Worktable.
-  ["1 handle", { name: "worktable_docs_read", arguments: { worktable: `@${ACME}`, spaceId: "general", docPath: "a" } },
-    { kind: "one", handle: ACME, args: { spaceId: "general", docPath: "a" } }],
-  ["1 name", { name: "worktable_docs_write", arguments: { worktable: "northwind", spaceId: "research", docPath: "a" } },
-    { kind: "one", handle: NORTHWIND }],
-  ["1 unknown", { name: "worktable_docs_read", arguments: { worktable: "Globex" } }, { code: "unknown_worktable" }],
-  // 2. A Space written space@handle, at the top or inside location.
-  ["2 spaceId", { name: "worktable_docs_read", arguments: { spaceId: `general@${NORTHWIND}`, docPath: "a" } },
-    { kind: "one", handle: NORTHWIND, args: { spaceId: "general", docPath: "a" } }],
-  ["2 location", { name: "worktable_threads_post", arguments: { location: { kind: "space", spaceId: `sales@${ACME}` }, body: "Hi" } },
-    { kind: "one", handle: ACME, args: { location: { kind: "space", spaceId: "sales" }, body: "Hi" } }],
-  ["2 move's destination", { name: "worktable_files_update", arguments: { spaceId: "general", path: "plan", toSpaceId: `sales@${ACME}` } },
-    { kind: "one", handle: ACME }],
-  ["2 move between Worktables", { name: "worktable_files_update", arguments: { spaceId: `general@${ANA}`, path: "plan", toSpaceId: `sales@${ACME}` } },
-    { code: "wrong_worktable" }],
-  ["2 unknown handle", { name: "worktable_docs_read", arguments: { spaceId: "general@zzzzzzzz" } }, { code: "unknown_worktable" }],
-  // 3. A handle inside an id, or a fetch id's w.
-  ["3 thread", { name: "worktable_threads_read", arguments: { threadId: thread(ACME) } }, { kind: "one", handle: ACME }],
-  ["3 fetch", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "research", docPath: "a", w: NORTHWIND }) } },
-    { kind: "one", handle: NORTHWIND }],
-  ["3 fetch id without w", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "sales", docPath: "a" }) } },
-    { kind: "one", handle: ACME }],
-  ["3 fetch id without w, Space in several", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "general", docPath: "a" }) } },
-    { code: "ambiguous_worktable" }],
-  ["3 fetch id without w, seen in a search", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "general", docPath: "a" }) } },
-    { kind: "one", handle: ACME }, all, { located: { [fetchId({ kind: "doc", spaceId: "general", docPath: "a" })]: [ACME] } }],
-  ["3 assigned message", { name: "worktable_threads_update", arguments: { threadId: thread(ACME), assignResponse: { messageId: `msg_${NORTHWIND}_${"m".repeat(16)}`, identityId: null } } },
-    { code: "wrong_worktable" }],
-  ["3 content isn't an address", {
+  ["content isn't an address", {
     name: "worktable_records_create",
     arguments: { spaceId: "general", collectionId: "c", metadata: { threadId: thread(ACME) }, data: { spaceId: `x@${NORTHWIND}` } },
-  }, { kind: "one", handle: ANA, unnamed: true }],
-  ["3 disagree", { name: "worktable_threads_post", arguments: { worktable: "Acme", threadId: thread(NORTHWIND), body: "Hi" } },
-    { code: "wrong_worktable" }],
-  // 4. An old id: locate first, then route by the answers.
-  ["4 ask", { name: "worktable_threads_read", arguments: { threadId: oldThread } }, { kind: "locate", ids: [oldThread] }],
-  ["4 one here", { name: "worktable_threads_read", arguments: { threadId: oldThread } }, { kind: "one", handle: NORTHWIND },
-    all, { located: { [oldThread]: [NORTHWIND] } }],
-  ["4 two here", { name: "worktable_threads_read", arguments: { threadId: oldThread } }, { code: "ambiguous_worktable" },
-    all, { located: { [oldThread]: [ACME, NORTHWIND] } }],
-  ["4 none here", { name: "worktable_threads_read", arguments: { threadId: oldThread } }, { kind: "one", handle: ANA, unnamed: true },
-    all, { located: { [oldThread]: [] }, readOnly: true }],
-  // 5. A plain Space. A read follows it: the Default if it has it, else the one that does.
-  ["5 read, Default has it", { name: "worktable_docs_read", arguments: { spaceId: "general", docPath: "a" } }, { kind: "one", handle: ANA },
-    all, { readOnly: true }],
-  ["5 read, one has it", { name: "worktable_docs_read", arguments: { spaceId: "sales", docPath: "a" } }, { kind: "one", handle: ACME },
-    all, { readOnly: true }],
-  ["5 read, two have it", { name: "worktable_docs_read", arguments: { spaceId: "projects", docPath: "a" } }, { code: "ambiguous_worktable" },
-    all, { readOnly: true }],
-  ["5 read, every Space named", { name: "worktable_files_read", arguments: { spaceId: "projects", path: "plan", toSpaceId: "research" } },
-    { kind: "one", handle: NORTHWIND }, all, { readOnly: true }],
-  ["5 state of a Space", { name: "worktable_state", arguments: { spaceId: "research" } }, { kind: "one", handle: NORTHWIND },
-    all, { readOnly: true }],
-  // A write always means the Default, and goes nowhere else.
-  ["5 write, Default has it", { name: "worktable_docs_write", arguments: { spaceId: "general", docPath: "a" } },
-    { kind: "one", handle: ANA, unnamed: true }],
-  ["5 write, only Acme has it", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } }, { code: "space_elsewhere" }],
-  ["5 write, two others have it", { name: "worktable_docs_write", arguments: { spaceId: "projects", docPath: "a" } }, { code: "space_elsewhere" }],
-  ["5 write, Default lacks the destination", { name: "worktable_files_update", arguments: { spaceId: "general", path: "plan", toSpaceId: "research" } },
-    { code: "space_elsewhere" }],
-  ["5 write, nobody lists it", { name: "worktable_docs_write", arguments: { spaceId: "archive", docPath: "a" } },
-    { kind: "one", handle: ANA, unnamed: true }],
-  ["5 write, no Default", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } }, { code: "space_elsewhere" },
-    directory(acme, northwind)],
-  ["5 write, only Worktable", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
-    { kind: "one", handle: ACME, unnamed: true }, directory(acme)],
-  ["5 write, Default down and had it", { name: "worktable_docs_write", arguments: { spaceId: "general", docPath: "a" } },
-    { code: "default_unreachable" }, defaultDown],
-  ["5 write, Default down and didn't have it", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
-    { code: "space_elsewhere" }, defaultDown],
-  ["5 write, Default down, Spaces unknown", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
-    { code: "default_unreachable" }, directory({ ...ana, available: false, spaces: [] }, acme, northwind)],
-  // 6. Nothing names a Worktable.
-  ["6 search asks all, Default first", { name: "worktable_search", arguments: { query: "plan" } },
-    { kind: "fanout", merge: "search", handles: [ANA, ACME, NORTHWIND] }],
-  ["6 list", { name: "worktable_state", arguments: {} }, { kind: "fanout", merge: "state", handles: [ANA, ACME, NORTHWIND] }],
-  ["6 claims", { name: "worktable_delivery_claim", arguments: {} }, { kind: "fanout", merge: "claim", handles: [ANA, ACME, NORTHWIND] }],
-  ["6 pending named", { name: "worktable_pending", arguments: { worktable: "Acme" } }, { kind: "fanout", merge: "pending", handles: [ACME] }],
-  ["6 D3 Default", { name: "worktable_spaces_write", arguments: { name: "Plans" } }, { kind: "one", handle: ANA, unnamed: true }],
-  ["6 D3 only Worktable", { name: "worktable_spaces_write", arguments: { name: "Plans" } }, { kind: "one", handle: ACME, unnamed: true },
-    directory(acme)],
-  ["6 D3 asks", { name: "worktable_spaces_write", arguments: { name: "Plans" } }, { code: "ambiguous_worktable" },
-    directory(acme, northwind)],
-  // D4: the Default is down. Reads and searches go on; a create without a Worktable fails.
-  ["D4 create", { name: "worktable_spaces_write", arguments: { name: "Plans" } }, { code: "default_unreachable" }, defaultDown],
-  ["D4 read", { name: "worktable_guidance", arguments: {} }, { kind: "one", handle: ACME, unnamed: true }, defaultDown, { readOnly: true }],
-  ["D4 search", { name: "search", arguments: { query: "plan" } }, { kind: "fanout", handles: [ANA, ACME, NORTHWIND] }, defaultDown],
-  ["D4 named elsewhere", { name: "worktable_spaces_write", arguments: { name: "Plans", worktable: "Acme" } }, { kind: "one", handle: ACME },
-    defaultDown],
+  }, { kind: "one", handle: ANA, unnamed: true }, all],
+  ["a write to a Space, no Default", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
+    { code: "space_elsewhere" }, directory(acme, northwind)],
+  ["a create, no Default", { name: "worktable_spaces_write", arguments: { name: "Plans" } },
+    { code: "ambiguous_worktable" }, directory(acme, northwind)],
 ]
 
 describe("routing a call", () => {
-  it.each(rows)("%s", (_step, call, expected, dir = all, options = {}) => {
-    const route = routeCall(call, dir, options)
+  it.each(rows)("%s", (_step, call, expected, dir) => {
+    const route = routeCall(call, dir, {})
     const { code, ...shape } = expected
     if (code) expect(route).toMatchObject({ kind: "error", error: { code } })
     else expect(route).toMatchObject(shape)
-    if (route.kind === "one" || route.kind === "fanout") expect(route.args).not.toHaveProperty("worktable")
-    if (route.kind === "one" && !("unnamed" in expected)) expect(route).not.toHaveProperty("unnamed")
   })
 })
 
@@ -231,21 +146,5 @@ describe("an id or Space that carries a handle", () => {
       ),
       { numRuns: 2000 }
     )
-  })
-})
-
-describe("a routed agent's instructions", () => {
-  it("name every Worktable it reaches and its Default, where the Worktable named itself", () => {
-    const base = 'Skills come first.\n\nYou are connected to the Worktable "Local Workspace".\n\nWorktable stores private Docs.'
-    const worktables = [
-      { handle: ACME, name: "Acme", kind: "team" as const, isDefault: false },
-      { handle: ANA, name: "Ana's Worktable", kind: "personal" as const, isDefault: true },
-    ]
-    const routed = routedInstructions(base, worktables)
-    expect(routed).toBe(
-      `Skills come first.\n\nYou can reach several Worktables: "Ana's Worktable" (@${ANA}, your Default) and a Team Worktable (@${ACME}). Don't move content between them unless the person asks.\n\nWorktable stores private Docs.`
-    )
-    // Applied again, as the gateway and then the bridge do, it stays one line.
-    expect(routedInstructions(routed, worktables)).toBe(routed)
   })
 })

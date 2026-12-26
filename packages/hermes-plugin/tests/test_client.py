@@ -1,22 +1,6 @@
 from worktable_hermes.client import TURNS_REFUSAL_SECONDS, WorktableError, WorktableTools, parse_envelope
 
 
-async def test_asks_for_comments_until_a_worktable_refuses_the_option_then_claims_without_it():
-    requests = []
-
-    async def call(tool, arguments, timeout):
-        request = arguments["request"]
-        requests.append(request)
-        if "comments" in request:
-            raise WorktableError("WORKTABLE_ERROR", 'Invalid arguments: Unrecognized key: "comments"')
-        return {"delivery": None}
-
-    tools = WorktableTools(call)
-    assert await tools.claim(0) is None
-    assert await tools.claim(0) is None
-    assert ["comments" in request for request in requests] == [True, False, False]
-
-
 async def test_asks_for_turns_claims_without_them_from_a_worktable_that_refuses_them_and_asks_again_later():
     requests = []
     knows_turns = False

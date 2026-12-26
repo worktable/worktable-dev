@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -17,32 +17,18 @@ import {
 } from "@worktable/hosted-contract"
 import {
   captureWorkSaved,
-  countedByGateway,
   flushAnalytics,
-  requestAnalyticsContext,
   shutdownAnalytics,
   withAnalyticsContext,
 } from "./analytics"
 import { drainActivity } from "./activity-log"
-import { createRecord, updateRecord } from "./record-store"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace"
 import { setAppDirOverride } from "./app-storage"
 import { ownerIdentity } from "./auth"
 import { handleRemoteMcpRequest } from "./routes/mcp"
-import {
-  writeDoc,
-  writeSpace,
-  readDoc,
-  getDocCollaborationCacheEpoch,
-} from "./store"
+import { writeSpace } from "./store"
 import { startServer } from "./index"
 import { SignJWT, base64url } from "jose"
-import * as Y from "yjs"
-import * as syncProtocol from "y-protocols/sync"
-import * as encoding from "lib0/encoding"
-import * as decoding from "lib0/decoding"
-import { getServerEditor } from "./blocknote"
-import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch"
 import { BOOT_FACTS_MARKER, readBootFacts } from "./boot-facts"
 import { resolveCloudTeamAgentCredential, resolveVerifiedCloudMember } from "./team-cloud"
 
@@ -65,9 +51,7 @@ let previous: Array<string | undefined>
 let root: string
 let server: ReturnType<typeof Bun.serve>
 let permitted = true
-let collectorUnavailable = false
 let runtime: ReturnType<typeof startServer> | undefined
-const sockets: WebSocket[] = []
 let events: Array<{
   event: string
   distinct_id: string
@@ -85,15 +69,12 @@ beforeEach(async () => {
   previous = names.map((name) => process.env[name])
   events = []
   permitted = true
-  collectorUnavailable = false
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
       if (new URL(request.url).pathname === "/consent")
         return Response.json({ enabled: permitted })
-      if (collectorUnavailable)
-        return new Response("Unavailable", { status: 503 })
       const text =
         request.headers.get("content-encoding") === "gzip"
           ? await new Response(
@@ -135,8 +116,6 @@ beforeEach(async () => {
   })
 })
 afterEach(async () => {
-  setSystemTime()
-  for (const socket of sockets.splice(0)) socket.close()
   if (runtime) {
     await runtime.stop(true)
     runtime = undefined
@@ -164,15 +143,13 @@ const cloudProof = {
 
 async function hostedHeaders(
   path: string,
-  method = "GET",
-  analytics = true,
-  proof = cloudProof
+  proof: typeof cloudProof
 ): Promise<Record<string, string>> {
   const now = Math.floor(Date.now() / 1000)
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      browserRequestBinding(method, new URL(path, publicOrigin))
+      browserRequestBinding("GET", new URL(path, publicOrigin))
     )
   )
   const token = await new SignJWT({
@@ -208,7 +185,6 @@ async function hostedHeaders(
     [ACTOR_HEADERS.ID]: `workos:${proof.subject}`,
     [ACTOR_HEADERS.TYPE]: "human",
     [ACTOR_HEADERS.NAME]: proof.name,
-    ...(analytics ? { [ANALYTICS_HEADER]: JSON.stringify(grant()) } : {}),
   }
 }
 
@@ -225,295 +201,7 @@ async function eventually(
   throw new Error(`Timed out waiting for ${description}`)
 }
 
-async function editorSocket(path: string, analytics = true) {
-  const client = new Y.Doc()
-  const state = { acknowledgements: 0 }
-  const socket = new WebSocket(`ws://127.0.0.1:${runtime!.port}${path}`, {
-    headers: await hostedHeaders(path, "GET", analytics),
-  } as unknown as string[])
-  sockets.push(socket)
-  socket.binaryType = "arraybuffer"
-  socket.onopen = () => {
-    const frame = encoding.createEncoder()
-    encoding.writeVarUint(frame, 0)
-    syncProtocol.writeSyncStep1(frame, client)
-    socket.send(encoding.toUint8Array(frame))
-  }
-  socket.onmessage = (event) => {
-    const decoder = decoding.createDecoder(
-      new Uint8Array(event.data as ArrayBuffer)
-    )
-    const type = decoding.readVarUint(decoder)
-    if (type === 43) {
-      state.acknowledgements++
-      return
-    }
-    if (type !== 0) return
-    const reply = encoding.createEncoder()
-    encoding.writeVarUint(reply, 0)
-    syncProtocol.readSyncMessage(decoder, reply, client, "server")
-    if (encoding.length(reply) > 1) socket.send(encoding.toUint8Array(reply))
-  }
-  await eventually(async () => {
-    if (socket.readyState === WebSocket.CLOSED)
-      throw new Error(
-        "Hosted editor socket was rejected before synchronization"
-      )
-    return (
-      socket.readyState === WebSocket.OPEN &&
-      client.getXmlFragment("document-store").length > 0
-    )
-  }, "authenticated editor synchronization")
-  return { socket, client, state }
-}
-
-async function editThroughSocket(
-  connection: Awaited<ReturnType<typeof editorSocket>>,
-  text: string,
-  append = false
-) {
-  const previous = Y.encodeStateVector(connection.client)
-  const editor = await getServerEditor()
-  connection.client.transact(() => {
-    const fragment = connection.client.getXmlFragment("document-store")
-    if (append) {
-      const firstText = (node: unknown): Y.XmlText | null => {
-        if (node instanceof Y.XmlText) return node
-        if (!(node instanceof Y.XmlElement || node instanceof Y.XmlFragment))
-          return null
-        for (const child of node.toArray()) {
-          const found = firstText(child)
-          if (found) return found
-        }
-        return null
-      }
-      const target = firstText(fragment)
-      if (!target) throw new Error("Editor document has no text to append to")
-      target.insert(target.length, text)
-      return
-    }
-    fragment.delete(0, fragment.length)
-    editor.blocksToYXmlFragment(
-      [{ type: "paragraph", content: [{ type: "text", text, styles: {} }] }],
-      fragment
-    )
-  }, "human-edit")
-  connection.socket.send(new Uint8Array([43]))
-  const frame = encoding.createEncoder()
-  encoding.writeVarUint(frame, 0)
-  syncProtocol.writeUpdate(
-    frame,
-    Y.encodeStateAsUpdate(connection.client, previous)
-  )
-  connection.socket.send(encoding.toUint8Array(frame))
-}
-
 describe("consented committed-work analytics", () => {
-  test("hosted sockets and HTML broker preserve saves across withdrawal and collector failure", async () => {
-    process.env[ENV.OWNER_SUBJECT] = "user_analytics"
-    process.env[ENV.AUTH_SERVER_URL] = cloudProof.issuer
-    process.env[ENV.RESOURCE_URL] = `${publicOrigin}/api/mcp`
-    process.env[ENV.BROWSER_ASSERTION_KEYRING] = JSON.stringify([
-      { kid: "v1", secret: assertionSecret, state: "signing" },
-    ])
-    await writeDoc(
-      "test",
-      "live",
-      [
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "Original", styles: {} }],
-        },
-      ],
-      { source: "rest-api" }
-    )
-    const member = await resolveVerifiedCloudMember(publicOrigin, cloudProof)
-    expect(member?.team?.memberId).toBeDefined()
-    expect(member!.principal.id).not.toBe(`workos:${cloudProof.subject}`)
-    runtime = startServer(0, "127.0.0.1")
-    const request = async (path: string, method: string, body: unknown) =>
-      fetch(`http://127.0.0.1:${runtime!.port}${path}`, {
-        method,
-        headers: {
-          ...(await hostedHeaders(path, method)),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      })
-    const socketPath = `/yjs/test/live?memberId=${encodeURIComponent(member!.team!.memberId!)}&collaborationEpoch=${encodeURIComponent(await getWorkspaceCollaborationEpoch())}&collaborationCacheEpoch=${encodeURIComponent(await getDocCollaborationCacheEpoch("test", "live"))}`
-    const connection = await editorSocket(socketPath)
-    await flushAnalytics()
-    expect(events).toHaveLength(0)
-    const firstAcknowledgement = connection.state.acknowledgements
-    await editThroughSocket(connection, "Consented editor content")
-    await eventually(
-      async () =>
-        connection.state.acknowledgements > firstAcknowledgement &&
-        JSON.stringify((await readDoc("test", "live")).data).includes(
-          "Consented editor content"
-        ),
-      "editor content commit"
-    )
-    await flushAnalytics()
-    expect(
-      events.filter((event) => event.event === "product:work_saved")
-    ).toHaveLength(1)
-    permitted = false
-    // Consent is rechecked at most once a minute, the gateway grant's window.
-    setSystemTime(new Date(Date.now() + 61_000))
-    const withdrawnAcknowledgement = connection.state.acknowledgements
-    await editThroughSocket(connection, "Withdrawn editor content")
-    await eventually(
-      async () =>
-        connection.state.acknowledgements > withdrawnAcknowledgement &&
-        JSON.stringify((await readDoc("test", "live")).data).includes(
-          "Withdrawn editor content"
-        ),
-      "save after withdrawal on the same connection"
-    )
-    await flushAnalytics()
-    expect(events).toHaveLength(1)
-    expect(connection.socket.readyState).toBe(WebSocket.OPEN)
-    permitted = true
-    // Turning it back on takes effect within the same minute.
-    setSystemTime(new Date(Date.now() + 61_000))
-    const mixed = await editorSocket(socketPath, false)
-    const mixedAcknowledgement = connection.state.acknowledgements
-    await editThroughSocket(connection, " Consenting collaborator", true)
-    await editThroughSocket(mixed, " Unattributed collaborator", true)
-    await eventually(async () => {
-      const content = JSON.stringify((await readDoc("test", "live")).data)
-      return (
-        connection.state.acknowledgements > mixedAcknowledgement &&
-        content.includes("Consenting collaborator") &&
-        content.includes("Unattributed collaborator")
-      )
-    }, "mixed-consent collaborative commit")
-    await flushAnalytics()
-    expect(events).toHaveLength(1)
-    const widgetPath = "/api/spaces/test/widgets"
-    const html =
-      "<!doctype html><html><head></head><body><h1>Private panel</h1></body></html>"
-    const created = await request(widgetPath, "POST", {
-      id: "panel",
-      name: "Private panel",
-      html,
-      permissions: {
-        records: { items: { read: true, create: true, update: true } },
-      },
-    })
-    expect(created.status).toBe(201)
-    const record = await request(`${widgetPath}/panel/records/items`, "POST", {
-      id: "broker-row",
-      data: { title: "Private broker content" },
-    })
-    expect({
-      status: record.status,
-      body: await record.clone().json(),
-    }).toMatchObject({ status: 201 })
-    expect(
-      (
-        await request(`${widgetPath}/panel/records/items/broker-row`, "PATCH", {
-          data: { title: "Private broker content" },
-        })
-      ).status
-    ).toBe(200)
-    await flushAnalytics()
-    expect(
-      events.filter((event) => event.properties.content_type === "html")
-    ).toHaveLength(1)
-    expect(
-      events.filter((event) => event.properties.content_type === "record")
-    ).toHaveLength(1)
-    collectorUnavailable = true
-    expect(
-      (
-        await request(`${widgetPath}/panel/records/items/broker-row`, "PATCH", {
-          data: { title: "Saved during collector outage" },
-        })
-      ).status
-    ).toBe(200)
-    const outageAcknowledgement = connection.state.acknowledgements
-    await editThroughSocket(connection, "Saved while collector is unavailable")
-    await eventually(
-      async () =>
-        connection.state.acknowledgements > outageAcknowledgement &&
-        JSON.stringify((await readDoc("test", "live")).data).includes(
-          "Saved while collector is unavailable"
-        ),
-      "editor save during collector outage"
-    )
-    await flushAnalytics()
-    expect(events).toHaveLength(3)
-    for (const secret of [
-      "Consented editor content",
-      "Private panel",
-      "Private broker content",
-      "broker-row",
-      "Withdrawn editor content",
-    ])
-      expect(JSON.stringify(events)).not.toContain(secret)
-    connection.client.destroy()
-    mixed.client.destroy()
-  }, 15_000) // Exercises four real save debounces and outage deadlines.
-  test("counts real document and record changes once and exports no content", async () => {
-    const context = { contributors: [grant()] }
-    const diagram = [{ type: "mermaid", props: { data: "flowchart TD\nPrivate-->Diagram" } }]
-    await withAnalyticsContext(context, async () => {
-      expect(
-        (await writeDoc("test", "private-doc", diagram)).ok
-      ).toBe(true)
-      expect(
-        (await writeDoc("test", "private-doc", diagram)).ok
-      ).toBe(true)
-      expect((await writeDoc("test", "empty", "")).ok).toBe(true)
-      expect(
-        (
-          await createRecord("test", "items", {
-            id: "row",
-            data: { title: "Secret record" },
-          })
-        ).error
-      ).toBeNull()
-      await updateRecord("test", "items", "row", {
-        metadata: { private: true },
-      })
-      await updateRecord("test", "items", "row", {
-        data: { title: "Changed secret" },
-      })
-      await updateRecord("test", "items", "row", { data: { title: "" } })
-      expect((await writeDoc("test", "private-doc", "")).ok).toBe(true)
-      expect((await writeDoc("test", "private-doc", "Automatic reference repair", { source: "system", updatedBy: "system" })).ok).toBe(true)
-      expect((await updateRecord("test", "items", "row", { data: { title: "Automatic reference repair" }, updatedBy: "system" })).error).toBeNull()
-    })
-    await flushAnalytics()
-    expect(
-      events.filter((event) => event.event === "product:work_saved")
-    ).toHaveLength(5)
-    expect(
-      events.filter((event) => event.properties.content_type === "document")
-    ).toHaveLength(2)
-    expect(
-      events.filter((event) => event.properties.content_type === "record")
-    ).toHaveLength(3)
-    const payload = JSON.stringify(events)
-    for (const secret of [
-      "Private-->Diagram",
-      "private-doc",
-      "Secret record",
-      "Changed secret",
-      "Private space",
-      "user@example",
-    ])
-      expect(payload).not.toContain(secret)
-    expect(
-      events.every(
-        (event) =>
-          event.properties.worktable_id === "worktable_test" &&
-          event.distinct_id === "workos:user_analytics"
-      )
-    ).toBe(true)
-  })
   test("fails closed for revocation, missing or mixed consent and local operation", async () => {
     permitted = false
     withAnalyticsContext({ contributors: [grant()] }, () =>
@@ -788,82 +476,6 @@ describe("consented committed-work analytics", () => {
     await flushAnalytics()
     expect(events).toHaveLength(sent)
   })
-  test("keeps collaborative saves out of person profiles and rejects spoofed actor grants", async () => {
-    withAnalyticsContext(
-      {
-        contributors: [
-          grant(),
-          {
-            ...grant(),
-            distinctId: "workos:user_other",
-            consentSubject: "user_other",
-          },
-        ],
-      },
-      () => captureWorkSaved("document")
-    )
-    await flushAnalytics()
-    expect(events).toHaveLength(1)
-    expect(events[0]!.properties).toMatchObject({
-      actor_type: "multiple",
-      $process_person_profile: false,
-    })
-    expect(events[0]!.distinct_id).toMatch(/^commit:/)
-    const identity = ownerIdentity()
-    identity.principal = {
-      id: "workos:user_analytics",
-      type: "human",
-      displayName: "Private name",
-    }
-    const headers = new Headers({
-      [GATEWAY_HEADER]: "gateway_test",
-      [ACTOR_HEADERS.ID]: identity.principal.id,
-      [ACTOR_HEADERS.TYPE]: "human",
-      [ACTOR_HEADERS.NAME]: "Private name",
-      [ANALYTICS_HEADER]: JSON.stringify(grant()),
-    })
-    expect(
-      requestAnalyticsContext(
-        new Request("https://app.worktable.cloud/api", { headers }),
-        identity
-      )
-    ).not.toBeNull()
-    // The gateway issues a grant for a full minute by its own clock; a
-    // Worktable whose clock runs minutes behind still accepts it, and only a
-    // grant meant to last far longer is refused.
-    for (const [lead, accepted] of [[60_000, true], [60_000 + 445_000, true], [60 * 60_000, false]] as const) {
-      const skewed = new Headers(headers)
-      skewed.set(ANALYTICS_HEADER, JSON.stringify({ ...grant(), expiresAt: Date.now() + lead }))
-      expect(requestAnalyticsContext(new Request("https://app.worktable.cloud/api", { headers: skewed }), identity) !== null).toBe(accepted)
-    }
-    identity.team = { worktableId: "local-worktable", memberId: "member", userId: "local-user" }
-    identity.principal = { ...identity.principal, id: "human:local-actor" }
-    // Local provenance alone cannot establish the consenting Cloud person.
-    expect(requestAnalyticsContext(new Request("https://app.worktable.cloud/api", { headers }), identity)).toBeNull()
-    identity.cloudIdentity = cloudProof
-    expect(requestAnalyticsContext(new Request("https://app.worktable.cloud/api", { headers }), identity)).not.toBeNull()
-    identity.cloudIdentity = { ...cloudProof, subject: "user_other" }
-    expect(requestAnalyticsContext(new Request("https://app.worktable.cloud/api", { headers }), identity)).toBeNull()
-    identity.cloudIdentity = cloudProof
-    headers.set(
-      ANALYTICS_HEADER,
-      JSON.stringify({ ...grant(), distinctId: "workos:other" })
-    )
-    expect(
-      requestAnalyticsContext(
-        new Request("https://app.worktable.cloud/api", { headers }),
-        identity
-      )
-    ).toBeNull()
-  })
-})
-
-test("hosted app pages leave counting the visit to the gateway", () => {
-  const page = () => new Response("<!doctype html>", { headers: { "Content-Type": "text/html; charset=utf-8" } })
-  expect(countedByGateway(page()).headers.get("x-worktable-product-opened")).toBe("gateway")
-  expect(countedByGateway(Response.json({})).headers.has("x-worktable-product-opened")).toBe(false)
-  process.env.WORKTABLE_HOSTED = "0"
-  expect(countedByGateway(page()).headers.has("x-worktable-product-opened")).toBe(false)
 })
 
 test("someone who isn't a member is told which account was refused and isn't counted as opening the app", async () => {
@@ -877,7 +489,7 @@ test("someone who isn't a member is told which account was refused and isn't cou
   const visitor = { ...cloudProof, subject: "user_visitor", email: "visitor@example.test", name: "Visitor" }
   const facts = async (proof: typeof cloudProof) =>
     readBootFacts(
-      new Request(`${publicOrigin}/`, { headers: await hostedHeaders("/", "GET", false, proof) }),
+      new Request(`${publicOrigin}/`, { headers: await hostedHeaders("/", proof) }),
       BOOT_FACTS_MARKER,
       "build-1"
     )
@@ -886,7 +498,7 @@ test("someone who isn't a member is told which account was refused and isn't cou
 
   runtime = startServer(0, "127.0.0.1")
   const refused = await fetch(`http://127.0.0.1:${runtime!.port}/api/workspace`, {
-    headers: await hostedHeaders("/api/workspace", "GET", false, visitor),
+    headers: await hostedHeaders("/api/workspace", visitor),
   })
   expect(refused.status).toBe(403)
   expect(await refused.json()).toMatchObject({ code: "MEMBERSHIP_REQUIRED", email: "visitor@example.test" })

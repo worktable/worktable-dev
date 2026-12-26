@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import {
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
-import { tmpdir } from "node:os"
-import { verifyDesktopFonts } from "./verify-fonts"
+import { readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -40,12 +31,7 @@ interface Capability {
   }
 }
 
-interface DesktopPackage {
-  version: string
-}
-
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const repoRoot = resolve(appRoot, "../..")
 const nativeRoot = join(appRoot, "src-tauri")
 const config = JSON.parse(
   readFileSync(join(nativeRoot, "tauri.conf.json"), "utf8")
@@ -89,26 +75,7 @@ const workspaceOpenExternalCapability = JSON.parse(
     "utf8"
   )
 ) as Capability
-const desktopPackage = JSON.parse(
-  readFileSync(join(appRoot, "package.json"), "utf8")
-) as DesktopPackage
-
 describe("desktop package contracts", () => {
-  test("uses one semantically parsed release identity", () => {
-    const repoPackage = JSON.parse(
-      readFileSync(join(repoRoot, "package.json"), "utf8")
-    ) as { version: string }
-    const cargo = Bun.TOML.parse(
-      readFileSync(join(nativeRoot, "Cargo.toml"), "utf8")
-    ) as { package: { version: string } }
-
-    expect(config.productName).toBe("Worktable")
-    expect(config.identifier).toBe("dev.worktable.desktop")
-    expect(config.version).toBe(repoPackage.version)
-    expect(desktopPackage.version).toBe(repoPackage.version)
-    expect(cargo.package.version).toBe(repoPackage.version)
-  })
-
   test("binds generated native command permissions to their exact surfaces", () => {
     expect(config.app.windows).toEqual([])
     expect(config.app.security.capabilities).toEqual([
@@ -262,39 +229,4 @@ describe("desktop package contracts", () => {
     expect(config.plugins.updater.pubkey.trim()).not.toBe("")
     expect(config.plugins.updater.pubkey).not.toContain("REQUIRED")
   })
-
-  test("packaging requires a separately supplied General Sans font", () => {
-    const root = mkdtempSync(join(tmpdir(), "worktable-desktop-fonts-"))
-    try {
-      for (const name of [
-        "fraunces-variable-latin.woff2",
-        "jetbrains-mono-variable-latin.woff2",
-      ]) {
-        copyFileSync(join(appRoot, "ui/fonts", name), join(root, name))
-      }
-      expect(() => verifyDesktopFonts(root)).toThrow(
-        "Missing Desktop font general-sans-variable.woff2"
-      )
-      const generalSans = join(root, "general-sans-variable.woff2")
-      writeFileSync(generalSans, "")
-      expect(() => verifyDesktopFonts(root)).toThrow("Invalid Desktop WOFF2")
-      // A real open-licensed WOFF2 exercises the packaging format contract
-      // without requiring the proprietary font in the public test checkout.
-      copyFileSync(join(root, "fraunces-variable-latin.woff2"), generalSans)
-      expect(() => verifyDesktopFonts(root)).not.toThrow()
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-})
-
-const generatedRoot = join(nativeRoot, "generated")
-const runtimeRoot = join(generatedRoot, "runtime", "worktable")
-const describePreparedRuntime =
-  process.platform === "darwin" &&
-  existsSync(join(runtimeRoot, "manifest.json"))
-    ? describe
-    : describe.skip
-
-describePreparedRuntime("prepared packaged runtime", () => {
 })

@@ -1,17 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 
-function mapTarget(os: string, arch: string): { exitCode: number; stdout: string; stderr: string } {
-  const result = runInstall(["sh", "scripts/install.sh"], os, arch, {
-    WORKTABLE_TEST_MAP_ONLY: "1",
-  });
-  return {
-    exitCode: result.exitCode,
-    stdout: result.stdout.toString().trim(),
-    stderr: result.stderr.toString().trim(),
-  };
-}
-
 function runInstall(
   cmd: string[],
   os = "Linux",
@@ -33,39 +22,6 @@ function runInstall(
     stderr: result.stderr,
   };
 }
-
-describe("install.sh target mapping", () => {
-  it("maps Apple Silicon Macs", () => {
-    expect(mapTarget("Darwin", "arm64")).toMatchObject({
-      exitCode: 0,
-      stdout: "worktable-darwin-arm64.tar.gz",
-    });
-  });
-
-  it("maps Intel Macs", () => {
-    expect(mapTarget("Darwin", "x86_64")).toMatchObject({
-      exitCode: 0,
-      stdout: "worktable-darwin-x64.tar.gz",
-    });
-  });
-
-  it("maps Linux arm64", () => {
-    expect(mapTarget("Linux", "aarch64")).toMatchObject({
-      exitCode: 0,
-      stdout: "worktable-linux-arm64.tar.gz",
-    });
-    expect(mapTarget("Linux", "arm64")).toMatchObject({
-      exitCode: 0,
-      stdout: "worktable-linux-arm64.tar.gz",
-    });
-  });
-
-  it("rejects unsupported operating systems", () => {
-    const result = mapTarget("FreeBSD", "x86_64");
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain("does not yet provide");
-  });
-});
 
 describe("install.sh flags", () => {
   it("reattaches only stdin to /dev/tty for piped setup, leaving stdout/stderr inherited", () => {
@@ -119,20 +75,14 @@ describe("install.sh flags", () => {
     expect(stdout).toContain("MCP clients: codex,cursor");
   });
 
-  it("defaults Linux app-private data to XDG config home", () => {
-    const result = runInstall(
-      ["sh", "scripts/install.sh", "--dry-run"],
-      "Linux",
-      "x86_64",
-      {
-        HOME: "/tmp/worktable-home",
-        XDG_CONFIG_HOME: "/tmp/worktable-xdg-config",
-        WORKTABLE_APP_DIR: "",
-      }
-    );
-
-    const stdout = result.stdout.toString();
+  it.each([
+    ["Darwin", "arm64", "darwin-arm64"],
+    ["Darwin", "x86_64", "darwin-x64"],
+    ["Linux", "aarch64", "linux-arm64"],
+    ["Linux", "arm64", "linux-arm64"],
+  ])("downloads the build for %s %s", (os, arch, target) => {
+    const result = runInstall(["sh", "scripts/install.sh", "--dry-run"], os, arch);
     expect(result.exitCode).toBe(0);
-    expect(stdout).toContain("App-private dir: /tmp/worktable-xdg-config/worktable");
+    expect(result.stdout.toString()).toContain(`Artifact: worktable-${target}.tar.gz`);
   });
 });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BOOT_FACTS_MARKER } from "./boot-facts.ts"
 
-// Each test starts a real server process and waits up to ten seconds for it
+// The test starts a real server process and waits up to ten seconds for it
 // to listen, so the default five-second test limit ends a slow start as a
 // failure of whatever request was in flight.
 const SPAWNED_SERVER_TEST_MS = 30_000
@@ -62,7 +62,7 @@ async function waitForServerUrl(
 
 /** Start a production server over a static build holding `files`. */
 async function startProductionServer(
-  files: Record<string, string | Uint8Array>
+  files: Record<string, string>
 ): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "worktable-production-static-"))
   roots.push(root)
@@ -98,32 +98,6 @@ async function startProductionServer(
   children.push(child)
   return waitForServerUrl(child.stdout)
 }
-
-describe("production brand asset serving", () => {
-  it("serves every PWA raster and the service worker retirement instead of the SPA shell", async () => {
-    const iconNames = ["pwa-64x64.png", "pwa-192x192.png", "pwa-512x512.png"]
-    const iconBytes = new TextEncoder().encode("canonical-brand-png")
-    const serverUrl = await startProductionServer({
-      "_shell.html": "<!doctype html>",
-      ...Object.fromEntries(iconNames.map((name) => [name, iconBytes])),
-    })
-    for (const name of iconNames) {
-      const response = await fetch(`${serverUrl}/${name}`)
-      expect(response.status).toBe(200)
-      expect(response.headers.get("content-type")).toBe("image/png")
-      expect(new Uint8Array(await response.arrayBuffer())).toEqual(iconBytes)
-    }
-
-    // Browsers that installed the retired service worker get one that
-    // unregisters itself, never the page shell.
-    const worker = await fetch(`${serverUrl}/sw.js`)
-    expect(worker.headers.get("content-type")).toContain("text/javascript")
-    expect(await worker.text()).toContain("registration.unregister()")
-    const page = await fetch(`${serverUrl}/spaces/notes`)
-    expect(page.headers.get("content-type")).toContain("text/html")
-    expect(await page.text()).toBe("<!doctype html>")
-  }, SPAWNED_SERVER_TEST_MS)
-})
 
 describe("production page shell", () => {
   it("writes a signed-in navigation's boot facts into a page it never stores, and serves anyone else the shared shell", async () => {

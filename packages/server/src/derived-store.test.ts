@@ -51,6 +51,50 @@ afterEach(async () => {
 })
 
 describe("the derived store", () => {
+  it("removes what was derived from a file once the file is gone, deleted on disk included", async () => {
+    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version: 2 })
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      await writeSpace({
+        type: "worktable.space",
+        version: 1,
+        id: spaceId,
+        name: "Derived",
+        createdAt: "2026-11-20T00:00:00.000Z",
+        updatedAt: "2026-11-20T00:00:00.000Z",
+        createdBy: "test",
+        settings: {},
+      } satisfies SpaceFile)
+      const docs = join(root, "spaces", spaceId, "docs")
+      await mkdir(docs, { recursive: true })
+      await writeFile(join(docs, "report.pdf"), "%PDF-1.7 not really")
+      noteSpaceChanged(spaceId)
+      const entry = (await readDocumentCatalogSnapshot(spaceId)).entries.find(
+        (candidate) => candidate.kind === "document" && candidate.descriptor.path === "report.pdf"
+      )
+      if (entry?.kind !== "document") throw new Error("report.pdf isn't listed")
+      const documentId = entry.handle.documentId
+      const store = derivedStore()
+      store.putContents(key({ documentId }), { state: "ready", output: { parts: [], facts: {}, gaps: [] } })
+      store.putContents(key({ documentId: "doc_deleted_earlier" }), {
+        state: "ready",
+        output: { parts: [], facts: {}, gaps: [] },
+      })
+
+      expect(await sweepDerivedOutput(spaceId)).toBe(1)
+      expect(store.listing(spaceId).map((row) => row.documentId)).toEqual([documentId])
+
+      await rm(join(docs, "report.pdf"))
+      noteSpaceChanged(spaceId)
+      expect(await sweepDerivedOutput(spaceId)).toBe(1)
+      expect(store.listing(spaceId)).toEqual([])
+    } finally {
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  })
+
   it("keeps a reader's output for one version and reads it back a page of lines at a time", () => {
     const store = derivedStore()
     store.putContents(key(), {
@@ -106,49 +150,5 @@ describe("the derived store", () => {
       reason: "encrypted",
       totalLines: 0,
     })
-  })
-
-  it("removes what was derived from a file once the file is gone, deleted on disk included", async () => {
-    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version: 2 })
-    const previous = process.env["WORKTABLE_FILES"]
-    process.env["WORKTABLE_FILES"] = "1"
-    try {
-      await writeSpace({
-        type: "worktable.space",
-        version: 1,
-        id: spaceId,
-        name: "Derived",
-        createdAt: "2026-11-20T00:00:00.000Z",
-        updatedAt: "2026-11-20T00:00:00.000Z",
-        createdBy: "test",
-        settings: {},
-      } satisfies SpaceFile)
-      const docs = join(root, "spaces", spaceId, "docs")
-      await mkdir(docs, { recursive: true })
-      await writeFile(join(docs, "report.pdf"), "%PDF-1.7 not really")
-      noteSpaceChanged(spaceId)
-      const entry = (await readDocumentCatalogSnapshot(spaceId)).entries.find(
-        (candidate) => candidate.kind === "document" && candidate.descriptor.path === "report.pdf"
-      )
-      if (entry?.kind !== "document") throw new Error("report.pdf isn't listed")
-      const documentId = entry.handle.documentId
-      const store = derivedStore()
-      store.putContents(key({ documentId }), { state: "ready", output: { parts: [], facts: {}, gaps: [] } })
-      store.putContents(key({ documentId: "doc_deleted_earlier" }), {
-        state: "ready",
-        output: { parts: [], facts: {}, gaps: [] },
-      })
-
-      expect(await sweepDerivedOutput(spaceId)).toBe(1)
-      expect(store.listing(spaceId).map((row) => row.documentId)).toEqual([documentId])
-
-      await rm(join(docs, "report.pdf"))
-      noteSpaceChanged(spaceId)
-      expect(await sweepDerivedOutput(spaceId)).toBe(1)
-      expect(store.listing(spaceId)).toEqual([])
-    } finally {
-      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
-      else process.env["WORKTABLE_FILES"] = previous
-    }
   })
 })

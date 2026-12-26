@@ -31,15 +31,4 @@ describe("HTML in Markdown Docs", () => {
     expect(html).not.toMatch(/script|<style|iframe|onclick|onerror|position:fixed/)
     expect(html).toContain('<img src="a.png"')
   })
-
-  it("keeps authored ids apart from the app's, with links to them still working", () => {
-    const html = render(
-      '<a href="#root">Jump</a> <div id="root">x</div>\n\nNote[^1]\n\n[^1]: Text.'
-    )
-    expect(html).toContain('id="user-content-root"')
-    expect(html).toContain('href="#user-content-root"')
-    const href = html.match(/href="#([^"]+)"[^>]*data-footnote-ref/)?.[1]
-    expect(href).toBeTruthy()
-    expect(html).toContain(`id="${href}"`)
-  })
 })

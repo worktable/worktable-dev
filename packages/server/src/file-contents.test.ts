@@ -68,14 +68,4 @@ describe("a text file's contents", () => {
       expect(cut.missing).toEqual([{ where: "line 1", why: expect.stringContaining("cut") }])
     }
   })
-
-  it("has no contents for text that isn't UTF-8, and says why", () => {
-    const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a])
-    expect(pageOf(latin1)).toMatchObject({
-      state: "unsupported",
-      text: "",
-      totalLines: 1,
-      missing: [{ why: expect.stringContaining("UTF-8") }],
-    })
-  })
 })

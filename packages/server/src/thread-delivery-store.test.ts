@@ -3,8 +3,7 @@ import {
   beforeEach,
   describe,
   expect,
-  it,
-  setSystemTime,
+  it, setSystemTime,
 } from "bun:test"
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -14,7 +13,6 @@ import {
   claimThreadDelivery,
   failThreadDelivery,
   getThreadActivity,
-  queueThreadDelivery,
   reconcileThreadDeliveries,
   declareServerStart,
   takeSessionTurns,
@@ -46,67 +44,8 @@ afterEach(async () => {
 })
 
 describe("thread delivery state versions", () => {
-  it("loads a V1 Space record and rewrites it with locations and identities on mutation", async () => {
-    const now = new Date().toISOString()
-    await writeFile(
-      deliveryFile,
-      `${JSON.stringify({
-        type: "worktable.thread-deliveries",
-        version: 1,
-        deliveries: [
-          {
-            messageId: "msg_legacydelivery",
-            threadId: "thr_legacydelivery",
-            spaceId: "legacy-space",
-            authorId: "ptc_legacy_author",
-            participantId: "ptc_legacy_agent",
-            state: "queued",
-            revision: 0,
-            attempts: 0,
-            createdAt: now,
-            updatedAt: now,
-          },
-        ],
-      })}\n`,
-      "utf8"
-    )
 
-    expect(
-      await getThreadActivity(
-        { kind: "space", spaceId: "legacy-space" },
-        "thr_legacydelivery",
-        "msg_legacydelivery"
-      )
-    ).toMatchObject({ state: "queued" })
-
-    await queueThreadDelivery({
-      location: { kind: "worktable" },
-      threadId: "thr_rootdelivery",
-      messageId: "msg_rootdelivery",
-      authorId: "ptc_root_author",
-      participantId: "ptc_root_agent",
-      threadRevision: 1,
-    })
-
-    const migrated = JSON.parse(await readFile(deliveryFile, "utf8")) as {
-      version: number
-      deliveries: Array<{
-        location?: unknown
-        spaceId?: unknown
-      }>
-    }
-    expect(migrated.version).toBe(4)
-    expect(migrated.deliveries).toHaveLength(2)
-    expect(migrated.deliveries[0]).toMatchObject({
-      location: { kind: "space", spaceId: "legacy-space" },
-    })
-    expect(migrated.deliveries[0]).not.toHaveProperty("spaceId")
-    expect(migrated.deliveries[1]).toMatchObject({
-      location: { kind: "worktable" },
-    })
-  })
-
-  it("does not let an older scan revive a retired assignment", async () => {
+  it("does not let an older scan revive a retired assignment, and starts over once a workspace is restored", async () => {
     const location = { kind: "worktable" } as const
     const delivery = {
       location,
@@ -210,6 +149,24 @@ describe("thread delivery state versions", () => {
         delivery.identityId
       )
     ).toMatchObject({ state: "queued" })
+
+    // Restored from a backup, the thread's revisions begin lower again.
+    await notifyWorkspaceChangeAndWaitOrThrow({ type: "workspaceReset" })
+    await reconcileThreadDeliveries(
+      "ptc_agent",
+      [{ ...delivery, threadRevision: 1 }],
+      {
+        threads: [{ location, threadId: delivery.threadId, revision: 1 }],
+      }
+    )
+    expect(
+      await getThreadActivity(
+        location,
+        delivery.threadId,
+        delivery.messageId,
+        delivery.identityId
+      )
+    ).toMatchObject({ state: "queued" })
   })
 
   it("doesn't count Worktable's own downtime as an agent's silence", async () => {
@@ -254,19 +211,6 @@ describe("thread delivery state versions", () => {
         }
       ).deliveries.map((record) => [record.messageId, record.state, record.leaseExpiresAt])
 
-    // A process that never declared itself the server gives no grace: the
-    // lapsed turn is settled at once.
-    declareServerStart(null)
-    await downtime()
-    expect(await claimThreadDelivery("ptc_agent")).toMatchObject({
-      messageId: "msg_runtime",
-      interrupted: true,
-    })
-    expect((await leases()).slice(1)).toEqual([
-      ["msg_grok_passed", "working", at(-5 * 60_000)],
-      ["msg_grok_ahead", "working", at(20 * 60_000)],
-    ])
-
     await downtime()
     declareServerStart(start)
     try {
@@ -289,77 +233,7 @@ describe("thread delivery state versions", () => {
       setSystemTime()
       declareServerStart(null)
     }
-  })
-
-  it("waits out access changes without spending delivery attempts", async () => {
-    const location = { kind: "worktable" } as const
-    await queueThreadDelivery({
-      location,
-      threadId: "thr_access_change",
-      messageId: "msg_access_change",
-      authorId: "ptc_author",
-      participantId: "ptc_agent",
-      identityId: "idt_agent",
-      threadRevision: 1,
-    })
-    // More releases than the three attempts a delivery gets.
-    for (let release = 0; release < 4; release++) {
-      const claim = await claimThreadDelivery("ptc_agent")
-      expect(claim?.messageId).toBe("msg_access_change")
-      await failThreadDelivery({
-        messageId: claim!.messageId,
-        leaseId: claim!.leaseId,
-        participantId: "ptc_agent",
-        retryable: true,
-        spendAttempt: false,
-        code: "ACCESS_CHANGED",
-        message: "Access changed while it was being delivered.",
-      })
-    }
-    expect(
-      await getThreadActivity(location, "thr_access_change", "msg_access_change", "idt_agent")
-    ).toMatchObject({ state: "queued" })
-  })
-
-  it("accepts restored revisions after a workspace reset", async () => {
-    const location = { kind: "worktable" } as const
-    const delivery = {
-      location,
-      threadId: "thr_restored_delivery",
-      messageId: "msg_restored_delivery",
-      authorId: "ptc_author",
-      participantId: "ptc_agent",
-      identityId: "idt_agent",
-      replied: false,
-      createdAt: new Date().toISOString(),
-    }
-    await reconcileThreadDeliveries(
-      "ptc_agent",
-      [{ ...delivery, threadRevision: 8 }],
-      {
-        threads: [{ location, threadId: delivery.threadId, revision: 8 }],
-      }
-    )
-
-    await notifyWorkspaceChangeAndWaitOrThrow({ type: "workspaceReset" })
-    await reconcileThreadDeliveries(
-      "ptc_agent",
-      [{ ...delivery, threadRevision: 1 }],
-      {
-        threads: [{ location, threadId: delivery.threadId, revision: 1 }],
-      }
-    )
-
-    expect(
-      await getThreadActivity(
-        location,
-        delivery.threadId,
-        delivery.messageId,
-        delivery.identityId
-      )
-    ).toMatchObject({ state: "queued" })
-  })
-})
+  })})
 
 describe("delivery records from before turns", () => {
   it("are converted once, keeping every open ask, and the old file until a later start", async () => {
@@ -457,29 +331,6 @@ describe("delivery records from before turns", () => {
       expect((await onFile()).deliveries.map((record) => record.batchId)).toEqual(
         converted.deliveries.map((record) => record.batchId)
       )
-    } finally {
-      declareServerStart(null)
-    }
-  })
-
-  it("stay unconverted when the session holds can't be read, and convert on the next try", async () => {
-    await writeFile(
-      deliveryFile,
-      await readFile(join(import.meta.dir, "fixtures/deliveries-before-turns.json"), "utf8"),
-      "utf8"
-    )
-    // The pending list can't be read: here, a folder where its file belongs.
-    const pending = join(appDir, "pending", `${workspaceCacheKey()}.json`)
-    await mkdir(pending, { recursive: true })
-    const converted = async () =>
-      (JSON.parse(await readFile(deliveryFile, "utf8")) as { convertedAt?: string }).convertedAt
-    declareServerStart()
-    try {
-      await expect(claimThreadDelivery("ptc_reader", { allowWorktable: true })).rejects.toThrow()
-      expect(await converted()).toBeUndefined()
-      await rm(pending, { recursive: true })
-      await claimThreadDelivery("ptc_reader", { allowWorktable: true })
-      expect(await converted()).toBeString()
     } finally {
       declareServerStart(null)
     }

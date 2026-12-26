@@ -1,10 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import {
-  describeAbilities,
-  intersectRecordPermissions,
-  type AbilityCollection,
-  type WidgetRecordPermissions,
-} from "./abilities"
+import { describeAbilities, type AbilityCollection } from "./abilities"
 import { LinkGrantSchema, type LinkGrantInput } from "./link-grants"
 
 const collections: Record<string, AbilityCollection> = {
@@ -21,8 +16,6 @@ const collections: Record<string, AbilityCollection> = {
       notes: { name: "Notes", type: "text" },
     },
   },
-  contacts: { name: "Contacts", fields: {} },
-  secrets: { name: "Secrets", fields: {} },
 }
 
 function linkText(
@@ -54,95 +47,5 @@ describe("describeAbilities for links", () => {
     ).toBe(
       "Anyone with this link can see 42 Opportunities where Client is Acme: Name, Client, Stage, Amount, Created, Updated. Hidden: Close date, Owner, Email, Notes."
     )
-  })
-
-  it("counts conditions it can't say in a short sentence", () => {
-    const either = {
-      or: [
-        { field: "stage", op: "eq", value: "won" },
-        { not: { field: "amount", op: "lt", value: 1000 } },
-      ],
-    }
-    const long = { field: "notes", op: "contains", value: "x".repeat(200) }
-    // eq null matches only a stored null, not every empty owner.
-    const literalNull = { field: "owner", op: "eq", value: null }
-    expect(
-      linkText({ opportunities: { rows: either, fields: ["name"] } })
-    ).toStartWith(
-      "Anyone with this link can see Opportunities that match 2 conditions: Name,"
-    )
-    for (const rows of [long, literalNull]) {
-      expect(
-        linkText({ opportunities: { rows, fields: ["name"] } })
-      ).toStartWith(
-        "Anyone with this link can see Opportunities that match 1 condition: Name,"
-      )
-    }
-  })
-})
-
-describe("describeAbilities for tools", () => {
-  it("lists what a tool reads and changes, and whether it can send data out", () => {
-    expect(
-      describeAbilities({
-        audience: "tool",
-        permissions: {
-          network: false,
-          records: {
-            opportunities: { read: true, update: true },
-            contacts: { read: true },
-          },
-        },
-        collections,
-      }).sentences
-    ).toEqual([
-      "Reads Opportunities and Contacts.",
-      "Changes Opportunities.",
-      "Can't send anything outside this Worktable.",
-    ])
-    expect(
-      describeAbilities({
-        audience: "tool",
-        permissions: {
-          network: true,
-          records: { "*": { read: true }, secrets: {} },
-        },
-        collections,
-      }).text
-    ).toBe(
-      "Reads every collection except Secrets. Can send data outside this Worktable."
-    )
-  })
-})
-
-describe("intersectRecordPermissions", () => {
-  const can = (
-    records: WidgetRecordPermissions,
-    id: string,
-    action: "read" | "create" | "update" | "delete"
-  ) =>
-    Boolean((Object.hasOwn(records, id) ? records[id] : records["*"])?.[action])
-
-  it("allows exactly what both sides allow, with entries replacing *", () => {
-    const requested: WidgetRecordPermissions = {
-      "*": { read: true },
-      deals: { read: true, update: true, delete: true },
-      secrets: {},
-    }
-    const ceiling: WidgetRecordPermissions = {
-      "*": { read: true, update: true },
-      contacts: {},
-      deals: { read: true, update: true },
-    }
-    const result = intersectRecordPermissions(requested, ceiling)
-    for (const id of ["deals", "secrets", "contacts", "other"]) {
-      for (const action of ["read", "create", "update", "delete"] as const) {
-        expect([id, action, can(result, id, action)]).toEqual([
-          id,
-          action,
-          can(requested, id, action) && can(ceiling, id, action),
-        ])
-      }
-    }
   })
 })

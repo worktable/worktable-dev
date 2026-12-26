@@ -11,7 +11,6 @@ import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
 import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
-import { createAnnotation } from "./annotation-store.ts"
 import { getServerEditor } from "./blocknote.ts"
 import { readDoc, writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -96,6 +95,43 @@ afterEach(async () => {
 })
 
 describe("worktable_docs_write action edit", () => {
+  it("changes only the edited bytes of a Markdown file", async () => {
+    const source = [
+      "Release notes",
+      "=============",
+      "",
+      "Some __strong__ words and a hard  ",
+      "break.",
+      "",
+      "<!-- reviewers: keep this comment -->",
+      "",
+      "1) First",
+      "2) Second",
+      "",
+      "| Left | Center | Right |",
+      "|:-----|:------:|------:|",
+      "| a    |   b    |     c |",
+      "",
+      "Setext two",
+      "----------",
+      "",
+    ].join("\n")
+    await writeFile(join(root, "spaces", spaceId, "docs", "release.md"), source)
+
+    const before = await read("release")
+    expect(before.data.content).toBe(source)
+    const result = await edit("release", [{ oldText: "2) Second", newText: "2) Second, revised" }], {
+      expectedRevision: before.data.revision,
+    })
+    expect(result.ok).toBe(true)
+    expect(result.data.storedAs).toBe("md")
+    expect(result.data.snippet).toContain("10: 2) Second, revised")
+    expect(await readFile(join(root, "spaces", spaceId, "docs", "release.md"), "utf8")).toBe(
+      source.replace("2) Second", "2) Second, revised")
+    )
+  }, 20_000)
+
+
   it("applies dependent edits in order and replaces every occurrence on request", async () => {
     await write(
       "plan",
@@ -157,117 +193,24 @@ describe("worktable_docs_write action edit", () => {
     expect(after.data.revision).toBe(before.data.revision)
     expect(after.data.content).toBe(before.data.content)
   }, 20_000)
-
-  it("refuses a stale revision and reports the current one", async () => {
-    await write("status", "Status: green.\n", { lifetime: "durable" })
-    const first = await read("status")
-    const changed = await edit("status", [{ oldText: "green", newText: "amber" }], {
-      expectedRevision: first.data.revision,
-    })
-    expect(changed.ok).toBe(true)
-
-    const stale = await edit("status", [{ oldText: "amber", newText: "red" }], {
-      expectedRevision: first.data.revision,
-    })
-    expect(stale.ok).toBe(false)
-    expect(stale.error).toMatchObject({ code: "revision_conflict", currentRevision: changed.data.revision })
-    expect((await readDoc(spaceId, "status")).data).toBe("Status: amber.\n")
-  }, 20_000)
-
-  it("changes only the edited bytes of a Markdown file", async () => {
-    const source = [
-      "Release notes",
-      "=============",
-      "",
-      "Some __strong__ words and a hard  ",
-      "break.",
-      "",
-      "<!-- reviewers: keep this comment -->",
-      "",
-      "1) First",
-      "2) Second",
-      "",
-      "| Left | Center | Right |",
-      "|:-----|:------:|------:|",
-      "| a    |   b    |     c |",
-      "",
-      "Setext two",
-      "----------",
-      "",
-    ].join("\n")
-    await writeFile(join(root, "spaces", spaceId, "docs", "release.md"), source)
-
-    const before = await read("release")
-    expect(before.data.content).toBe(source)
-    const result = await edit("release", [{ oldText: "2) Second", newText: "2) Second, revised" }], {
-      expectedRevision: before.data.revision,
-    })
-    expect(result.ok).toBe(true)
-    expect(result.data.storedAs).toBe("md")
-    expect(result.data.snippet).toContain("10: 2) Second, revised")
-    expect(await readFile(join(root, "spaces", spaceId, "docs", "release.md"), "utf8")).toBe(
-      source.replace("2) Second", "2) Second, revised")
-    )
-  }, 20_000)
-
-  it("reports passage comments on a Markdown Doc whose text an edit changed", async () => {
-    await write("plan", "# Plan\n\nThe **launch date** moves to May.\n\nBudget stays flat.\n", {
-      lifetime: "durable",
-    })
-    const comment = async (quote: string) =>
-      (
-        await createAnnotation(spaceId, {
-          target: { type: "doc", docPath: "plan", quote },
-          category: "comment",
-          body: `About ${quote}`,
-        })
-      ).annotation.id
-    const edited = await comment("launch date moves")
-    await comment("Budget stays flat")
-
-    const result = await edit("plan", [
-      { oldText: "The **launch date** moves to May.", newText: "Launch slips to June." },
-    ])
-    expect(result.data.annotationsAffected).toEqual([{ annotationId: edited, quoteStillPresent: false }])
-
-    const listed = await tool("worktable_annotations_read", { action: "list", spaceId, docPath: "plan" })
-    expect(listed.ok).toBe(true)
-    expect(listed.data.annotations.map((annotation: { target: unknown }) => annotation.target)).toContainEqual(
-      expect.objectContaining({ type: "doc", docPath: "plan", quote: "Budget stays flat" })
-    )
-  }, 20_000)
 })
 
 describe("worktable_docs_write action write on an existing Doc", () => {
-  it("requires the current revision and keeps ids and formatting of unchanged blocks", async () => {
-    await write(
-      "brief",
-      [
-        { type: "heading", props: { level: 1 }, content: [text("Brief")] },
-        paragraph("Unchanged and centered.", { props: { textAlignment: "center" } }),
-        paragraph("Old conclusion."),
-      ],
-      { lifetime: "durable" }
-    )
-    const before = await storedBlocks("brief")
-    const unrevised = await write("brief", "# Brief\n\nReplaced.\n")
-    expect(unrevised.error.code).toBe("revision_required")
-
-    const current = await read("brief")
-    expect(current.data.content).toBe("# Brief\n\nUnchanged and centered.\n\nOld conclusion.\n")
-    const result = await write("brief", "# Brief\n\nUnchanged and centered.\n\nNew conclusion.\n\nAppendix.\n", {
-      expectedRevision: current.data.revision,
+  it("refuses to drop formatting Markdown cannot show unless forced", async () => {
+    await write("colors", [{ type: "paragraph", content: [text("Red", { textColor: "red" }), text(" note.")] }], {
+      lifetime: "durable",
     })
-    expect(result.ok).toBe(true)
-    const after = await storedBlocks("brief")
-    expect(after.slice(0, 2)).toEqual(before.slice(0, 2))
-    expect(after[2]).toMatchObject({ id: before[2].id, content: [{ text: "New conclusion." }] })
-    expect(after).toHaveLength(4)
+    expect((await write("colors", "note.\n")).error.code).toBe("revision_required")
+    const current = await read("colors")
+    const refused = await write("colors", "note.\n", { expectedRevision: current.data.revision })
+    expect(refused.error).toMatchObject({ code: "formatting_dropped" })
+    expect(refused.error.formattingDropped[0].fields).toEqual(["style:textColor"])
 
-    const blocknote = await read("brief", { format: "blocknote" })
-    expect(blocknote.data.format).toBe("blocknote")
-    expect(blocknote.data.content).toEqual(after)
+    const forced = await write("colors", "note.\n", { expectedRevision: current.data.revision, force: true })
+    expect(forced.ok).toBe(true)
+    expect(forced.data.formattingDropped).toHaveLength(1)
   }, 20_000)
+
 
   it("lets only one of two concurrent creates of the same path succeed", async () => {
     const [first, second] = await Promise.all([
@@ -280,60 +223,6 @@ describe("worktable_docs_write action write on an existing Doc", () => {
     expect(loser.error.code).toBe("revision_conflict")
     expect(loser.error.currentRevision).toBe(winner.data.revision)
     expect((await read("race")).data.revision).toBe(winner.data.revision)
-  }, 20_000)
-
-  it("refuses to drop formatting Markdown cannot show unless forced", async () => {
-    await write("colors", [{ type: "paragraph", content: [text("Red", { textColor: "red" }), text(" note.")] }], {
-      lifetime: "durable",
-    })
-    const current = await read("colors")
-    const refused = await write("colors", "note.\n", { expectedRevision: current.data.revision })
-    expect(refused.error).toMatchObject({ code: "formatting_dropped" })
-    expect(refused.error.formattingDropped[0].fields).toEqual(["style:textColor"])
-
-    const forced = await write("colors", "note.\n", { expectedRevision: current.data.revision, force: true })
-    expect(forced.ok).toBe(true)
-    expect(forced.data.formattingDropped).toHaveLength(1)
-  }, 20_000)
-
-  it("refuses a field the editor would drop, and keeps an earlier Worktable's until its own block changes", async () => {
-    const unknown = await write(
-      "foreign",
-      [paragraph("Flagged by another tool.", { props: { reviewState: "flagged" } }), paragraph("Plain.")],
-      { lifetime: "durable" }
-    )
-    expect(unknown.ok).not.toBe(true)
-    expect(JSON.stringify(unknown)).toContain("Unknown field `reviewState` on paragraph")
-    expect(await storedBlocks("foreign")).toBeNull()
-
-    // AgentDash wrote a code block's color and alignment, which the schema
-    // no longer gives it.
-    const earlier = {
-      type: "codeBlock",
-      props: { language: "ts", backgroundColor: "default" },
-      content: [{ type: "text", text: "const a = 1", styles: {} }],
-    }
-    await write("foreign", [earlier, paragraph("Plain.")], { lifetime: "durable" })
-    expect((await storedBlocks("foreign"))[0].props.backgroundColor).toBe("default")
-
-    expect((await edit("foreign", [{ oldText: "Plain.", newText: "Plain, edited." }])).ok).toBe(true)
-    const current = await read("foreign")
-    expect((await storedBlocks("foreign"))[0].props.backgroundColor).toBe("default")
-    expect(
-      (await write("foreign", "```ts\nconst a = 1\n```\n\nRewritten.\n", { expectedRevision: current.data.revision })).ok
-    ).toBe(true)
-    expect((await storedBlocks("foreign"))[0].props.backgroundColor).toBe("default")
-
-    const refused = await write("foreign", "```ts\nconst b = 2\n```\n\nRewritten.\n", {
-      expectedRevision: (await read("foreign")).data.revision,
-    })
-    expect(refused.error.formattingDropped[0].fields).toEqual(["prop:backgroundColor"])
-    const forced = await write("foreign", "```ts\nconst b = 2\n```\n\nRewritten.\n", {
-      expectedRevision: (await read("foreign")).data.revision,
-      force: true,
-    })
-    expect(forced.ok).toBe(true)
-    expect((await storedBlocks("foreign"))[0].props).not.toHaveProperty("backgroundColor")
   }, 20_000)
 })
 

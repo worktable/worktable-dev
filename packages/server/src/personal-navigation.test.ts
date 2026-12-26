@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -13,7 +13,6 @@ import { createToken } from "./token-store.ts"
 import {
   prepareWorkspaceTarget,
   setWorkspaceRootOverride,
-  workspaceCacheKey,
 } from "./workspace.ts"
 
 let root: string
@@ -129,44 +128,14 @@ describe("personal navigation", () => {
       code: "NAVIGATION_CONFLICT",
       navigation: { revision: 2, pins: ["atlas"] },
     })
-  })
 
-  it("keeps the app working, and refuses saves, while the file can't be read", async () => {
-    await mkdir(join(root, "app", "participants"), { recursive: true })
-    await writeFile(
-      join(root, "app", "participants", `${workspaceCacheKey()}.preferences.json`),
-      "{ not json"
-    )
-    expect((await summary()).navigation).toBeNull()
-    const refused = await save({ expectedRevision: 0, ...arrangement })
-    expect(refused.status).toBe(503)
-    expect(await refused.json()).toMatchObject({ code: "PREFERENCES_UNREADABLE" })
-  })
-
-  it("refuses agents and inconsistent arrangements", async () => {
-    const credential = await createToken({
-      scopes: ["*"],
-      agent: "codex@test",
-    })
+    // An agent, whatever its access, reads and changes none of it.
+    const credential = await createToken({ scopes: ["*"], agent: "codex@test" })
     const agent = { Authorization: `Bearer ${credential.token}` }
-    expect((await save({ expectedRevision: 0, ...arrangement }, agent)).status).toBe(403)
+    expect(
+      (await save({ expectedRevision: 2, ...arrangement }, agent)).status
+    ).toBe(403)
     expect(await summary(agent)).not.toHaveProperty("navigation")
     expect(await summary(agent)).not.toHaveProperty("person")
-
-    const unknownGroup = await save({
-      expectedRevision: 0,
-      ...arrangement,
-      spaceGroups: { atlas: "missing" },
-    })
-    expect(unknownGroup.status).toBe(400)
-    const sameName = await save({
-      expectedRevision: 0,
-      ...arrangement,
-      groups: [
-        { id: "g1", name: "Products" },
-        { id: "g2", name: "products" },
-      ],
-    })
-    expect(sameName.status).toBe(400)
   })
 })

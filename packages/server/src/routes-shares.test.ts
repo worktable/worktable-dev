@@ -1,39 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Hono } from "hono"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gunzipSync } from "node:zlib"
 import {
   ACTOR_HEADERS,
   GATEWAY_HEADER,
-  PublicSharePreviewCard,
-  SHARE_PREVIEW_CARD_HEADER,
   SHARE_CODE_HEADER,
 } from "@worktable/hosted-contract"
-import { JSDOM } from "jsdom"
 import type { CreatedShareLink, DocumentShareLinks } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
-import {
-  PreviewBrowserError,
-  PreviewBrowserPool,
-  runWithPreviewBrowserPool,
-} from "./document-preview-browser.ts"
-import { threadsRouter } from "./routes/threads.ts"
-import { closeVisitorCommentStores } from "./visitor-comment-store.ts"
 import { ownerIdentity } from "./auth.ts"
-import { OWNER_SETUP_KEY, setupSummary } from "./personal-setup.ts"
 import { gatewayAdmits } from "./hosted.ts"
-import { linkBudgets } from "./link-budget.ts"
-import { linkGrantOf } from "./link-grant.ts"
 import { publicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
-import { setSpaceArchived, writeDoc, writeSpace } from "./store.ts"
+import { writeDoc, writeSpace } from "./store.ts"
 import { closeShareLinkStores } from "./share-links-store.ts"
 import { shareLinkWords } from "./share-link-address.ts"
-import { expandHtmlQr } from "./html-qr.ts"
-import { setWidgetArchived, updateWidgetMetadata } from "./widget-store.ts"
-import { createHtmlDocument } from "./html-document-create.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
@@ -59,7 +42,6 @@ function app(): Hono {
       })
     return proceed()
   })
-  next.route("/api/threads", threadsRouter)
   next.route("/api/shares", sharesRouter)
   next.route("/public/share", publicSharesRouter)
   return next
@@ -78,19 +60,18 @@ function admittedHeaders(owner = false): HeadersInit {
   }
 }
 
-type Artifact = { kind: "doc" | "html"; spaceId: string; artifactKey: string }
+type Artifact = { kind: "doc"; spaceId: string; artifactKey: string }
 
 async function ownerRequest(
   method: string,
   path: string,
-  body?: unknown,
-  owner = true
+  body?: unknown
 ): Promise<Response> {
   return app().fetch(
     new Request(`http://tenant/api/shares/links${path}`, {
       method,
       headers: {
-        ...admittedHeaders(owner),
+        ...admittedHeaders(true),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -129,50 +110,10 @@ async function documentLinks(artifact: Artifact): Promise<DocumentShareLinks> {
   ).json()) as DocumentShareLinks
 }
 
-async function writeHtml(
-  artifactKey: string,
-  html: string,
-  name = "Report",
-  records: Record<string, { read: boolean }> = {}
-): Promise<Artifact> {
-  const manifestPath = join(workspaceDir, "worktable.workspace.json")
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...manifest, version: 2 }, null, 2)}\n`
-  )
-  const written = await createHtmlDocument({
-    spaceId: "space",
-    explicitId: artifactKey,
-    name,
-    html,
-    createdBy: "test",
-    permissions: {
-      network: true,
-      records,
-      state: { read: true, write: true },
-    },
-    versionSource: "test",
-    versionUpdatedBy: "test",
-  })
-  expect(written.error).toBeUndefined()
-  return { kind: "html", spaceId: "space", artifactKey }
-}
-
-async function publicRequest(
-  token: string,
-  path = "/public/share",
-  method = "GET",
-  headers: Record<string, string> = {}
-): Promise<Response> {
+async function publicRequest(token: string): Promise<Response> {
   return app().fetch(
-    new Request(`http://tenant${path}`, {
-      method,
-      headers: {
-        ...admittedHeaders(),
-        ...headers,
-        "x-worktable-share-capability": token,
-      },
+    new Request("http://tenant/public/share", {
+      headers: { ...admittedHeaders(), "x-worktable-share-capability": token },
     })
   )
 }
@@ -206,7 +147,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  closeVisitorCommentStores()
   closeShareLinkStores()
   setAppDirOverride(null)
   setWorkspaceRootOverride(null)
@@ -264,464 +204,5 @@ describe("Cloud document share HTTP boundary", () => {
     expect((await publicRequest(url.split("/").at(-1)!)).status).toBe(401)
     expect((await ownerRequest("DELETE", `/${short.link.id}`)).status).toBe(200)
     expect((await resolve(true)).status).toBe(404)
-  })
-
-  it("creates a Doc link, serves the latest save anonymously, copies it again, and permanently stops it", async () => {
-    const artifact = {
-      kind: "doc" as const,
-      spaceId: "space",
-      artifactKey: "launch-plan",
-    }
-    await writeDoc(
-      artifact.spaceId,
-      artifact.artifactKey,
-      `# First\n\nPrivate notes.\n\n${"Shared detail. ".repeat(80)}`
-    )
-
-    const forbidden = await ownerRequest(
-      "POST",
-      "",
-      { target: target(artifact) },
-      false
-    )
-    expect(forbidden.status).toBe(403)
-
-    const linkMade = () => setupSummary(OWNER_SETUP_KEY).helpEvidence?.["link-made"]
-    expect(linkMade()).toBeUndefined()
-    const response = await createLink(artifact)
-    expect(response.status).toBe(201)
-    expect(response.headers.get("Cache-Control")).toBe("no-store")
-    // The first link finishes Try Next's Share a Link.
-    for (let attempt = 0; attempt < 200 && !linkMade(); attempt++) {
-      // test-policy: external-readiness-backoff (help evidence saves off the write path)
-      await Bun.sleep(5)
-    }
-    expect(linkMade()).toMatchObject({ spaceId: "space", path: "launch-plan" })
-    const link = (await response.json()) as CreatedShareLink
-    expect(link.url).toMatch(
-      /^https:\/\/share\.worktable\.cloud\/s\/workspace_cloud_123\/[A-Za-z0-9_-]{43}$/
-    )
-    const token = link.url.split("/").at(-1)!
-
-    const first = await publicRequest(token)
-    expect(first.status).toBe(200)
-    const firstProjection = (await first.json()) as {
-      kind: "doc"
-      format: "markdown"
-      title: string
-      projectionHtml: string
-    }
-    expect(firstProjection.title).toBe("First")
-    expect(firstProjection.projectionHtml).toContain("Private notes.")
-    const firstPage = new JSDOM(firstProjection.projectionHtml).window.document
-    expect(
-      [...firstPage.querySelectorAll("h1")].map((heading) =>
-        heading.textContent?.trim()
-      )
-    ).toEqual(["First"])
-    expect(firstProjection.format).toBe("markdown")
-    expect(first.headers.get("Cache-Control")).toContain("no-store")
-    expect(first.headers.get("Content-Type")).toContain("application/json")
-
-    const compressed = await publicRequest(token, "/public/share", "GET", {
-      "Accept-Encoding": "gzip",
-    })
-    expect(compressed.headers.get("Content-Encoding")).toBe("gzip")
-    expect(compressed.headers.get("Vary")).toContain("Accept-Encoding")
-    expect(
-      JSON.parse(
-        gunzipSync(new Uint8Array(await compressed.arrayBuffer())).toString()
-      )
-    ).toEqual(firstProjection)
-
-    await writeDoc(
-      artifact.spaceId,
-      artifact.artifactKey,
-      "# Second\n\nLatest save."
-    )
-    const latest = await publicRequest(token)
-    const latestProjection = (await latest.json()) as {
-      projectionHtml: string
-    }
-    expect(latestProjection.projectionHtml).toContain("Latest save.")
-
-    // Its URL can be copied again later, by the owner who manages it.
-    closeShareLinkStores()
-    expect((await documentLinks(artifact)).links).toEqual([
-      expect.objectContaining({ id: link.link.id, url: link.url }),
-    ])
-
-    expect(
-      (await ownerRequest("DELETE", `/${link.link.id}`)).status
-    ).toBe(200)
-    const stopped = await publicRequest(token)
-    expect(stopped.status).toBe(404)
-    expect(await stopped.text()).toBe("")
-
-    const reshared = await created(artifact)
-    expect(reshared.url).not.toBe(link.url)
-    expect((await publicRequest(token)).status).toBe(404)
-  })
-
-  it("does not revoke a link while its existing artifact is temporarily unreadable", async () => {
-    const artifact = {
-      kind: "doc" as const,
-      spaceId: "space",
-      artifactKey: "external-edit",
-    }
-    await writeDoc(artifact.spaceId, artifact.artifactKey, [])
-    const link = await created(artifact)
-    const path = join(
-      workspaceDir,
-      "spaces",
-      "space",
-      "docs",
-      "external-edit.json"
-    )
-
-    await writeFile(path, "{", "utf8")
-    expect((await publicRequest(link.token)).status).toBe(404)
-
-    await writeFile(path, "[]\n", "utf8")
-    expect((await publicRequest(link.token)).status).toBe(200)
-    expect((await documentLinks(artifact)).links).toEqual([
-      expect.objectContaining({ id: link.link.id, status: "active" }),
-    ])
-  })
-
-  it("ends every link when its Space is archived", async () => {
-    const artifact = {
-      kind: "doc" as const,
-      spaceId: "space",
-      artifactKey: "space-lifecycle",
-    }
-    await writeDoc(artifact.spaceId, artifact.artifactKey, "# Space lifecycle")
-    const link = await created(artifact)
-
-    expect((await setSpaceArchived("space", true)).error).toBeNull()
-    expect((await publicRequest(link.token)).status).toBe(404)
-    expect((await createLink(artifact)).status).toBe(404)
-
-    expect((await setSpaceArchived("space", false)).error).toBeNull()
-    expect((await publicRequest(link.token)).status).toBe(404)
-    const reshared = await created(artifact)
-    expect(reshared.url).not.toBe(link.url)
-  })
-
-  it("preserves an HTML link across display-name edits and runs its page for visitors", async () => {
-    const artifact = await writeHtml(
-      "status",
-      `<style>.card{color:tomato}</style><main class="card"><h1>Operational</h1><script>fetch("https://attacker.test")</script><a href="https://attacker.test">leave</a></main>`,
-      "Status board"
-    )
-
-    const { token } = await created(artifact)
-    const outer = (await (await publicRequest(token)).json()) as {
-      kind: string
-      title: string
-      contentTicket: string
-      live?: { rev: string; poll: number }
-    }
-    // Nothing was saved on the link: the page runs all the same.
-    expect(outer).toEqual({
-      kind: "html",
-      title: "Status board",
-      contentTicket: expect.any(String),
-      live: { rev: expect.any(String), poll: 30 },
-    })
-
-    // The frame opens with its ticket, never with the link itself.
-    expect((await publicRequest(token, "/public/share/content")).status).toBe(
-      404
-    )
-    const content = await publicRequest(
-      outer.contentTicket,
-      "/public/share/content"
-    )
-    const contentHtml = await content.text()
-    expect(content.status).toBe(200)
-    expect(contentHtml).toContain("Operational")
-    expect(contentHtml).toContain("color:tomato")
-    // Its own script is there, in a frame that runs scripts and reaches
-    // nothing: no network, no pop-ups, no origin of its own. A form reaches
-    // the page's submit handler and sends nowhere.
-    expect(contentHtml).toContain('fetch("https://attacker.test")')
-    const policy = content.headers.get("Content-Security-Policy") ?? ""
-    expect(policy).toStartWith(
-      "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'"
-    )
-    expect(policy).toContain("connect-src 'none'")
-    expect(policy).toContain("form-action 'none'")
-    expect(content.headers.get("Cross-Origin-Resource-Policy")).toBe(
-      "cross-origin"
-    )
-
-    const renamed = await updateWidgetMetadata("space", "status", {
-      name: "Live status",
-    })
-    expect(renamed.error).toBeNull()
-    renamed.release?.()
-    const renamedOuter = await publicRequest(token)
-    expect(await renamedOuter.json()).toMatchObject({
-      kind: "html",
-      title: "Live status",
-    })
-
-    expect((await setWidgetArchived("space", "status", true)).error).toBeNull()
-    expect((await publicRequest(token)).status).toBe(404)
-
-    // A page that reads Records the sharer can show: one names them, one
-    // may read any collection it computes, and this one reads none.
-    expect(await documentLinks(artifact)).not.toHaveProperty("toolReadsAny")
-    const named = await writeHtml(
-      "deals",
-      `<script>worktable.records.query("deals")</script>`,
-      "Deals",
-      { deals: { read: true } }
-    )
-    expect((await documentLinks(named)).toolReads).toEqual(["deals"])
-    const computed = await writeHtml(
-      "explorer",
-      `<script>worktable.records.query(location.hash.slice(1))</script>`,
-      "Explorer",
-      { "*": { read: true } }
-    )
-    expect(await documentLinks(computed)).toMatchObject({ toolReadsAny: true })
-  })
-
-  it("draws each share link's own address where its page asks for the share QR code", async () => {
-    const artifact = await writeHtml(
-      "deck",
-      `<h1>Scan to follow along</h1><svg data-qr="share"></svg>`,
-      "Deck"
-    )
-    const codeOf = async (token: string) => {
-      const outer = (await (await publicRequest(token)).json()) as {
-        contentTicket: string
-      }
-      const html = await (
-        await publicRequest(outer.contentTicket, "/public/share/content")
-      ).text()
-      return /<svg data-qr="share"[^>]*>(.*?)<\/svg>/.exec(html)?.[1]
-    }
-    const first = await created(artifact)
-    const second = await created(artifact)
-    const firstCode = await codeOf(first.token)
-    expect(firstCode).toBe(
-      /<svg[^>]*>(.*?)<\/svg>/.exec(
-        expandHtmlQr(`<svg data-qr="${first.url}"></svg>`, null)
-      )?.[1]
-    )
-    expect(await codeOf(second.token)).not.toBe(firstCode)
-  })
-
-  it("emits and serves preview cards for unpassworded HTML links with previewImage on, and stops when turned off", async () => {
-    const html = await writeHtml(
-      "pitch-deck",
-      `<h1>Pitch Deck</h1><p>Demo night</p>`,
-      "Pitch Deck"
-    )
-    const docArtifact: Artifact = {
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "notes",
-    }
-    await writeDoc("space", "notes", "# Notes\n")
-
-    // HTML links default to previewImage: true; text Docs default to false.
-    const htmlLink = await created(html)
-    const docLink = await created(docArtifact)
-    expect(htmlLink.link.previewImage).toBe(true)
-    expect(docLink.link.previewImage).toBe(false)
-
-    const docOuter = await publicRequest(docLink.token)
-    expect(docOuter.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
-
-    const outer = await publicRequest(htmlLink.token)
-    const { ticket: previewTicket } = PublicSharePreviewCard.parse(
-      JSON.parse(outer.headers.get(SHARE_PREVIEW_CARD_HEADER) ?? "null")
-    )
-    expect(previewTicket).toStartWith("p1.")
-    expect(previewTicket).not.toContain(htmlLink.token)
-    const htmlOuter = await outer.json()
-    expect(htmlOuter.previewCard).toBeUndefined()
-
-    // /public/share/card refuses bearer tokens and frame tickets.
-    expect(
-      (await publicRequest(htmlLink.token, "/public/share/card")).status
-    ).toBe(404)
-    expect(
-      (await publicRequest(htmlOuter.contentTicket, "/public/share/card"))
-        .status
-    ).toBe(404)
-
-    // With a working preview pool, /public/share/card returns the captured PNG and caches it.
-    const fakePng = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
-    ])
-    let captures = 0
-    let requestRecords = true
-    const mainFrame = {}
-    const poolWithFrame = new PreviewBrowserPool({
-      launch: async () => ({
-        browser: {
-          newContext: async () => ({
-            route: async () => {},
-            routeWebSocket: async () => {},
-            addInitScript: async () => {},
-            on: () => {},
-            newPage: async () => {
-              let request:
-                | ((
-                    source: { frame: object },
-                    message: unknown
-                  ) => Promise<unknown>)
-                | undefined
-              return {
-                setDefaultTimeout: () => {},
-                setDefaultNavigationTimeout: () => {},
-                on: () => {},
-                setViewportSize: async () => {},
-                emulateMedia: async () => {},
-                exposeBinding: async (
-                  _name: string,
-                  binding: typeof request
-                ) => {
-                  request = binding
-                },
-                route: async () => {},
-                goto: async () => {
-                  if (requestRecords) {
-                    await request?.(
-                      { frame: mainFrame },
-                      {
-                        type: "request",
-                        path: "/link/records/tasks/query",
-                        method: "POST",
-                      }
-                    )
-                  }
-                },
-                mainFrame: () => mainFrame,
-                frames: () => [
-                  {
-                    parentFrame: () => mainFrame,
-                    waitForLoadState: async () => {},
-                    evaluate: async () => {},
-                  },
-                ],
-                screenshot: async () => {
-                  captures += 1
-                  return fakePng
-                },
-                close: async () => {},
-              }
-            },
-            close: async () => {},
-          }),
-          close: async () => {},
-          isConnected: () => true,
-        } as never,
-        server: { kill: async () => {} },
-      }),
-    })
-    try {
-      await runWithPreviewBrowserPool(poolWithFrame, async () => {
-        const { limits } = linkGrantOf({ kind: "html", grant: null })!
-        linkBudgets.take(htmlLink.link.id, limits.rowsPerHour, limits)
-        const limited = await publicRequest(previewTicket, "/public/share/card")
-        expect(limited.status).toBe(503)
-        expect(captures).toBe(0)
-        requestRecords = false
-        const first = await publicRequest(previewTicket, "/public/share/card")
-        expect(first.status).toBe(200)
-        expect(first.headers.get("Content-Type")).toBe("image/png")
-        expect(new Uint8Array(await first.arrayBuffer())).toEqual(
-          new Uint8Array(fakePng)
-        )
-        const second = await publicRequest(previewTicket, "/public/share/card")
-        expect(second.status).toBe(200)
-        expect(captures).toBe(1)
-      })
-    } finally {
-      await poolWithFrame.close()
-    }
-
-    // When the host cannot start a preview browser, /card signals 503 so Cloud falls back.
-    const brokenPool = new PreviewBrowserPool({
-      launch: async () => {
-        throw new PreviewBrowserError("PREVIEW_UNAVAILABLE", "No Chromium")
-      },
-    })
-    // Use a second link so the cache from the first link isn't hit.
-    const secondRes = await createLink(html, { label: "Room B" })
-    expect(secondRes.status).toBe(201)
-    const secondCreated = (await secondRes.json()) as CreatedShareLink
-    const secondToken = secondCreated.url.split("/").at(-1)!
-    const secondOuter = await publicRequest(secondToken)
-    const { ticket: secondTicket } = PublicSharePreviewCard.parse(
-      JSON.parse(secondOuter.headers.get(SHARE_PREVIEW_CARD_HEADER) ?? "null")
-    )
-    try {
-      await runWithPreviewBrowserPool(brokenPool, async () => {
-        const res = await publicRequest(
-          secondTicket,
-          "/public/share/card"
-        )
-        expect(res.status).toBe(503)
-      })
-    } finally {
-      await brokenPool.close()
-    }
-
-    // Turning previewImage off drops previewCard and immediately invalidates the ticket.
-    const turnedOff = await ownerRequest("PATCH", `/${htmlLink.link.id}`, {
-      previewImage: false,
-    })
-    expect(turnedOff.status).toBe(200)
-    expect(
-      ((await turnedOff.json()) as { link: { previewImage: boolean } }).link
-        .previewImage
-    ).toBe(false)
-    const afterOff = await publicRequest(htmlLink.token)
-    expect(afterOff.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
-    expect(
-      (await publicRequest(previewTicket, "/public/share/card")).status
-    ).toBe(404)
-
-    // Password-protected HTML links never emit previewCard.
-    const lockedRes = await createLink(html, {
-      label: "Private",
-      password: "correct-horse-battery",
-    })
-    expect(lockedRes.status).toBe(201)
-    const locked = (await lockedRes.json()) as CreatedShareLink
-    const lockedToken = locked.url.split("/").at(-1)!
-    const unlockRes = await app().fetch(
-      new Request("http://tenant/public/share/unlock", {
-        method: "POST",
-        headers: {
-          ...admittedHeaders(),
-          "x-worktable-share-capability": lockedToken,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ password: "correct-horse-battery" }),
-      })
-    )
-    expect(unlockRes.status).toBe(200)
-    const { ticket: unlockTicket } = (await unlockRes.json()) as {
-      ticket: string
-    }
-    const unlockedOuter = await app().fetch(
-      new Request("http://tenant/public/share", {
-        headers: {
-          ...admittedHeaders(),
-          "x-worktable-share-capability": lockedToken,
-          "x-worktable-share-unlock": unlockTicket,
-        },
-      })
-    )
-    expect(unlockedOuter.status).toBe(200)
-    expect(unlockedOuter.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
   })
 })

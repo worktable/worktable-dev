@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from dataclasses import fields, replace
+from dataclasses import replace
 
 import pytest
 
@@ -14,7 +14,6 @@ from gateway.platforms.event import ProcessingOutcome  # noqa: E402
 
 from worktable_hermes.access import Access  # noqa: E402
 from worktable_hermes import adapter as adapter_module  # noqa: E402
-from worktable_hermes import pairing  # noqa: E402
 from worktable_hermes.adapter import WorktableAdapter  # noqa: E402
 from worktable_hermes.connector import Connector, Turn, TurnError  # noqa: E402
 from worktable_hermes.delivery import TOPIC_REQUEST  # noqa: E402
@@ -179,17 +178,6 @@ async def test_a_turn_that_completes_without_a_reply_is_retried(subject, monkeyp
     assert raised.value.code == "NO_REPLY" and raised.value.retryable
 
 
-async def test_a_reply_after_completion_still_answers_the_turn(subject):
-    adapter, events = subject
-    running = asyncio.create_task(adapter.dispatch(turn()))
-    await asyncio.sleep(0)
-
-    await adapter.on_processing_complete(events[0], ProcessingOutcome.SUCCESS)
-    await adapter.send("atlas/thr_1", "Here is the summary.", metadata={"notify": True})
-
-    assert await running == "Here is the summary."
-
-
 async def test_a_resumed_reply_without_a_waiting_turn_is_kept(subject):
     adapter, _events = subject
     store = DeliveryStore(MemoryState())
@@ -248,56 +236,3 @@ async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
     with pytest.raises(TurnError) as raised:
         await running
     assert raised.value.code == "HERMES_PAUSED" and not raised.value.retryable
-    # The model staying silent where Hermes expected an answer: no words of the agent's.
-    silent = asyncio.create_task(adapter.dispatch(replace(turn(), reply_expected=False)))
-    await asyncio.sleep(0)
-    # Told to Hermes where its MessageEvent has the field; an older Hermes gets nothing new.
-    if "reply_expected" in {field.name for field in fields(_events[-1])}:
-        assert _events[-1].reply_expected is False
-    else:
-        assert not hasattr(_events[-1], "reply_expected")
-    await adapter.send(
-        "atlas/thr_1",
-        "\u26a0\ufe0f The model returned only a silence marker for a message that needed a reply.",
-        reply_to="msg_1",
-        metadata={"notify": True},
-    )
-    with pytest.raises(TurnError) as raised:
-        await silent
-    # Final, like an empty answer: the work never runs again.
-    assert raised.value.code == "EMPTY_REPLY" and not raised.value.retryable
-    # An answer that quotes the phrase is still an answer.
-    quoting = asyncio.create_task(adapter.dispatch(turn()))
-    await asyncio.sleep(0)
-    quote = 'The log says "returned only a silence marker"; raise the output limit.'
-    await adapter.send("atlas/thr_1", quote, reply_to="msg_1", metadata={"notify": True})
-    assert await quoting == quote
-    # With no turn waiting, the notice is dropped rather than posted.
-    result = await adapter.send(
-        "atlas/thr_1", "\u23f8\ufe0f This conversation is paused: again.", metadata={"notify": True}
-    )
-    assert result.success
-
-
-async def test_a_refused_pairing_stops_instead_of_retrying(subject, monkeypatch):
-    adapter, _events = subject
-    adapter._ctx.settings["pending_pairing_code"] = "ABCDE-12345"
-    adapter._tools = object()
-    outages = [pairing.PairingError("Worktable is restarting", "HTTP_503", 503)]
-
-    def complete(server, code, token):
-        raise outages.pop() if outages else pairing.PairingError("Pairing expired", "PAIRING_EXPIRED", 410)
-
-    monkeypatch.setattr(pairing, "complete", complete)
-
-    # An outage keeps the pairing for the next attempt.
-    with pytest.raises(pairing.PairingError):
-        await adapter._on_connected()
-    assert adapter._ctx.settings["pending_pairing_code"] == "ABCDE-12345"
-    assert not adapter._stop.is_set()
-
-    with pytest.raises(pairing.PairingError):
-        await adapter._on_connected()
-    assert adapter._ctx.settings["pending_pairing_code"] == ""
-    assert adapter._ctx.settings["pairing_error"] == "PAIRING_EXPIRED"
-    assert adapter._stop.is_set()

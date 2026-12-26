@@ -15,7 +15,7 @@
 // This module is pure data and stays runtime independent, and holds only
 // what code reads, since every page loads it. Why surfaces differ, where
 // each lives, and the rules they agree by are in file-type-notes.ts, which
-// only the conformance test reads.
+// nothing imports.
 //
 // The name rule, the one every surface uses:
 // - The type comes from the base name, the part after the last "/".

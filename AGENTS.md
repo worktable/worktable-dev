@@ -24,16 +24,31 @@ change the user's decision.
 
 ## Testing
 
-Test desired behavior, not implementation details or the shape of a particular
-patch. Use the fewest tests that establish the important guarantees, including
-meaningful failure and recovery behavior. Prefer strengthening existing
-behavioral coverage over adding a test for every fix.
+Prove every change by running it: a reproduction, a temporary test, or the
+real app. Record the proof in the PR. Proof is not automatically a permanent
+test, and a change with no new tests is normal.
 
-Use the cheapest reliable test layer. Reserve automated browser tests for
-important behavior that actually requires a browser. Distinguish temporary
-implementation checks from tests worth maintaining. Remove or consolidate
-redundant tests only after identifying where the important guarantees remain
-covered.
+Keep a test only when both are true:
+
+1. It catches a break somebody could plausibly cause by accident, usually by
+   changing something else, that types, lint and existing tests would miss.
+2. The break matters. Either ordinary use hits it and we would drop work to fix
+   it, or it guards access and secrets, people's content, lost or repeated
+   work, stored formats and migrations, protocols with other software, crash
+   recovery, or a wrong answer nobody would notice.
+
+Finished features need guards against accidents, not against decisions. If the
+fix for a failing test would be to update the test, leave it out: copy, labels,
+ordering, defaults, layout and lists of what exists. Also leave out what types
+already guarantee, mirrors of mocks or constants, exotic inputs with a harmless
+result, and development tooling.
+
+Extend an existing test before adding one, and test at one layer: the cheapest
+that shows the break. Browser journeys are for behavior that needs a real
+browser. Exercise real code and stand in only for what is outside Worktable.
+
+Before deleting a test, name what still covers the behavior or why the break
+would not matter. Look twice at access, content and recovery.
 
 Run focused checks during development and required checks on the final
 candidate. Test counts and coverage percentages are not objectives.
@@ -59,8 +74,8 @@ speed changes on Namespace, never on a shared host.
   affected system boundaries, and look for the same problem elsewhere.
   Consider whether the design needs to change. Address the cause across
   affected paths without expanding into speculative work.
-- Review tests for distinct behavioral evidence and maintenance cost. Prefer
-  strengthening existing coverage; do not add a test merely to guard a patch.
+- Ask for a test only by naming the accident it would catch and why nothing
+  catches it now. Flag new tests that miss the bar in Testing.
 - Use at most five review rounds per PR, including the initial review. The
   budget persists across pushes and resumed sessions. Stop earlier when
   findings are resolved or rejected with evidence. At the limit, summarize

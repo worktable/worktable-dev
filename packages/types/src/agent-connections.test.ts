@@ -3,7 +3,6 @@ import {
   AGENT_PERMISSION_GROUP_SCOPES,
   accessForGroups,
   accessForScopes,
-  accessFromResponse,
   checkboxesForLevel,
   currentScopesForStored,
   groupsForCheckboxes,
@@ -79,23 +78,6 @@ describe("agent access groups", () => {
     )
   })
 
-  it("shows other checkbox choices as Custom and keeps exactly their scopes", () => {
-    for (const checkboxes of [
-      { threads: true, read: true, edit: false },
-      { threads: false, read: true, edit: false },
-      { threads: true, read: false, edit: false },
-      { threads: false, read: true, edit: true },
-    ]) {
-      const scopes = scopesForGroups(groupsForCheckboxes(checkboxes))
-      expect(accessForScopes(scopes)).toBe("custom")
-      expect(new Set(currentScopesForStored(scopes))).toEqual(new Set(scopes))
-      expect(accessFromResponse(checkboxes)).toBe("custom")
-    }
-    expect(
-      accessFromResponse({ threads: true, read: true, edit: true })
-    ).toBe("edit")
-  })
-
   it("gives access stored as scopes what its groups grant today", () => {
     // Read and threads, stored before documents:* joined the groups.
     const august = [
@@ -116,6 +98,8 @@ describe("agent access groups", () => {
     )
     expect(currentScopesForStored(august)).not.toContain("annotations:reply")
     expect(accessForScopes(august)).toBe("custom")
+    // Any other list is kept exactly, never widened to a group.
+    expect(currentScopesForStored(["docs:read"])).toEqual(["docs:read"])
   })
 
   it("gives a token minted with an earlier default today's default", () => {
@@ -132,17 +116,6 @@ describe("agent access groups", () => {
       ...DEFAULT_AGENT_TOKEN_SCOPES,
     ])
     expect(accessForScopes([...DEFAULT_AGENT_TOKEN_SCOPES])).toBe("edit")
-  })
-
-  it("keeps any other scope list exactly as stored", () => {
-    for (const scopes of [
-      ["docs:read"],
-      ["*"],
-      [...scopesForLevel("edit"), "tokens:manage"],
-    ]) {
-      expect(accessForScopes(scopes)).toBe("custom")
-      expect(currentScopesForStored(scopes)).toEqual(scopes)
-    }
   })
 
   it("reads a level, or checkboxes from a Cloud before levels", () => {

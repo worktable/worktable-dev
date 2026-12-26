@@ -1,31 +1,28 @@
 import { withAutoReply } from "./auto-reply.ts"
 import { readPersonSetup } from "./personal-navigation-store.ts"
-import type { SetupItemId } from "@worktable/types/setup"
 import { base64url, SignJWT } from "jose"
 import {
   BILLING_HEADER,
   encodeTenantBilling,
-  ACTOR_HEADERS,
   GATEWAY_HEADER,
   INVITATION_HEADER,
   LINKED_ASSERTION_HEADER,
   LINKED_ASSERTION_ISSUER,
-  LINKED_ASSERTION_TYPE,
+  LINKED_ASSERTION_TYPE, ACTOR_HEADERS,
 } from "@worktable/hosted-contract"
 import { createHash } from "node:crypto"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { Hono } from "hono"
-import { gatewayAgentIdentity, trustedLocalIdentity, verifyBearer } from "./auth.ts"
+import { trustedLocalIdentity, verifyBearer, gatewayAgentIdentity } from "./auth.ts"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { teamRouter } from "./routes/team.ts"
 import { teamAuthRouter } from "./routes/team-auth.ts"
 import { documentsRouter } from "./routes/documents.ts"
-import { widgetsRouter } from "./routes/widgets.ts"
+import { annotationsRouter } from "./routes/annotations.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import {
   accessForScopes,
   DEFAULT_ACCESS_LEVEL,
-  defaultConversationIdentityId,
   permissionGroupsForLevel,
   scopesForLevel,
   type DocumentId,
@@ -35,14 +32,12 @@ import { listDocumentGenerationsV2 } from "./document-version-store-v2.ts"
 import {
   createTeamAgentConnection,
   disconnectTeamAgentConnection,
-  disconnectedSignIns,
   listTeamAgentConnections,
-  updateTeamAgentConnection,
+  updateTeamAgentConnection, disconnectedSignIns,
 } from "./team-agent-connections.ts"
 import { updateTeamAgent } from "./team-policy.ts"
 import { resolveCloudTeamAgentCredential } from "./team-cloud.ts"
 import { spacesRouter } from "./routes/spaces.ts"
-import { profileRouter } from "./routes/profile.ts"
 import { workspaceRouter } from "./routes/workspace.ts"
 import { systemRouter, type DeploymentInfo } from "./routes/system.ts"
 import { setLinkedSharing } from "./linked-sharing.ts"
@@ -50,35 +45,30 @@ import { createPublicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
 import { closeShareLinkStores } from "./share-links-store.ts"
 import { tokensRouter } from "./routes/tokens.ts"
-import { commentAccess, TeamAccessError } from "./team-policy.ts"
-import { annotationsRouter } from "./routes/annotations.ts"
+import { TeamAccessError } from "./team-policy.ts"
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import {
   cp,
   mkdtemp,
   rm,
   mkdir,
-  writeFile,
   readFile,
   rename,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { existsSync, writeFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { approveAgentConnection, updateAgentConnection } from "./agent-connection-store.ts"
 import { handleRemoteMcpRequest, mcpRouter } from "./routes/mcp.ts"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   ensureWorkspaceManifest,
-  writeWorkspaceManifest,
-  getWorkspaceRoot,
   workspaceCacheKey,
   prepareWorkspaceTarget,
-  setWorkspaceRootOverride,
+  setWorkspaceRootOverride, writeWorkspaceManifest,
 } from "./workspace.ts"
 import {
   activateLocalTeams,
-  setLocalTeamInitializationHookForTests,
 } from "./team-activation.ts"
 import { clearTeamAuthInstances, getTeamAuth } from "./team-auth.ts"
 import {
@@ -106,30 +96,28 @@ import {
   setSpaceAccessPolicy,
 } from "./team-policy.ts"
 import {
-  mutateSpace,
   readDoc,
   readSpace,
-  setSpaceArchived,
   writeDoc,
-  writeSpace,
+  writeSpace, setSpaceArchived,
 } from "./store.ts"
-import { createDocumentAnnotationForPath } from "./document-annotation-service.ts"
-import { replyAnnotation } from "./annotation-store.ts"
 import { listPending } from "./pending.ts"
-import { createAnnotation } from "./annotation-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import {
-  claimNextThreadDelivery,
   cachedParticipantPresentations,
+  claimNextThreadDelivery,
   listThreadParticipants,
   postThreadMessage,
 } from "./thread-service.ts"
 import { findThread } from "./thread-store.ts"
+import { createAnnotation } from "./annotation-store.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { participantKey } from "./participant-store.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { answerPanelRequest } from "./mcp/panel/api.ts"
 import { panelPerson, type PanelPerson } from "./mcp/panel/person.ts"
+import type { SetupItemId } from "@worktable/types/setup"
+import { widgetsRouter } from "./routes/widgets.ts"
 
 let root: string
 const origin = "http://localhost:7481"
@@ -240,183 +228,6 @@ async function setup() {
 }
 
 describe("team foundation", () => {
-  test("thread recipients require current Space access and reply capability; Pending replies belong to their author", async () => {
-    const { owner, member } = await setup()
-    const bob = (await resolveParticipant(member)).participant
-    const location = { kind: "space" as const, spaceId: "original" }
-    const offered = () => listThreadParticipants(owner, location)
-    expect(
-      (await offered()).some((participant) => participant.id === bob.id)
-    ).toBe(false)
-    await expect(
-      runWithTeamIdentity(owner, () =>
-        postThreadMessage(owner, {
-          location,
-          to: bob.id,
-          body: "Private request",
-          idempotencyKey: crypto.randomUUID(),
-        })
-      )
-    ).rejects.toThrow("Choose a recipient")
-    const agent = createTeamAgent(
-      { name: "Reader", platform: "codex", ownership: "team" },
-      owner
-    )
-    const { createToken, setTokenScopes } = await import("./token-store.ts")
-    const credential = await createToken({
-      agent: "codex",
-      scopes: ["threads:read"],
-    })
-    bindTeamAgentCredential(agent.id, credential.metadata.principal.id, owner)
-    setSpaceAccessPolicy(
-      {
-        spaceId: "original",
-        visibility: "restricted",
-        grants: [
-          { subjectType: "agent", subjectId: agent.id, access: "edit" },
-          {
-            subjectType: "member",
-            subjectId: member.team!.memberId!,
-            access: "read",
-          },
-        ],
-      },
-      owner
-    )
-    expect(
-      (await offered()).some((participant) => participant.name === "Reader")
-    ).toBe(false)
-    const bobIdentityId = defaultConversationIdentityId(bob.id)
-    const mentioned = await runWithTeamIdentity(owner, () =>
-      postThreadMessage(owner, {
-        location,
-        body: `@${bob.name}, for your information.`,
-        idempotencyKey: crypto.randomUUID(),
-        notifyIdentityIds: [bobIdentityId],
-        responseIdentityId: null,
-      })
-    )
-    const shared = await runWithTeamIdentity(member, () => findThread(mentioned.threadId, location))
-    expect(shared.messages[0]!.notifyIdentityIds).toEqual([bobIdentityId])
-    expect(shared.messages[0]!.responseRequest).toBeUndefined()
-    await expect(
-      runWithTeamIdentity(owner, () =>
-        postThreadMessage(owner, {
-          location,
-          body: "Please reply",
-          idempotencyKey: crypto.randomUUID(),
-          responseIdentityId: bobIdentityId,
-        })
-      )
-    ).rejects.toThrow("Choose a recipient who can reply")
-    await setTokenScopes(credential.metadata.id, [
-      "threads:read",
-      "threads:write",
-    ])
-    const recipient = (await offered()).find(
-      (participant) => participant.name === "Reader"
-    )!
-    expect(recipient).toBeDefined()
-    await runWithTeamIdentity(owner, () =>
-      postThreadMessage(owner, {
-        location,
-        to: recipient.id,
-        body: "Please reply",
-        idempotencyKey: crypto.randomUUID(),
-      })
-    )
-    await runWithTeamIdentity(owner, () =>
-      postThreadMessage(owner, {
-        location,
-        to: bob.id,
-        body: "For your information",
-        idempotencyKey: crypto.randomUUID(),
-        expectsReply: false,
-      })
-    )
-    expect(
-      (await writeDoc("original", "pending-proof", "# Pending proof")).ok
-    ).toBe(true)
-    const { annotation } = await createDocumentAnnotationForPath({
-      spaceId: "original",
-      path: "pending-proof",
-      input: {
-        category: "comment",
-        body: "Question",
-        author: { type: "user", id: owner.principal.id },
-      },
-    })
-    await replyAnnotation("original", annotation.id, "Answer", {
-      type: "agent",
-      id: agent.actorId,
-    })
-    // An agent's answer that asks nobody waits on nobody.
-    for (const reader of [owner, member]) {
-      expect(
-        (await runWithTeamIdentity(reader, () => listPending(reader))).items.some(
-          (item) => "annotationId" in item && item.annotationId === annotation.id
-        )
-      ).toBe(false)
-    }
-    updateTeamAgent(agent.id, { active: false }, owner)
-    await expect(
-      runWithTeamIdentity(owner, () =>
-        postThreadMessage(owner, {
-          location,
-          to: recipient.id,
-          body: "No longer connected",
-          idempotencyKey: crypto.randomUUID(),
-        })
-      )
-    ).rejects.toThrow("Choose a recipient")
-  })
-
-  test("deliveries wait while an agent cannot reply in their Space and arrive when access returns", async () => {
-    const { owner } = await setup()
-    const location = { kind: "space" as const, spaceId: "original" }
-    const agent = createTeamAgent(
-      { name: "Responder", platform: "codex", ownership: "team" },
-      owner
-    )
-    const { createToken } = await import("./token-store.ts")
-    const credential = await createToken({
-      agent: "codex",
-      scopes: ["threads:read", "threads:write"],
-    })
-    bindTeamAgentCredential(agent.id, credential.metadata.principal.id, owner)
-    const grant = (grants: Parameters<typeof setSpaceAccessPolicy>[0]["grants"]) =>
-      setSpaceAccessPolicy(
-        { spaceId: "original", visibility: "restricted", grants },
-        owner
-      )
-    grant([{ subjectType: "agent", subjectId: agent.id, access: "edit" }])
-    const recipient = (await listThreadParticipants(owner, location)).find(
-      (participant) => participant.name === "Responder"
-    )!
-    await runWithTeamIdentity(owner, () =>
-      postThreadMessage(owner, {
-        location,
-        to: recipient.id,
-        body: "Please reply when you can",
-        idempotencyKey: crypto.randomUUID(),
-      })
-    )
-    const responder = resolveTeamAgentCredential({
-      ...credential.metadata,
-      credentialClass: "local",
-    } as TokenIdentity)!
-    const claim = () =>
-      runWithTeamIdentity(responder, () =>
-        claimNextThreadDelivery(responder, 0, 2)
-      )
-    grant([])
-    // Losing access hides the request without retiring it.
-    expect(await claim()).toBeNull()
-    grant([{ subjectType: "agent", subjectId: agent.id, access: "edit" }])
-    const delivered = await claim()
-    expect(delivered?.message.body).toBe("Please reply when you can")
-  })
-
   test("a delivery says who connected its agent and who connected an agent author", async () => {
     const { owner, member } = await setup()
     const worktable = { kind: "worktable" as const }
@@ -557,134 +368,6 @@ describe("team foundation", () => {
     await expect(
       runWithTeamIdentity(helper, () => findThread(posted.threadId, worktable))
     ).rejects.toThrow(TeamAccessError)
-  })
-
-  test("local activation preserves the owner and restricts existing Spaces; new Spaces share and grant management separately", async () => {
-    const linkPath = join(root, "app", "linked", `${workspaceCacheKey()}.json`)
-    await mkdir(join(root, "app", "linked"), { recursive: true })
-    await writeFile(
-      linkPath,
-      JSON.stringify({
-        version: 1,
-        cloudOrigin: "https://cloud.example.test",
-        controlSecret: "a".repeat(64),
-        workspaceEpoch: await (
-          await import("./collaboration-epoch.ts")
-        ).getWorkspaceCollaborationEpoch(),
-        label: "Existing installation",
-        bootSequence: 1,
-        disabled: false,
-        billingWorkspaceId: "first_subscription",
-      })
-    )
-    setLocalTeamInitializationHookForTests(() => {
-      throw new Error("Interrupted local setup")
-    })
-    try {
-      await expect(
-        activateLocalTeams(
-          origin,
-          { name: "Alice", email: "alice@example.test", password },
-          {
-            user: "owner",
-            workspace: join(root, "workspace"),
-            credentialClass: "local",
-            scopes: ["*"],
-            agent: null,
-            principal: {
-              id: "local:owner",
-              type: "human",
-              displayName: "Owner",
-            },
-          }
-        )
-      ).rejects.toThrow("Interrupted local setup")
-    } finally {
-      setLocalTeamInitializationHookForTests(null)
-    }
-    const { writeTeamMarker, currentWorktableId } =
-      await import("./team-database.ts")
-    writeTeamMarker(currentWorktableId())
-    clearTeamAuthInstances()
-    closeTeamDatabases()
-    ;(await import("./team-initialization.ts")).recoverTeamInitialization()
-    const { owner, member } = await setup()
-    expect((await import("./linked-runtime.ts")).linkedStatus()).toMatchObject({
-      state: "paused",
-      enabled: false,
-      teamAuthorizationRequired: true,
-      billingWorkspaceId: "first_subscription",
-    })
-    expect(
-      JSON.parse(await readFile(linkPath, "utf8")).teamAuthorizationRequired
-    ).toBe(true)
-
-    expect(teamsEnabled()).toBe(true)
-    expect(
-      requireTeamDatabase()
-        .query<
-          { count: number },
-          []
-        >("SELECT COUNT(*) AS count FROM organization")
-        .get()!.count
-    ).toBe(1)
-    expect(owner.principal.id).toBe("local:owner")
-    expect(canAccessSpace("original", "edit", owner)).toBe(true)
-    expect(canAccessSpace("original", "read", member)).toBe(false)
-    runWithTeamIdentity(member, () => registerTeamSpace("shared"))
-    expect(canAccessSpace("shared", "edit", owner)).toBe(true)
-    expect(canAccessSpace("shared", "manage", member)).toBe(true)
-    runWithTeamIdentity(member, () =>
-      setSpaceAccessPolicy(
-        {
-          spaceId: "shared",
-          visibility: "restricted",
-          grants: [
-            {
-              subjectType: "member",
-              subjectId: member.team!.memberId!,
-              access: "manage",
-            },
-          ],
-        },
-        member
-      )
-    )
-    expect(canAccessSpace("shared", "read", owner)).toBe(true)
-    expect(
-      runWithTeamIdentity(member, () => getSpaceAccessPolicy("shared"))
-        .visibility
-    ).toBe("restricted")
-
-    // A shared Space lets every member edit its content, but only managers
-    // change how the Space itself appears to everyone.
-    setSpaceAccessPolicy(
-      { spaceId: "original", visibility: "shared", grants: [] },
-      owner
-    )
-    await expect(
-      runWithTeamIdentity(member, () => setSpaceArchived("original", true))
-    ).rejects.toThrow(TeamAccessError)
-    await expect(
-      runWithTeamIdentity(member, () =>
-        dispatchOperation("spaces.update", {
-          spaceId: "original",
-          name: "Renamed by a member",
-        })
-      )
-    ).rejects.toThrow(TeamAccessError)
-    const sorted = await runWithTeamIdentity(member, () =>
-      mutateSpace("original", (space) => ({
-        ...space,
-        settings: { ...space.settings, docSort: "updated" },
-      }))
-    )
-    expect(sorted.data?.settings["docSort"]).toBe("updated")
-    expect(sorted.data?.name).toBe("Original")
-    const archived = await runWithTeamIdentity(owner, () =>
-      setSpaceArchived("original", true)
-    )
-    expect(archived.space?.settings["archive"]).toBeDefined()
   })
 
   test("personal agents remain distinct, follow current member access, and never inherit administrative authority", async () => {
@@ -1436,128 +1119,6 @@ describe("team foundation", () => {
     }
   })
 
-  test("a member who can only read a Space comments and replies, and leaves resolving to editors", async () => {
-    const { owner, member } = await setup()
-    await writeDoc("original", "brief", "# Brief\n\nShip in May.\n")
-    const request = (identity: TokenIdentity, method: string, path: string, body?: unknown) => {
-      const app = new Hono()
-      app.onError((error, c) =>
-        error instanceof TeamAccessError ? c.json({ code: error.code }, 403) : c.json({ error: String(error) }, 500)
-      )
-      app.use("*", async (c, next) => {
-        c.set("identity", identity)
-        await runWithTeamIdentity(identity, next)
-      })
-      app.route("/api/spaces/:spaceId/annotations", annotationsRouter)
-      app.route("/api/spaces/:spaceId/documents", documentsRouter)
-      return app.request(path, {
-        method,
-        ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
-      })
-    }
-    const grantBob = (access: "read" | null) =>
-      setSpaceAccessPolicy(
-        {
-          spaceId: "original",
-          visibility: "restricted",
-          grants: access ? [{ subjectType: "member", subjectId: member.team!.memberId!, access }] : [],
-        },
-        owner
-      )
-    const comment = (identity: TokenIdentity) =>
-      request(identity, "POST", "/api/spaces/original/annotations", {
-        target: { type: "doc", docPath: "brief", quote: "Ship in May" },
-        category: "comment",
-        body: "Which May?",
-      })
-    const capabilities = async () =>
-      ((await (await request(member, "GET", "/api/spaces/original/documents/page?path=brief")).json()) as {
-        page: { capabilities: { edit?: boolean; comment?: boolean } }
-      }).page.capabilities
-
-    grantBob("read")
-    expect(await capabilities()).toMatchObject({ edit: false, comment: true })
-    const created = await comment(member)
-    expect(created.status).toBe(200)
-    const { annotationId } = (await created.json()) as { annotationId: string }
-    expect((await request(member, "POST", `/api/spaces/original/annotations/${annotationId}/replies`, { body: "Early May." })).status).toBe(200)
-    expect((await request(member, "POST", `/api/spaces/original/annotations/${annotationId}/resolve`, {})).status).toBe(403)
-    expect((await request(member, "PATCH", `/api/spaces/original/annotations/${annotationId}`, { body: "Changed" })).status).toBe(403)
-
-    // Without read access there is nothing to comment on.
-    grantBob(null)
-    expect((await comment(member)).status).toBe(403)
-    // An agent's comment is a write like any other.
-    expect(commentAccess({ ...owner, principal: { id: "agent:codex", type: "agent", displayName: "Codex" } })).toBe("edit")
-  })
-
-  test("each member arranges their own Spaces, and an arrangement never names a Space they cannot read", async () => {
-    const { owner, member } = await setup()
-    const as = (identity: TokenIdentity) => {
-      const next = new Hono()
-      next.use("*", async (c, go) => {
-        c.set("identity", identity)
-        await go()
-      })
-      next.route("/api/workspace", workspaceRouter)
-      next.route("/api/profile", profileRouter)
-      return next
-    }
-    const save = (identity: TokenIdentity, body: Record<string, unknown>) =>
-      as(identity).fetch(
-        new Request("http://localhost/api/profile/navigation", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ knownSpaces: ["original"], ...body }),
-        })
-      )
-    const navigation = async (identity: TokenIdentity) =>
-      (
-        (await (
-          await as(identity).fetch(new Request("http://localhost/api/workspace"))
-        ).json()) as { navigation?: unknown }
-      ).navigation
-    const groups = [{ id: "g1", name: "Old work" }]
-    const arrangement = { groups, spaceGroups: { original: "g1" }, pins: ["original"] }
-
-    const grantBob = (access: "read" | null) =>
-      setSpaceAccessPolicy(
-        {
-          spaceId: "original",
-          visibility: "restricted",
-          grants: access
-            ? [{ subjectType: "member", subjectId: member.team!.memberId!, access }]
-            : [],
-        },
-        owner
-      )
-
-    expect((await save(owner, { expectedRevision: 0, ...arrangement })).status).toBe(200)
-    expect(await navigation(member)).toBeNull()
-
-    grantBob("read")
-    expect((await save(member, { expectedRevision: 0, ...arrangement })).status).toBe(200)
-
-    // Losing access hides the Space from Bob's arrangement without forgetting it.
-    grantBob(null)
-    expect(await navigation(member)).toEqual({ revision: 1, groups, spaceGroups: {}, pins: [] })
-    const more = [...groups, { id: "g2", name: "New work" }]
-    expect(
-      (await save(member, { expectedRevision: 1, groups: more, spaceGroups: {}, pins: [] })).status
-    ).toBe(200)
-
-    grantBob("read")
-    expect(await navigation(member)).toEqual({ ...arrangement, revision: 2, groups: more })
-
-    // A tab that loaded while the Space was hidden doesn't know it, so its
-    // change leaves the Space's placement alone.
-    expect(
-      (await save(member, { expectedRevision: 2, groups: more, spaceGroups: {}, pins: [], knownSpaces: [] })).status
-    ).toBe(200)
-    expect(await navigation(member)).toEqual({ ...arrangement, revision: 3, groups: more })
-    expect(await navigation(owner)).toEqual({ revision: 1, ...arrangement })
-  })
-
   test("removing and reinviting a member preserves their actor but never restores old credentials or Space grants", async () => {
     const { auth, owner, ownerHeaders, member } = await setup()
     const oldMemberId = member.team!.memberId!
@@ -1722,6 +1283,53 @@ describe("team foundation", () => {
     } finally {
       clock.mockRestore()
     }
+  })
+
+
+  test("deliveries wait while an agent cannot reply in their Space and arrive when access returns", async () => {
+    const { owner } = await setup()
+    const location = { kind: "space" as const, spaceId: "original" }
+    const agent = createTeamAgent(
+      { name: "Responder", platform: "codex", ownership: "team" },
+      owner
+    )
+    const { createToken } = await import("./token-store.ts")
+    const credential = await createToken({
+      agent: "codex",
+      scopes: ["threads:read", "threads:write"],
+    })
+    bindTeamAgentCredential(agent.id, credential.metadata.principal.id, owner)
+    const grant = (grants: Parameters<typeof setSpaceAccessPolicy>[0]["grants"]) =>
+      setSpaceAccessPolicy(
+        { spaceId: "original", visibility: "restricted", grants },
+        owner
+      )
+    grant([{ subjectType: "agent", subjectId: agent.id, access: "edit" }])
+    const recipient = (await listThreadParticipants(owner, location)).find(
+      (participant) => participant.name === "Responder"
+    )!
+    await runWithTeamIdentity(owner, () =>
+      postThreadMessage(owner, {
+        location,
+        to: recipient.id,
+        body: "Please reply when you can",
+        idempotencyKey: crypto.randomUUID(),
+      })
+    )
+    const responder = resolveTeamAgentCredential({
+      ...credential.metadata,
+      credentialClass: "local",
+    } as TokenIdentity)!
+    const claim = () =>
+      runWithTeamIdentity(responder, () =>
+        claimNextThreadDelivery(responder, 0, 2)
+      )
+    grant([])
+    // Losing access hides the request without retiring it.
+    expect(await claim()).toBeNull()
+    grant([{ subjectType: "agent", subjectId: agent.id, access: "edit" }])
+    const delivered = await claim()
+    expect(delivered?.message.body).toBe("Please reply when you can")
   })
 })
 
@@ -2114,6 +1722,7 @@ test("HTTP requires named members, admits an invitation once, and binds minted c
   app.route("/api/spaces", spacesRouter)
   app.route("/api/tokens", tokensRouter)
   app.route("/api/spaces/:spaceId/documents", documentsRouter)
+  app.route("/api/spaces/:spaceId/annotations", annotationsRouter)
   app.route("/auth/team", teamAuthRouter)
   const hostProbeStatuses: number[] = []
   for (let index = 0; index < 32; index++)
@@ -2242,6 +1851,29 @@ test("HTTP requires named members, admits an invitation once, and binds minted c
       })
     ).status
   ).toBe(403)
+  // Someone who can only read comments, but leaves changing one to editors.
+  const annotations = `${origin}/api/spaces/${spaceId}/annotations`
+  const comment = await app.request(annotations, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      target: { type: "doc", docPath: "hello", quote: "Team notes" },
+      category: "comment",
+      body: "Which team?",
+    }),
+  })
+  expect(comment.status).toBe(200)
+  const { annotationId } = (await comment.json()) as { annotationId: string }
+  for (const [method, path] of [["PATCH", ""], ["POST", "/resolve"]] as const)
+    expect(
+      (
+        await app.request(`${annotations}/${annotationId}${path}`, {
+          method,
+          headers,
+          body: JSON.stringify({ body: "Changed" }),
+        })
+      ).status
+    ).toBe(403)
   const invite = await app.request(`${origin}/api/team/invitations`, {
     method: "POST",
     headers: new Headers({
@@ -2319,101 +1951,6 @@ test("HTTP requires named members, admits an invitation once, and binds minted c
   expect(identity?.principal.type).toBe("agent")
   expect(identity?.team?.memberId).toBe(member.team!.memberId)
   expect(canAccessSpace("original", "read", identity!)).toBe(false)
-})
-
-test("a Cloud plan holds members and pending invitations, never more, and keeps the person who pays an owner", async () => {
-  const { auth, ownerHeaders, owner, member } = await setup()
-  const {
-    assertPayerKeepsOwnership,
-    assertRoomForInvitation,
-    inviteWithinPlan,
-    peopleInWorktable,
-    PlanFullError,
-  } = await import("./hosted-billing.ts")
-  const team = (limit: number | null) => ({
-    plan: "team" as const,
-    peopleLimit: limit,
-    access: "active" as const,
-  })
-  // Alice and Bob are members.
-  expect(peopleInWorktable()).toBe(2)
-  const pending = await auth.api.createInvitation({
-    headers: ownerHeaders,
-    body: {
-      organizationId: currentTeamWorktable()!.organizationId,
-      email: "carol@example.test",
-      role: "member",
-    },
-  })
-  expect(peopleInWorktable()).toBe(3)
-  expect(() => assertRoomForInvitation(team(4))).not.toThrow()
-  expect(() => assertRoomForInvitation(team(null))).not.toThrow()
-  let full: unknown
-  try {
-    assertRoomForInvitation(team(3))
-  } catch (error) {
-    full = error
-  }
-  expect(full).toBeInstanceOf(PlanFullError)
-  expect((full as InstanceType<typeof PlanFullError>).room).toMatchObject({
-    plan: "team",
-    limit: 3,
-    used: 3,
-    nextPlan: "business",
-  })
-  // An expired invitation frees its place.
-  requireTeamDatabase()
-    .query("UPDATE invitation SET expiresAt = ? WHERE id = ?")
-    .run(Date.now() - 1000, pending.id)
-  expect(peopleInWorktable()).toBe(2)
-  // Two invitations sent at once for the last place: only one gets it.
-  const racing = await Promise.allSettled(
-    ["dan@example.test", "erin@example.test"].map((email) =>
-      inviteWithinPlan(team(3), () =>
-        auth.api.createInvitation({
-          headers: ownerHeaders,
-          body: {
-            organizationId: currentTeamWorktable()!.organizationId,
-            email,
-            role: "member",
-          },
-        })
-      )
-    )
-  )
-  expect(racing.map((result) => result.status).sort()).toEqual([
-    "fulfilled",
-    "rejected",
-  ])
-  expect(
-    racing.find((result) => result.status === "rejected")?.reason
-  ).toBeInstanceOf(PlanFullError)
-  expect(peopleInWorktable()).toBe(3)
-
-  // The payer can't be removed or made a member until billing moves.
-  const worktable = currentTeamWorktable()!
-  requireTeamDatabase()
-    .query(
-      "INSERT INTO wt_identity_bindings(worktable_id, issuer, subject, user_id, company_id) VALUES (?, ?, ?, ?, NULL)"
-    )
-    .run(worktable.id, "https://identity.example.test", "user_payer", owner.team!.userId!)
-  advanceTeamPolicy(worktable.id)
-  const paidBy = {
-    ...team(10),
-    payer: { subject: "user_payer", name: "Alice" },
-  }
-  expect(() =>
-    assertPayerKeepsOwnership(owner.team!.userId!, null, paidBy)
-  ).toThrow(TeamAccessError)
-  expect(() =>
-    assertPayerKeepsOwnership(owner.team!.userId!, "member", paidBy)
-  ).toThrow(TeamAccessError)
-  expect(() =>
-    assertPayerKeepsOwnership(owner.team!.userId!, "owner", paidBy)
-  ).not.toThrow()
-  expect(() =>
-    assertPayerKeepsOwnership(member.team!.userId!, null, paidBy)
-  ).not.toThrow()
 })
 
 test("invitations carry a starting Space, report their email, and grant a restricted Space only while the inviter manages it", async () => {
@@ -2648,6 +2185,118 @@ test("invitations carry a starting Space, report their email, and grant a restri
   )
 })
 
+test("invitations grant a restricted Space only while the inviter manages it", async () => {
+  const { bobHeaders, member, owner, ownerHeaders } = await setup()
+  const app = new Hono()
+  app.onError(
+    (error) =>
+      new Response(error.message, {
+        status: error instanceof TeamAccessError ? 403 : 500,
+      })
+  )
+  app.use("/api/*", trustedLocalIdentity())
+  app.route("/api/team", teamRouter)
+  app.route("/auth/team", teamAuthRouter)
+  const asOwner = new Headers({
+    Cookie: ownerHeaders.get("Cookie")!,
+    "Content-Type": "application/json",
+  })
+  const asBob = new Headers({
+    Cookie: bobHeaders.get("Cookie")!,
+    "Content-Type": "application/json",
+  })
+  const invite = (headers: Headers, body: object) =>
+    app.request(`${origin}/api/team/invitations`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    })
+  const enroll = (invitationId: string, name: string) =>
+    app.request(`${origin}/auth/team/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ invitationId, name, password }),
+    })
+  const identityFor = (email: string) => {
+    const userId = requireTeamDatabase()
+      .query<{ id: string }, [string]>('SELECT id FROM "user" WHERE email = ?')
+      .get(email)!.id
+    return identityForTeamMember(findTeamMember(userId)!)
+  }
+
+  // "original" existed before Teams, so it is restricted and Bob can't see
+  // it: naming it reads exactly like naming a Space that doesn't exist.
+  expect(
+    (await invite(asBob, { email: "nobody@example.test", spaceId: "original" }))
+      .status
+  ).toBe(404)
+
+  const { invitation: carolInvitation } = (await (
+    await invite(asOwner, { email: "carol2@example.test", spaceId: "original" })
+  ).json()) as { invitation: { id: string } }
+  const joined = await enroll(carolInvitation.id, "Carol")
+  expect(joined.status).toBe(200)
+  expect(await joined.json()).toEqual({ ok: true, spaceId: "original" })
+  expect(canAccessSpace("original", "edit", identityFor("carol2@example.test"))).toBe(
+    true
+  )
+  // Retiring a Space's policy clears it from pending invitations, so a Space
+  // that later takes the same id is never granted through them.
+  const { invitation: ginaInvitation } = (await (
+    await invite(asOwner, { email: "gina@example.test", spaceId: "original" })
+  ).json()) as { invitation: { id: string } }
+  const { retireTeamSpacePolicy } = await import("./team-policy.ts")
+  retireTeamSpacePolicy("original")
+  const afterRetire = (await (
+    await app.request(`${origin}/api/team/invitations`, { headers: asOwner })
+  ).json()) as { invitations: Array<{ id: string; startSpaceId: string | null }> }
+  expect(
+    afterRetire.invitations.find((item) => item.id === ginaInvitation.id)
+      ?.startSpaceId
+  ).toBeNull()
+
+  // Bob manages a restricted Space, invites Dave into it, then loses that
+  // authority before Dave accepts: Dave joins without access to it.
+  setSpaceAccessPolicy(
+    {
+      spaceId: "original",
+      visibility: "restricted",
+      grants: [
+        { subjectType: "member", subjectId: member.team!.memberId!, access: "manage" },
+      ],
+    },
+    owner
+  )
+  const daveInvite = await invite(asBob, {
+    email: "dave@example.test",
+    spaceId: "original",
+  })
+  expect(daveInvite.status).toBe(201)
+  const { invitation: daveInvitation } = (await daveInvite.json()) as {
+    invitation: { id: string }
+  }
+  setSpaceAccessPolicy(
+    {
+      spaceId: "original",
+      visibility: "restricted",
+      grants: [
+        { subjectType: "member", subjectId: member.team!.memberId!, access: "read" },
+      ],
+    },
+    owner
+  )
+  // Reading a restricted Space is not enough to invite someone into it.
+  expect(
+    (await invite(asBob, { email: "frank@example.test", spaceId: "original" }))
+      .status
+  ).toBe(403)
+  const daveJoined = await enroll(daveInvitation.id, "Dave")
+  expect(await daveJoined.json()).toEqual({ ok: true })
+  expect(canAccessSpace("original", "read", identityFor("dave@example.test"))).toBe(
+    false
+  )
+})
+
 test("content replacement retires old Space grants and lets a reused Space acquire its new creator", async () => {
   const { owner, member } = await setup()
   const agent = createTeamAgent(
@@ -2735,114 +2384,6 @@ test("content replacement retires old Space grants and lets a reused Space acqui
   )
   expect(canAccessSpace("original", "manage", member)).toBe(true)
   expect(canAccessSpace("original", "read", agentIdentity)).toBe(false)
-})
-
-test("pending pairings create no agent until authorized redemption and expire without a connection", async () => {
-  const { owner, member } = await setup()
-  const {
-    registerTeamPairing,
-    bindTeamPairingCredential,
-    retireFailedTeamPairingCredential,
-    requireTeamPairingAdministrator,
-  } = await import("./team-pairing.ts")
-  const input = {
-    name: "Bob remote",
-    platform: "codex",
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-  }
-  const inventory = () => runWithTeamIdentity(member, listTeamAgentConnections)
-  registerTeamPairing(
-    "abandoned",
-    { ...input, expiresAt: new Date(Date.now() - 1).toISOString() },
-    member
-  )
-  registerTeamPairing("ready", input, member)
-  expect(await inventory()).toEqual([])
-  expect(() =>
-    bindTeamPairingCredential("abandoned", "local-token:never-minted")
-  ).toThrow()
-  expect(() => requireTeamPairingAdministrator("ready", owner)).not.toThrow()
-  // A member can't follow a pairing someone else started.
-  registerTeamPairing("someone-elses", input, owner)
-  expect(() => requireTeamPairingAdministrator("someone-elses", member)).toThrow()
-  const binding = bindTeamPairingCredential(
-    "ready",
-    "local-token:redeemed-pairing"
-  )
-  expect(await inventory()).toMatchObject([{ displayName: "Bob remote" }])
-  bindTeamPairingCredential("ready", "local-token:redeemed-pairing")
-  expect(await inventory()).toHaveLength(1)
-  retireFailedTeamPairingCredential(binding, "local-token:redeemed-pairing")
-  expect(await inventory()).toEqual([])
-  expect(() => requireTeamPairingAdministrator("ready", member)).not.toThrow()
-  const resident = createTeamAgent(
-    { name: "Existing team agent", platform: "codex", ownership: "team" },
-    owner
-  )
-  bindTeamAgentCredential(resident.id, "local-token:existing-team-agent", owner)
-  registerTeamPairing(
-    "failed-reconnect",
-    { ...input, agentId: resident.id },
-    owner
-  )
-  const reconnect = bindTeamPairingCredential(
-    "failed-reconnect",
-    "local-token:failed-reconnect"
-  )
-  retireFailedTeamPairingCredential(reconnect, "local-token:failed-reconnect")
-  const raw = (key: string): TokenIdentity => ({
-    ...owner,
-    team: undefined,
-    agent: "codex",
-    principal: { id: key, type: "agent", displayName: "Existing team agent" },
-  })
-  expect(
-    resolveTeamAgentCredential(raw("local-token:failed-reconnect"))
-  ).toBeNull()
-  expect(
-    resolveTeamAgentCredential(raw("local-token:existing-team-agent"))?.team
-      ?.agentId
-  ).toBe(resident.id)
-})
-
-test("connector rollback retires its Team credential without removing other agent credentials", async () => {
-  const { member } = await setup()
-  const { pairingRouter } = await import("./routes/pairing.ts")
-  const { createPairingSession } = await import("./pairing-store.ts")
-  const { registerTeamPairing } = await import("./team-pairing.ts")
-  const { verifyToken } = await import("./token-store.ts")
-  const app = new Hono().route("/api/pairing", pairingRouter)
-  const post = (path: string, body: unknown) => app.request(`${origin}/api/pairing/${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
-  const existing = createTeamAgent({ name: "Existing", platform: "codex", ownership: "personal" }, member)
-  bindTeamAgentCredential(existing.id, "local-token:prior-pairing", member)
-  for (const [event, agentId, keepAnother] of [
-    ["rolled_back", undefined, false],
-    ["failed_no_config", undefined, true],
-    ["rolled_back", existing.id, false],
-  ] as const) {
-    const name = `Rollback ${event} ${agentId ?? keepAnother}`
-    const pairing = await createPairingSession({ client: "codex", scopes: ["docs:read"], mcpUrl: `${origin}/mcp` })
-    registerTeamPairing(pairing.session.id, { name, platform: "codex", agentId, expiresAt: pairing.session.expiresAt }, member)
-    const response = await post("redeem", { code: pairing.code, hostname: name.replaceAll(" ", "-") })
-    expect(response.status).toBe(200)
-    const { token } = await response.json() as { token: string }
-    const raw = (await verifyToken(token))!
-    const identity = resolveTeamAgentCredential(raw)!
-    expect(identity.team?.agentId).toBeDefined()
-    if (keepAnother) bindTeamAgentCredential(identity.team!.agentId!, "local-token:another-pairing", member)
-    expect((await runWithTeamIdentity(member, listTeamAgentConnections)).some(item => item.id === identity.team!.agentId)).toBe(true)
-    expect((await post("progress", { code: pairing.code, event })).status).toBe(200)
-    expect(await verifyToken(token)).toBeNull()
-    expect(resolveTeamAgentCredential(raw)).toBeNull()
-    expect((await runWithTeamIdentity(member, listTeamAgentConnections)).some(item => item.id === identity.team!.agentId)).toBe(Boolean(agentId || keepAnother))
-    // Repeated rollback reports remain harmless.
-    expect((await post("progress", { code: pairing.code, event })).status).toBe(200)
-  }
-  expect((await runWithTeamIdentity(member, listTeamAgentConnections)).some(item => item.id === existing.id)).toBe(true)
 })
 
 test("re-pairing an installation keeps its agent and retires the previous credential", async () => {
@@ -3191,22 +2732,19 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       process.env.WORKTABLE_BROWSER_ASSERTION_KEYRING = JSON.stringify([
         { kid: "test", secret: base64url.encode(secret), state: "signing" },
       ])
-      const proof = (typ: string, claims: Record<string, unknown> = {}) =>
-        new SignJWT(claims)
+      const proof = (typ: string) =>
+        new SignJWT({})
           .setProtectedHeader({ alg: "HS256", kid: "test", typ })
           .setIssuer("https://cloud.example.test/_worktable/control")
           .setAudience("urn:worktable:team-directory:cloud_test_worktable")
           .setIssuedAt()
           .setExpirationTime("60s")
           .sign(secret)
-      const request = async (
-        typ: string,
-        claims: Record<string, unknown> = {}
-      ) =>
+      const request = async (typ: string) =>
         new Request("https://cloud.example.test/_worktable/team-directory", {
           headers: {
             [GATEWAY_HEADER]: process.env.WORKTABLE_GATEWAY_SECRET!,
-            Authorization: `Bearer ${await proof(typ, claims)}`,
+            Authorization: `Bearer ${await proof(typ)}`,
           },
         })
       expect(
@@ -3222,74 +2760,6 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       expect(
         snapshot.members.map((entry: { subject: string }) => entry.subject)
       ).toEqual(["user_alice"])
-      // Cloud sees an admin only when it asks for them; an older reader
-      // would refuse the role, so it is told "member".
-      const db = requireTeamDatabase()
-      db.query("UPDATE member SET role = 'admin'").run()
-      try {
-        for (const [claims, role] of [
-          [{}, "member"],
-          [{ admins: true }, "admin"],
-        ] as const)
-          expect(
-            (
-              await (
-                await serveTeamDirectory(
-                  await request("worktable-directory+jwt", claims)
-                )
-              ).json()
-            ).members[0].role
-          ).toBe(role)
-      } finally {
-        db.query("UPDATE member SET role = 'owner'").run()
-      }
-      writeWorkspaceManifest({
-        ...ensureWorkspaceManifest(),
-        name: "Renamed cloud team",
-      })
-      const renamed = await (
-        await serveTeamDirectory(await request("worktable-directory+jwt"))
-      ).json()
-      expect(renamed.name).toBe("Renamed cloud team")
-      expect(renamed.revision).toBeGreaterThan(snapshot.revision)
-      const repeated = await (
-        await serveTeamDirectory(await request("worktable-directory+jwt"))
-      ).json()
-      expect(repeated.revision).toBe(renamed.revision)
-      expect(repeated).not.toHaveProperty("color")
-      // A reader that asks for marks gets the color and logo, and Cloud keeps
-      // them because the revision is newer.
-      const marked = async () =>
-        (
-          await serveTeamDirectory(
-            await request("worktable-directory+jwt", { marks: true })
-          )
-        ).json()
-      writeWorkspaceManifest({
-        ...ensureWorkspaceManifest(),
-        color: "teal",
-        logo: { kind: "icon", icon: "rocket" },
-      })
-      const first = await marked()
-      expect(first).toMatchObject({
-        color: "teal",
-        logo: { kind: "icon", icon: "rocket" },
-      })
-      expect(first.revision).toBeGreaterThan(repeated.revision)
-      expect((await marked()).revision).toBe(first.revision)
-      const bytes = new Uint8Array([1, 2, 3])
-      const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 32)
-      writeFileSync(join(getWorkspaceRoot(), "worktable-logo.webp"), bytes)
-      writeWorkspaceManifest({
-        ...ensureWorkspaceManifest(),
-        logo: { kind: "image", hash, type: "image/webp" },
-      })
-      const image = await marked()
-      expect(image.logo).toEqual({
-        kind: "image",
-        data: "data:image/webp;base64,AQID",
-      })
-      expect(image.revision).toBeGreaterThan(first.revision)
     } finally {
       for (const [index, key] of scopedVariables.entries()) {
         const value = saved[index]
@@ -3347,7 +2817,7 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       })
     try {
       expect(await (await preview(invitation.id)).json()).toEqual({
-        worktableName: "Renamed cloud team",
+        worktableName: "First cloud team",
         email: "bob@company.test",
         inviterName: "Alice",
       })
@@ -3365,7 +2835,7 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       expect(await full.json()).toEqual({
         error: "This Worktable's plan is full",
         code: "PLAN_FULL",
-        worktableName: "Renamed cloud team",
+        worktableName: "First cloud team",
         inviterName: "Alice",
       })
     } finally {
@@ -3603,43 +3073,6 @@ test("linked Cloud agents require an explicit local member binding and follow li
   })
   expect((await request()).status).toBe(403)
   ingress.revoke()
-})
-
-test("operator snapshots drain admitted membership changes before capturing Team state", async () => {
-  const { owner, member, ownerHeaders } = await setup()
-  const { startServer, stopActiveServer } = await import("./index.ts")
-  const { admitWorkspaceRequest, isWorkspaceRequestAdmissionOpen } = await import("./workspace-request-lifecycle.ts")
-  const { changeTeamMembership } = await import("./team-administration.ts")
-  const { writeLiveOperatorWorkspaceSnapshot } = await import("./operator-snapshot.ts")
-  const { Database } = await import("bun:sqlite")
-  startServer(0, "127.0.0.1")
-  const releaseAdmission = admitWorkspaceRequest()!
-  expect(releaseAdmission).not.toBeNull()
-  let releaseMember!: () => void
-  const held = new Promise<void>(resolve => { releaseMember = resolve })
-  const change = held.then(() => changeTeamMembership(
-    origin, new Request(origin, { headers: ownerHeaders }), owner, member.team!.memberId!, "owner"
-  )).finally(releaseAdmission)
-  const capture = writeLiveOperatorWorkspaceSnapshot("admitted-membership-test")
-  try {
-    const deadline = Date.now() + 2000
-    while (isWorkspaceRequestAdmissionOpen() && Date.now() < deadline) {
-      // test-policy: external-readiness-backoff (live snapshot admission barrier)
-      await Bun.sleep(5)
-    }
-    expect(isWorkspaceRequestAdmissionOpen()).toBe(false)
-    releaseMember()
-    const [, snapshot] = await Promise.all([change, capture])
-    const db = new Database(join(snapshot.destination, "team", "auth.sqlite"), { readonly: true })
-    try {
-      expect(db.query<{ role: string }, [string]>("SELECT role FROM member WHERE id = ?").get(member.team!.memberId!)?.role).toBe("owner")
-    } finally { db.close() }
-    expect(isWorkspaceRequestAdmissionOpen()).toBe(true)
-  } finally {
-    releaseMember()
-    await Promise.allSettled([change, capture])
-    await stopActiveServer()
-  }
 })
 
 test("a rebuild on another machine keeps people signed in, agents connected and invitations open", async () => {

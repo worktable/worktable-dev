@@ -30,7 +30,7 @@ export interface WorktableMcpServerOptions {
    */
   skillsExtension?: boolean
   /**
-   * Preview: open Worktable pages in a panel beside the conversation
+   * Open Worktable pages in a panel beside the conversation
    * (panel/tools.ts), for an app that shows MCP Apps and an agent that works
    * for a person.
    */

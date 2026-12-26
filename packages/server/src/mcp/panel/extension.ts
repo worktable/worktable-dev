@@ -1,6 +1,6 @@
 // The MCP Apps extension (io.modelcontextprotocol/ui): the panel's page as a
-// resource. Preview only, and only for an app that says it can show one, so
-// every other agent keeps the tools and the connection it had.
+// resource. Only for an app that says it can show one, so every other agent
+// keeps the tools and the connection it had.
 
 import {
   declaresUi,

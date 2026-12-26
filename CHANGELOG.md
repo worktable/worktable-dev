@@ -11,7 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Chat apps (preview):** With preview tools on, ChatGPT and Claude can open a Worktable page beside the conversation, where you read it, edit it and comment on it. The agent opens a page when you ask to see one, and when it has made you a new one.
+- **Chat apps:** ChatGPT and Claude can open a Worktable page beside the conversation, where you read it, edit it and comment on it. On a phone it opens full screen. The agent opens a page when you ask to see one, and when it has made you a new one. ChatGPT offers it once OpenAI has checked the new tools.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
@@ -38,7 +38,6 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
-- **Chat apps (preview):** A Worktable page now opens in Claude's app on Android, where it said it couldn't, and opens faster in every chat app. On a phone its buttons stay clear of the app's own bars.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, Codex and Claude Code signed in with `worktable login` reach your Cloud Team Worktables. Before, those Worktables turned them away.

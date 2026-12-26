@@ -167,8 +167,9 @@ accept a change outside a pull request.
 
 ChatGPT, Claude and other apps that support
 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) can show a
-Worktable page beside a conversation. It is on the preview surface only
-(`WORKTABLE_MCP_PREVIEW=1`) and is offered to apps that say they can show one.
+Worktable page beside a conversation. It is offered to every app that says it
+can show one, and other agents' tools stay as they are. `mcp-tools.panel.json`
+records the panel's own tools, and `check:tool-surface` holds them still too.
 
 - `packages/mcp-router/src/panel-page.ts` is the page the app opens: a loader
   that apps keep for a long time, so it depends on no one release.

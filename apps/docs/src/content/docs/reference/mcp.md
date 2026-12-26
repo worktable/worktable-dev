@@ -262,6 +262,16 @@ Use `worktable_state` to orient, `worktable_search` to find content, and
 through `worktable_files_write` accept a ChatGPT attachment or return a
 one-time upload URL over a direct, Cloud or Worktable Link connection.
 
+## Pages in chat apps
+
+An app that supports
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), such as
+ChatGPT or Claude, also gets `worktable_show`, which opens a Worktable page
+beside the conversation. What you change there is saved as you, and never goes
+past what the agent itself may do. The app also lists `worktable_panel_load`,
+`worktable_panel_save`, `worktable_panel_listen` and `worktable_panel_type`:
+the open page calls them, not the agent. Other agents' tools stay the same.
+
 ## Preview tools
 
 On a local or self-hosted Worktable, turn on **Settings → Labs → Preview agent tools**

@@ -168,8 +168,8 @@ function offersSkills(messages: JsonRpcMessage[], modern: boolean): boolean {
 }
 
 /**
- * Whether to offer the panel: on the preview surface, to an app that shows
- * one, when the agent works for a person and this server has the page.
+ * Whether to offer the panel: to an app that shows one, when the agent works
+ * for a person and this server has the page.
  */
 function offersPanel(
   identity: TokenIdentity,
@@ -178,7 +178,6 @@ function offersPanel(
   headers: Headers
 ): boolean | Promise<boolean> {
   return (
-    configuredMcpSurface() === "preview" &&
     wantsPanel(messages, modern, headers) &&
     runWithTeamIdentity(identity, canShowPanel)
   )

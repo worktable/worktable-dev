@@ -211,6 +211,24 @@ describe("record query AST", () => {
     expect(grouped.json.groups).toEqual(expect.arrayContaining([{ key: "review", n: 1 }, { key: "build", n: 2 }]));
   });
 
+  it("rejects malformed AST input loudly", async () => {
+    expect((await query({ where: { field: "status", op: "matches", value: "x" } })).status).toBe(400);
+    expect((await query({ where: { field: "status", op: "in", value: "open" } })).status).toBe(400);
+    // {and: "nope"} is a LEGACY filter now (scalar value -> field named "and");
+    // a tree-shaped and with malformed children is still rejected.
+    expect((await query({ where: { and: [123] } })).status).toBe(400);
+    // Empty connectives are rejected: vacuous truth would make {and: []} and
+    // {or: []} silently behave in opposite ways.
+    expect((await query({ where: { and: [] } })).status).toBe(400);
+    expect((await query({ where: { or: [] } })).status).toBe(400);
+    // Tree nodes with extra keys are rejected, never silently narrowed.
+    expect((await query({ where: { and: [{ field: "status", op: "eq", value: "open" }], status: "open" } })).status).toBe(400);
+    expect((await query({ where: { field: "status", op: "eq", value: "open", bogus: 1 } })).status).toBe(400);
+    expect((await query({ cursor: "garbage!" })).status).toBe(400);
+    // Malformed operators in a flat map are rejected too.
+    expect((await query({ where: { status: { in: "open" } } })).status).toBe(400);
+  });
+
   it("compiles flat filters so they combine with every query feature and page", async () => {
     const expanded = await query({ where: { status: "open" }, expand: { project: true }, select: ["title"] });
     expect(expanded.status).toBe(200);

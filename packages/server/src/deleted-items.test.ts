@@ -39,7 +39,7 @@ import { deleteSpace, writeSpace, writeDoc } from "./store.ts"
 import {
   closeVisitorCommentStores,
   readVisitorComment,
-  receiveVisitorComment,
+  receiveVisitorComment, holdVisitorCommentWrites,
 } from "./visitor-comment-store.ts"
 import {
   ensureWorkspaceManifest,
@@ -48,6 +48,7 @@ import {
 import { resetWorkspaceSafetyForTests } from "./workspace-safety.ts"
 import { spawnSync } from "node:child_process"
 import { yjsManager } from "./yjs-manager.ts"
+import { stopWorkspaceMutationsAndDrain, resumeWorkspaceRequestAdmission } from "./workspace-request-lifecycle.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 let workspace: string
@@ -385,6 +386,32 @@ describe("deleted items", () => {
     expect(trash()).toEqual(moved)
     await runDeletedItemsPass({ now: () => Date.now() + 31 * DAY })
     expect(trash()).toEqual([])
+  })
+
+  it("retry a visitor comment erase the comment store refused", async () => {
+    ensureWorkspaceManifest()
+    await writeSpace(space("notes"))
+    const doc = await create("notes", "reviewed")
+    const comment = plantComment(doc.documentId)
+    const release = holdVisitorCommentWrites()
+    try {
+      await deleteRegisteredDocument({ spaceId: "notes", path: "reviewed" })
+      await runDeletedItemsPass()
+    } finally {
+      release()
+    }
+    // The history left the workspace folder; the comment is still owed.
+    expect(retired("notes")).toEqual([])
+    expect(readVisitorComment("wt_test", comment.id)).not.toBeNull()
+
+    // A capture holds writes: the retry waits for it, as moves do.
+    await stopWorkspaceMutationsAndDrain()
+    expect(await runDeletedItemsPass()).toMatchObject({ deferred: true })
+    expect(readVisitorComment("wt_test", comment.id)).not.toBeNull()
+    resumeWorkspaceRequestAdmission()
+
+    await runDeletedItemsPass()
+    expect(readVisitorComment("wt_test", comment.id)).toBeNull()
   })
 
   it("take their live editing state with them", async () => {

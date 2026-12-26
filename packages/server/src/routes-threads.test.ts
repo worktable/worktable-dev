@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, readFile, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -194,4 +194,168 @@ describe("thread REST routes", () => {
     })
     expect(denied.status).toBe(403)
   })
-})
+
+
+  it("creates, persists, lists, reads, and follows up in one thread", async () => {
+    const created = await request(
+      "POST",
+      "/api/spaces/connected-agents/threads",
+      {
+        to: "Atlas",
+        body: "Start a durable conversation.",
+        idempotencyKey: "route-create",
+        authorId: "ptc_spoofed",
+      }
+    )
+    expect(created.status).toBe(201)
+    const threadId = String(created.json.threadId)
+    const listed = await request("GET", "/api/spaces/connected-agents/threads")
+    expect(listed.status).toBe(200)
+    expect((listed.json.threads as unknown[]).length).toBe(1)
+
+    const queued = await request(
+      "GET",
+      "/api/spaces/connected-agents/threads?deliveryState=queued"
+    )
+    expect(queued.status).toBe(200)
+    expect((queued.json.threads as unknown[]).length).toBe(1)
+
+    const failed = await request(
+      "GET",
+      "/api/spaces/connected-agents/threads?deliveryState=failed"
+    )
+    expect(failed.status).toBe(200)
+    expect((failed.json.threads as unknown[]).length).toBe(0)
+
+    const assignment = await request(
+      "PUT",
+      `/api/spaces/connected-agents/threads/${threadId}/messages/${String(created.json.messageId)}/assignment`,
+      { identityId: null }
+    )
+    expect(assignment.status).toBe(200)
+    expect(assignment.json).toEqual({
+      threadId,
+      revision: expect.any(Number),
+    })
+
+    const followed = await request(
+      "POST",
+      `/api/spaces/connected-agents/threads/${threadId}/messages`,
+      {
+        body: "A second message in the same thread.",
+        idempotencyKey: "route-follow-up",
+        waitSeconds: 0,
+      }
+    )
+    expect(followed.status).toBe(200)
+    expect(followed.json.threadId).toBe(threadId)
+
+    const read = await request(
+      "GET",
+      `/api/spaces/connected-agents/threads/${threadId}`
+    )
+    expect(read.status).toBe(200)
+    const thread = read.json.thread as {
+      members: Array<{ id: string; name: string }>
+      messages: Array<{ authorMemberId: string; body: string }>
+    }
+    const finnMember = thread.members.find((member) => member.name === "Finn")
+    expect(read.json.viewerMemberId).toBe(finnMember?.id)
+    expect(thread.messages.map((message) => message.body)).toEqual([
+      "Start a durable conversation.",
+      "A second message in the same thread.",
+    ])
+    // The browser shows its reply from the response, without reading again.
+    expect(followed.json.message).toEqual(thread.messages[1])
+    expect(
+      thread.messages.every(
+        (message) => message.authorMemberId === finnMember?.id
+      )
+    ).toBe(true)
+
+    const file = JSON.parse(
+      await readFile(
+        join(
+          workspaceDir,
+          "spaces",
+          "connected-agents",
+          "threads",
+          `${threadId}.json`
+        ),
+        "utf8"
+      )
+    ) as { id: string }
+    expect(file.id).toBe(threadId)
+
+    const invalidCursor = await request(
+      "GET",
+      `/api/spaces/connected-agents/threads/${threadId}?after=not-a-number`
+    )
+    expect(invalidCursor.status).toBe(400)
+    expect(invalidCursor.json.code).toBe("VALIDATION_ERROR")
+
+    // List rows carry a short plain-text excerpt, not the whole message.
+    const long = await request(
+      "POST",
+      `/api/spaces/connected-agents/threads/${threadId}/messages`,
+      {
+        body: `**Status:** [report](https://example.com/${"r".repeat(3_000)}) ${"all good. ".repeat(100)}`,
+        idempotencyKey: "route-long-follow-up",
+        waitSeconds: 0,
+      }
+    )
+    const relisted = await request(
+      "GET",
+      "/api/spaces/connected-agents/threads"
+    )
+    const [row] = relisted.json.threads as Array<{
+      lastMessage: { id: string; excerpt: string }
+    }>
+    expect(row?.lastMessage.id).toBe(String(long.json.messageId))
+    expect(row?.lastMessage.excerpt).toStartWith("Status: report all good.")
+    expect(row?.lastMessage.excerpt).toEndWith("…")
+    expect(row?.lastMessage.excerpt.length).toBeLessThanOrEqual(280)
+    expect(row?.lastMessage).not.toHaveProperty("body")
+
+    // A message another process writes into the file shows in the next list,
+    // also once the list trusts what it read, and when the writer keeps the
+    // file's modification time.
+    const threadFile = join(
+      workspaceDir,
+      "spaces",
+      "connected-agents",
+      "threads",
+      `${threadId}.json`
+    )
+    const aMinuteAgo = new Date(Date.now() - 60_000)
+    await utimes(threadFile, aMinuteAgo, aMinuteAgo)
+    await request("GET", "/api/spaces/connected-agents/threads")
+    const portable = JSON.parse(await readFile(threadFile, "utf8"))
+    const previous = portable.messages.at(-1)
+    portable.messages.push({
+      id: "msg_writtenelsewhere",
+      sequence: previous.sequence + 1,
+      authorIdentityId: previous.authorIdentityId,
+      authorMemberId: previous.authorMemberId,
+      notifyIdentityIds: [],
+      body: "Posted by another Worktable process.",
+      idempotencyKey: "route-outside-writer",
+      createdAt: new Date().toISOString(),
+    })
+    portable.revision += 1
+    portable.updatedAt = new Date().toISOString()
+    await writeFile(threadFile, `${JSON.stringify(portable, null, 2)}\n`)
+    await utimes(threadFile, aMinuteAgo, aMinuteAgo)
+    const outside = await request("GET", "/api/spaces/connected-agents/threads")
+    const [outsideRow] = outside.json.threads as Array<{
+      messageCount: number
+      lastMessage: { id: string; excerpt: string }
+    }>
+    expect(outsideRow).toMatchObject({
+      messageCount: portable.messages.length,
+      lastMessage: {
+        id: "msg_writtenelsewhere",
+        excerpt: "Posted by another Worktable process.",
+      },
+    })
+  })})

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -11,7 +11,7 @@ import {
   prepareWorkspaceImportJob,
   replaceWorkspaceImportJob,
   setWorkspaceImportRollbackCleanupHookForTests,
-  waitForWorkspaceImportJob,
+  waitForWorkspaceImportJob, createWorkspaceExportJob, waitForWorkspaceExportJob, openWorkspaceExportDownload, cleanupExpiredWorkspaceTransfers,
 } from "./workspace-transfer-jobs.ts"
 import { writeWorkspaceExportV2 } from "./workspace-transfer-v2.ts"
 import {
@@ -143,4 +143,31 @@ describe("durable workspace transfer jobs", () => {
     await retryCleanup()
     expect((await getWorkspaceImportJob(created.id)).prepared).toBeUndefined()
   })
-})
+
+
+  it("keeps an expired export while its download stream is active", async () => {
+    const created = await createWorkspaceExportJob({ mode: "none" })
+    const finished = await waitForWorkspaceExportJob(created.id)
+    const download = await openWorkspaceExportDownload(created.id)
+    const directory = join(
+      root,
+      "app",
+      "workspace-transfers",
+      "jobs",
+      created.id
+    )
+    await writeFile(
+      join(directory, "job.json"),
+      `${JSON.stringify({
+        ...finished,
+        expiresAt: new Date(Date.now() - 1).toISOString(),
+      })}\n`
+    )
+
+    await cleanupExpiredWorkspaceTransfers()
+    await expect(stat(directory)).resolves.toBeDefined()
+
+    await download.body.cancel()
+    await cleanupExpiredWorkspaceTransfers()
+    await expect(stat(directory)).rejects.toThrow()
+  })})

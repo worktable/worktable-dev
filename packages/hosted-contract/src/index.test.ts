@@ -9,7 +9,7 @@ import {
   HOSTED_OAUTH_SCOPES,
   hostedOAuthPrincipalId,
   installForAudience,
-  installResourceUrl, decodeTenantBilling, encodeTenantBilling, LinkedHeartbeat, LINKED_CAPABILITIES, CLOUD_PLAN_IDS, BillingAccess, buildTenantEnv, ENV,
+  installResourceUrl, decodeTenantBilling, encodeTenantBilling, LinkedHeartbeat, LINKED_CAPABILITIES, CLOUD_PLAN_IDS, BillingAccess, buildTenantEnv, ENV, TenantProvisionInput,
 } from "./index.ts"
 import fc from "fast-check"
 
@@ -355,5 +355,22 @@ describe("buildTenantEnv", () => {
         htmlShareBaseUrl: "https://share.worktable.cloud/html",
       })
     ).toThrow()
+  })
+})
+
+describe("TenantProvisionInput", () => {
+  it("never permits an assertion key to reuse the admission secret", () => {
+    expect(
+      TenantProvisionInput.safeParse({
+        ...base,
+        browserAssertionKeyring: [
+          {
+            kid: "v1",
+            secret: base.gatewaySecret,
+            state: "signing",
+          },
+        ],
+      }).success
+    ).toBe(false)
   })
 })

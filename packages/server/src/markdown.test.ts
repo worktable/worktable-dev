@@ -33,5 +33,24 @@ describe("markdown support", () => {
       expect(result.lossyFields).toContain("style:underline");
       expect(result.lossyFields).toContain("backgroundColor");
     });
+
+    it("checks nested children", () => {
+      const blocks = [
+        {
+          type: "bulletListItem", props: {}, content: [],
+          children: [
+            {
+              type: "mermaid",
+              props: { collapsed: "true" },
+              content: [],
+              children: [],
+            },
+          ],
+        },
+      ];
+      const result = isMarkdownSafe(blocks);
+      expect(result.safe).toBe(false);
+      expect(result.lossyFields).toContain("mermaid:collapsed");
+    });
   });
 });

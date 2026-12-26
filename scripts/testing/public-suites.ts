@@ -39,6 +39,8 @@ const webBrowserShards: string[][] = [
     "drawing.browser.ts",
     "records.browser.ts",
     "account.browser.ts",
+    "document-connection.browser.ts",
+    "pdf-viewer.browser.ts",
   ],
   [],
 ]

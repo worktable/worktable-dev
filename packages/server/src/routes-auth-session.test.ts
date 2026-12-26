@@ -154,3 +154,23 @@ describe("login", () => {
     expect(httpCookie).not.toContain("Secure");
   });
 })
+
+describe("logout-everywhere", () => {
+  it("requires a valid session and rotates the secret (prior cookie invalidated)", async () => {
+    await setOwnerPassword("current-password");
+    const login = await post(app, "/auth/login", { password: "current-password" });
+    const cookie = cookieFrom(login)!;
+
+    const noSession = await post(app, "/auth/logout-everywhere", {});
+    expect(noSession.status).toBe(401);
+
+    const ok = await post(app, "/auth/logout-everywhere", {}, { cookie });
+    expect(ok.status).toBe(200);
+
+    // The previously valid cookie no longer authenticates.
+    const status = await app.fetch(
+      new Request("http://localhost/auth/status", { headers: { Cookie: cookie } })
+    );
+    expect((await status.json()).authenticated).toBe(false);
+  });
+})

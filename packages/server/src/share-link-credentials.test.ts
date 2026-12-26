@@ -1,8 +1,8 @@
-import { expect, test } from "bun:test"
+import { expect, test, spyOn } from "bun:test"
 import {
   mintShareTicket,
   shareTicketLinkId,
-  validShareTicket,
+  validShareTicket, hashSharePassword, verifySharePassword, SharePasswordBusy,
 } from "./share-link-credentials.ts"
 
 test("tickets are bound to purpose, link, password revision, workspace and expiry", () => {
@@ -59,4 +59,41 @@ test("tickets are bound to purpose, link, password revision, workspace and expir
   ).toBe(false)
   expect(mintShareTicket(secret, link, "frame", null, now)!.maxAge).toBe(300)
   expect(mintShareTicket(secret, link, "frame", now - 1, now)).toBeNull()
+})
+
+test("visitor verification preserves owner capacity and both slots recover", async () => {
+  const hash = await hashSharePassword("test-only password")
+  let finishVisitor!: (value: boolean) => void
+  let finishOwner!: (value: string) => void
+  const visitor = spyOn(Bun.password, "verify").mockImplementation(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finishVisitor = resolve
+      })
+  )
+  const owner = spyOn(Bun.password, "hash").mockImplementation(
+    () =>
+      new Promise<string>((resolve) => {
+        finishOwner = resolve
+      })
+  )
+  try {
+    const verifying = verifySharePassword("visitor", hash)
+    const saving = hashSharePassword("owner replacement")
+    await expect(
+      verifySharePassword("another visitor", hash)
+    ).rejects.toBeInstanceOf(SharePasswordBusy)
+    await expect(
+      hashSharePassword("another owner save")
+    ).rejects.toBeInstanceOf(SharePasswordBusy)
+    finishVisitor(true)
+    finishOwner(hash)
+    expect(await Promise.all([verifying, saving])).toEqual([true, hash])
+  } finally {
+    finishVisitor?.(false)
+    finishOwner?.(hash)
+    visitor.mockRestore()
+    owner.mockRestore()
+  }
+  expect(await verifySharePassword("test-only password", hash)).toBe(true)
 })

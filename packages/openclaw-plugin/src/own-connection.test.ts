@@ -181,6 +181,22 @@ describe("checking the agent's tools when the channel starts", () => {
     ])
   })
 
+  it("keeps a token Worktable confirms is this member's, and waits when Worktable can't answer", async () => {
+    const sameMember = await setup(foreign)
+    await sameMember.run({ [connection.token]: self, wt_other_agent: self })
+    expect(await sameMember.worktableServer()).toEqual(foreign)
+
+    const unreachable = await setup(foreign)
+    await unreachable.run({})
+    expect(await unreachable.worktableServer()).toEqual(foreign)
+    expect(unreachable.lines.filter((line) => line.includes("acting"))).toEqual([])
+    // The router (agent previews) holds each Worktable's own token itself.
+    const routerEntry = { command: "node", args: ["router.js"], env: { WORKTABLE_OPENCLAW_ROUTES: "e30" } }
+    const routed = await setup(routerEntry)
+    await routed.run({ [connection.token]: self })
+    expect(await routed.worktableServer()).toEqual(routerEntry)
+  })
+
   it("leaves Codex settings it can't change safely as they are, and says so", async () => {
     const planted = `# Written by hand
 mcp_servers = { old = { url = "https://wt.example.com/mcp" }, github = { url = "https://api.github.com/mcp" } }

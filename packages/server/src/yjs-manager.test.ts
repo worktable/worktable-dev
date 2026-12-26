@@ -1,4 +1,4 @@
-import { writeManagedFixtureDoc as writeDoc } from "./fixtures/managed-content.ts"
+import { writeManagedFixtureDoc as writeDoc, writeManagedFixtureHtml as writeWidget } from "./fixtures/managed-content.ts"
 import { describe, expect, it, beforeEach, afterEach } from "bun:test";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writ
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
-import { getDocPath, getDocProvenance, listDocVersions, readDoc, stableHash, writeSpace } from "./store.ts";
+import { getDocPath, getDocProvenance, listDocVersions, readDoc, stableHash, writeSpace, docExists } from "./store.ts";
 import { getServerEditor } from "./blocknote.ts";
 import {
   ensureWorkspaceManifest,
@@ -24,6 +24,9 @@ import { setDocumentLifecycleStepHookForTests } from "./document-lifecycle-journ
 import {
   resetWorkspaceSafetyForTests,
 } from "./workspace-safety.ts"
+import { buildWidgetFile } from "./widget-authoring.ts"
+import { moveDocumentFolder } from "./document-folder-move.ts"
+import { readWidgetHtml } from "./widget-store.ts"
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_INTENT = 43;
@@ -299,6 +302,57 @@ describe("YjsDocManager sync persistence", () => {
     } finally {
       await manager.shutdown();
     }
+  });
+
+  it("moves and removes persisted Yjs state alongside document lifecycle", async () => {
+    await writeDoc("test-space", "folder/doc", [para("first")], {
+      updatedBy: "user",
+      source: "browser-yjs",
+    });
+
+    await yjsManager.getOrCreateDoc("test-space", "folder/doc");
+    const originalStatePath = yjsStatePath("folder/doc");
+    expect(existsSync(originalStatePath)).toBe(true);
+    const originalBytes = readFileSync(originalStatePath);
+    const originalSize = statSync(originalStatePath).size;
+    expect(originalSize).toBeGreaterThan(0);
+    expect(existsSync(join(spacesDir, "test-space", ".yjs", "folder", "doc.bin"))).toBe(false);
+    const provenance = await getDocProvenance("test-space", "folder/doc");
+    expect(readYjsStateHeader("folder/doc")).toMatchObject({
+      type: "worktable.yjs-state",
+      version: 2,
+      docContentHash: provenance?.contentHash,
+      docVersionId: provenance?.versionId,
+      mermaidNormalizer: MERMAID_BLOCK_NORMALIZER_VERSION,
+    });
+
+    const renamedStatePath = yjsStatePath("folder/renamed");
+    mkdirSync(dirname(renamedStatePath), { recursive: true });
+    writeFileSync(renamedStatePath, "stale destination state");
+
+    await yjsManager.renameState("test-space", "folder/doc", "folder/renamed");
+    expect(existsSync(originalStatePath)).toBe(false);
+    expect(existsSync(renamedStatePath)).toBe(true);
+    expect(readFileSync(renamedStatePath)).toEqual(originalBytes);
+
+    await yjsManager.deleteState("test-space", "folder/renamed");
+    expect(existsSync(renamedStatePath)).toBe(false);
+    expect(await docExists("test-space", "folder/doc")).toBe(true);
+
+    await yjsManager.getOrCreateDoc("test-space", "folder/doc")
+    expect(existsSync(originalStatePath)).toBe(true)
+    await expect(
+      yjsManager.withDocGenerationTransition(
+        "test-space",
+        "folder/doc",
+        async () => {
+          throw new Error("generation publication became uncertain")
+        },
+        () => false
+      )
+    ).rejects.toThrow("generation publication became uncertain")
+    expect(existsSync(originalStatePath)).toBe(false)
+    expect(yjsManager.isLoaded("test-space", "folder/doc")).toBe(false)
   });
 
   it("rejects machine-local Yjs state when provenance lags portable content", async () => {
@@ -627,6 +681,109 @@ describe("YjsDocManager sync persistence", () => {
     const after = await readDoc("test-space", "live-new");
     expect(JSON.stringify(after.data)).toContain("edited after rename");
   });
+
+  it("persists queued edits for every live room after a folder move", async () => {
+    const documents = [
+      {
+        from: "live-folder",
+        to: "moved-live-folder",
+        edit: "parent edited during folder move",
+      },
+      {
+        from: "live-folder/child",
+        to: "moved-live-folder/child",
+        edit: "child edited during folder move",
+      },
+    ] as const
+    for (const document of documents) {
+      await writeDoc("test-space", document.from, [para("original")], {
+        updatedBy: "user",
+        source: "rest-api",
+      })
+    }
+    const inventory = await readDocumentInventory("test-space")
+    await updateDocumentInventory("test-space", {
+      upsert: documents.map((document) => ({
+        documentId: [...inventory.entries.values()].find(entry => entry.path === document.from)!.documentId,
+        path: document.from,
+        format: { id: "worktable.rich-text", sourceVersion: 1 },
+        source: {
+          kind: "file" as const,
+          relativePath: `docs/${document.from}.json`,
+        },
+      })),
+    })
+    const writtenWidget = await writeWidget(
+      "test-space",
+      buildWidgetFile({
+        id: "live-folder/status",
+        name: "Status",
+        createdBy: "test",
+        updatedBy: "test",
+      }),
+      "<h1>Live status</h1>"
+    )
+    writtenWidget.release?.()
+
+    const rooms = await Promise.all(
+      documents.map(async (document) => {
+        const ws = new FakeWs()
+        await yjsManager.handleConnection(ws, "test-space", document.from)
+        const serverDoc = await yjsManager.getOrCreateDoc(
+          "test-space",
+          document.from
+        )
+        return { ...document, ws, serverDoc }
+      })
+    )
+
+    let transitionEntered = () => {}
+    let releaseTransition = () => {}
+    const entered = new Promise<void>((resolve) => {
+      transitionEntered = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      releaseTransition = resolve
+    })
+    setDocumentLifecycleStepHookForTests((step) => {
+      if (step !== "committed") return
+      transitionEntered()
+      return held
+    })
+
+    const renaming = moveDocumentFolder(
+      "test-space",
+      "live-folder",
+      "moved-live-folder"
+    )
+    try {
+      await entered
+      for (const room of rooms) {
+        yjsManager.handleMessage(
+          room.ws,
+          "test-space",
+          room.from,
+          await syncUpdateMessage(room.serverDoc, [para(room.edit)])
+        )
+      }
+      releaseTransition()
+      expect((await renaming).ok).toBe(true)
+    } finally {
+      releaseTransition()
+      setDocumentLifecycleStepHookForTests(null)
+      await renaming.catch(() => undefined)
+    }
+
+    for (const document of documents) {
+      await yjsManager.flushPersist("test-space", document.to)
+      expect(
+        JSON.stringify((await readDoc("test-space", document.to)).data)
+      ).toContain(document.edit)
+    }
+    expect(
+      await readWidgetHtml("test-space", "moved-live-folder/status")
+    ).toMatchObject({ data: "<h1>Live status</h1>" })
+  })
 
   it("saves while typing continues, and records one version for the editing session", async () => {
     await writeDoc("test-space", "typing", [para("start")], {

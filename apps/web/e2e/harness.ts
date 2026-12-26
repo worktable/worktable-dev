@@ -240,9 +240,7 @@ export async function startWebHarness(
       (port) => `http://127.0.0.1:${port}/api/workspace`,
       processOutput,
       {
-        readyOutput: options.sharing
-          ? /\[Browser fixture\] sharing ready/
-          : /\[Worktable server\] running on /,
+        readyOutput: /\[Worktable server\] running on /,
         // The workspace root is deliberately owner + same-origin only. Bun's
         // fetch identifies itself as a CORS request, so make this readiness
         // probe's same-origin provenance explicit before validating the root.

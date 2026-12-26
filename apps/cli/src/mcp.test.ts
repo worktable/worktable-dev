@@ -1,0 +1,104 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createDefaultConfig, setClientState, writeConfig } from "./config.ts";
+import {
+  rotateManagedToken,
+  setupClients,
+  setupManagedClients,
+} from "./mcp.ts";
+import { listTokens } from "@worktable/server/runtime";
+
+const originalEnv = { ...process.env };
+const tempRoots: string[] = [];
+
+function useTempRuntime(): string {
+  const root = mkdtempSync(join(tmpdir(), "worktable-cli-mcp-"));
+  tempRoots.push(root);
+  process.env["HOME"] = root;
+  process.env["PATH"] = join(root, "bin");
+  process.env["WORKTABLE_APP_DIR"] = join(root, "app");
+  process.env["WORKTABLE_WORKSPACE"] = join(root, "workspace");
+  process.env["WORKTABLE_CURSOR_MCP_CONFIG"] = join(root, ".cursor", "mcp.json");
+  process.env["WORKTABLE_OPENCODE_CONFIG"] = join(root, ".config", "opencode", "opencode.json");
+  process.env["WORKTABLE_KILO_CONFIG"] = join(root, ".config", "kilo", "kilo.jsonc");
+  process.env["WORKTABLE_COPILOT_MCP_CONFIG"] = join(root, ".copilot", "mcp-config.json");
+  process.env["WORKTABLE_ANTIGRAVITY_MCP_CONFIG"] = join(root, ".gemini", "config", "mcp_config.json");
+  process.env["WORKTABLE_DEVIN_MCP_CONFIG"] = join(root, ".config", "devin", "mcp_config.json");
+  process.env["WORKTABLE_JUNIE_MCP_CONFIG"] = join(root, ".junie", "mcp", "mcp.json");
+  process.env["WORKTABLE_ZED_SETTINGS"] = join(root, ".config", "zed", "settings.json");
+  process.env["WORKTABLE_CLINE_MCP_CONFIG"] = join(root, ".cline", "data", "settings", "cline_mcp_settings.json");
+  process.env["WORKTABLE_WARP_MCP_CONFIG"] = join(root, ".warp", ".mcp.json");
+  process.env["WORKTABLE_PI_MCP_CONFIG"] = join(root, ".pi", "agent", "mcp.json");
+  process.env["WORKTABLE_DROID_MCP_CONFIG"] = join(root, ".factory", "mcp.json");
+  process.env["WORKTABLE_AMP_SETTINGS"] = join(root, ".config", "amp", "settings.json");
+  process.env["WORKTABLE_KIRO_MCP_CONFIG"] = join(root, ".kiro", "settings", "mcp.json");
+  process.env["WORKTABLE_CODEX_CONFIG"] = join(root, ".codex", "config.toml");
+  return root;
+}
+
+afterEach(() => {
+  process.env = { ...originalEnv };
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const REACHABLE_ENDPOINT = "http://0.0.0.0:7480/mcp";
+
+function reachableConfig() {
+  return createDefaultConfig({
+    service: {
+      host: "0.0.0.0",
+      port: 7480,
+      startAtLogin: true,
+      reachable: true,
+    },
+    mcp: { endpoint: REACHABLE_ENDPOINT, clients: {} },
+  });
+}
+
+describe("token injection into agent configs", () => {
+
+  it("updates every desired client before committing per-client credentials", async () => {
+    const root = useTempRuntime();
+    const config = reachableConfig();
+    setClientState(config, "cursor", true, "configured");
+    setClientState(config, "codex", true, "configured");
+    writeConfig(config);
+    const oldToken = await rotateManagedToken();
+    setupClients(["cursor", "codex"], true, oldToken);
+
+    const results = await setupManagedClients(["codex"], true);
+    expect(results.map((result) => result.id).sort()).toEqual(["codex", "cursor"]);
+
+    const cursor = JSON.parse(readFileSync(join(root, ".cursor", "mcp.json"), "utf8")) as {
+      mcpServers: Record<string, { headers: { Authorization: string } }>;
+    };
+    const cursorAuth = cursor.mcpServers.worktable!.headers.Authorization;
+    const codexAuth = readFileSync(join(root, ".codex", "config.toml"), "utf8").match(
+      /Authorization = "([^"]+)"/
+    )?.[1];
+    expect(codexAuth).toBeDefined();
+    expect(cursorAuth).not.toBe(codexAuth!);
+    expect(cursorAuth).not.toBe(`Bearer ${oldToken}`);
+    expect(codexAuth).not.toBe(`Bearer ${oldToken}`);
+
+    const managed = (await listTokens()).filter(
+      (token) =>
+        token.agent === "managed" || token.agent?.startsWith("managed:")
+    );
+    expect(
+      managed
+        .filter((token) => !token.revokedAt)
+        .map((token) => token.agent)
+        .sort()
+    ).toEqual(["managed:codex", "managed:cursor"]);
+    expect(
+      managed.filter((token) => token.agent === "managed" && token.revokedAt)
+    ).toHaveLength(1);
+  });
+});

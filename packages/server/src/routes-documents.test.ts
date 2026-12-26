@@ -19,16 +19,16 @@ import {
   rm,
   stat,
   truncate,
-  writeFile,
+  writeFile, symlink, realpath, rmdir, utimes,
 } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { singleDeviceTempDir } from "./test-support/single-device.ts"
 import { stagingDirectory } from "./staged-file.ts"
 import {
-  setDocumentLifecycleStepHookForTests,
+  setDocumentLifecycleStepHookForTests, setMountPointsForTests,
 } from "./document-lifecycle-journal.ts"
 import { renameSync } from "node:fs"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { Hono } from "hono"
 import {
   type SpaceFile,
@@ -47,7 +47,7 @@ import { ownerIdentity } from "./auth.ts"
 import { createAnnotation } from "./annotation-store.ts"
 import { documentsRouter } from "./routes/documents.ts"
 import { docsRouter } from "./routes/docs.ts"
-import { FILE_READ_CHUNK_BYTES } from "./file-revision.ts"
+import { FILE_READ_CHUNK_BYTES, OpenFileRevision } from "./file-revision.ts"
 import { FILE_VERSION_MAX_BYTES } from "./file-limits.ts"
 import { renameDocAndSync } from "./doc-rename.ts"
 import { recordDocAlias, resolveDocAlias } from "./doc-aliases.ts"
@@ -76,7 +76,7 @@ import {
   writeDoc,
   writeSpace,
 } from "./store.ts"
-import { setWidgetArchived} from "./widget-store.ts"
+import { setWidgetArchived, readWidget} from "./widget-store.ts"
 import { readWidgetState, writeWidgetState } from "./record-store.ts"
 import { yjsManager } from "./yjs-manager.ts"
 import { WsManager } from "./ws.ts"
@@ -85,6 +85,8 @@ import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { workspaceRecoveryRequired } from "./workspace-safety.ts"
+import * as fs from "node:fs"
 
 const spaceId = "document-route"
 let root = ""
@@ -313,6 +315,240 @@ describe("format-neutral document route", () => {
       .toMatchObject({ content: "# Other" })
     expect((await content("notes/readme", "")).status).toBe(400)
   }, 15_000)
+
+  it("moves mixed folders with common write authority, hidden items included", async () => {
+    const instance = app()
+    // Hidden items as a shell or git leaves them, and a link beside them.
+    const docs = join(root, "spaces", spaceId, "docs")
+    const hidden = {
+      ".env": "TOKEN=synthetic\n",
+      ".git/HEAD": "ref: refs/heads/main\n",
+      ".drafts.md": "# Drafts\n",
+      "empty/.gitkeep": "",
+    }
+    for (const [path, content] of Object.entries(hidden)) {
+      await mkdir(join(docs, "notes", path, ".."), { recursive: true })
+      await writeFile(join(docs, "notes", path), content)
+    }
+    await symlink("readme.md", join(docs, "notes", ".link"))
+    const listed = async (prefix: string) =>
+      (
+        (await (
+          await instance.request(`/api/spaces/${spaceId}/documents`)
+        ).json()) as { documents: Array<{ path: string }> }
+      ).documents
+        .map((document) => document.path)
+        .filter((path) => path.startsWith(`${prefix}/`))
+        .map((path) => path.slice(prefix.length + 1))
+    const listedBefore = await listed("notes")
+
+    // A name with a backslash, legal on disk, can't be recorded for recovery:
+    // the move refuses it by name before anything moves.
+    const unrecordable = join(docs, "notes", ".cache\\old")
+    await writeFile(unrecordable, "cached")
+    const refused = await instance.request(
+      `/api/spaces/${spaceId}/documents/move-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:write",
+        },
+        body: JSON.stringify({ oldPath: "notes", newPath: "library" }),
+      }
+    )
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error).toContain("notes/.cache\\old")
+    expect(workspaceRecoveryRequired()).toBe(false)
+    expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
+    await rm(unrecordable)
+    // A mount below the folder, even a bind mount of the same filesystem,
+    // refuses the move by name before anything moves.
+    await mkdir(join(docs, "notes", ".mnt"))
+    setMountPointsForTests([join(await realpath(join(docs, "notes")), ".mnt")])
+    try {
+      const mounted = await instance.request(
+        `/api/spaces/${spaceId}/documents/move-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ oldPath: "notes", newPath: "library" }),
+        }
+      )
+      expect(mounted.status).toBe(409)
+      expect((await mounted.json()).error).toContain("notes/.mnt")
+    } finally {
+      setMountPointsForTests(undefined)
+      await rmdir(join(docs, "notes", ".mnt"))
+    }
+    // Without mount points to read (as on macOS), a directory on another
+    // filesystem anywhere in what the move would take refuses it too.
+    const nested = join(docs, "notes", ".cache", "mnt")
+    await mkdir(nested, { recursive: true })
+    const realLstat = fs.lstatSync
+    setMountPointsForTests(null)
+    const elsewhere = spyOn(fs, "lstatSync").mockImplementation(((
+      path: fs.PathLike,
+      options?: fs.StatSyncOptions
+    ) => {
+      const info = realLstat(path, options) as fs.Stats
+      if (String(path) !== nested) return info
+      const moved = Object.create(info) as fs.Stats
+      Object.defineProperty(moved, "dev", { value: info.dev + 1 })
+      return moved
+    }) as typeof fs.lstatSync)
+    try {
+      const across = await instance.request(
+        `/api/spaces/${spaceId}/documents/move-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ oldPath: "notes", newPath: "library" }),
+        }
+      )
+      expect(across.status).toBe(409)
+      expect((await across.json()).error).toContain("notes/.cache/mnt")
+    } finally {
+      elsewhere.mockRestore()
+      setMountPointsForTests(undefined)
+      await rm(join(docs, "notes", ".cache"), { recursive: true })
+    }
+    // Should the kernel still refuse a rename (EBUSY, as across mounts),
+    // the move rolls back: it never copies instead.
+    const rename = fs.renameSync
+    const refusing = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from).endsWith(`${sep}.git`)) {
+        throw Object.assign(new Error("simulated"), { code: "EBUSY" })
+      }
+      return rename(from, to)
+    })
+    try {
+      const failed = await instance.request(
+        `/api/spaces/${spaceId}/documents/move-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ oldPath: "notes", newPath: "library" }),
+        }
+      )
+      expect(failed.status).not.toBe(200)
+    } finally {
+      refusing.mockRestore()
+    }
+    expect(workspaceRecoveryRequired()).toBe(false)
+    expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
+    expect(await readFile(join(docs, "notes", ".env"), "utf8")).toBe(
+      hidden[".env"]
+    )
+    expect(await readFile(join(docs, "notes", ".git", "HEAD"), "utf8")).toBe(
+      hidden[".git/HEAD"]
+    )
+
+    const forbidden = await instance.request(
+      `/api/spaces/${spaceId}/documents/move-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:read",
+        },
+        body: JSON.stringify({ oldPath: "notes", newPath: "library" }),
+      }
+    )
+    expect(forbidden.status).toBe(403)
+    // A hidden new name is refused as typed, a backslash counting as a
+    // separator, rather than moved under the name without its dot.
+    for (const newPath of [".library", "archive\\.library"]) {
+      const hiddenName = await instance.request(
+        `/api/spaces/${spaceId}/documents/move-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ oldPath: "notes", newPath }),
+        }
+      )
+      expect(hiddenName.status).toBe(400)
+      expect(await hiddenName.json()).toMatchObject({ code: "HIDDEN_NAME" })
+    }
+    expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
+
+    const moved = await instance.request(
+      `/api/spaces/${spaceId}/documents/move-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:write",
+        },
+        // Spelled otherwise than on disk: the folder there is the one moved.
+        body: JSON.stringify({ oldPath: "Notes", newPath: "library" }),
+      }
+    )
+    expect(moved.status).toBe(200)
+    const movedBody = (await moved.json()) as {
+      renamed: Array<{ from: string; to: string }>
+    }
+    expect(movedBody).toMatchObject({
+      ok: true,
+      oldPath: "Notes",
+      newPath: "library",
+      renamed: expect.arrayContaining([
+        { from: "notes/old", to: "library/old" },
+        { from: "notes/readme", to: "library/readme" },
+        { from: "notes/status", to: "library/status" },
+      ]),
+    })
+    expect((await readDoc(spaceId, "library/readme")).data).toBe("# Readme")
+    expect((await readWidget(spaceId, "library/status")).data?.id).toBe(
+      "library/status"
+    )
+    // Hidden items go with the folder, byte for byte, and stay hidden.
+    for (const [path, content] of Object.entries(hidden)) {
+      expect(await readFile(join(docs, "library", path), "utf8")).toBe(content)
+    }
+    expect(await listed("library")).toEqual(listedBefore)
+    expect(listedBefore).not.toContainEqual(expect.stringMatching(/env|git|link/))
+    // A link stays where it was, so it alone keeps the old folder.
+    expect(await readdir(join(docs, "notes"))).toEqual([".link"])
+
+    // Moved into a folder whose name isn't a slug, the names stay as they
+    // are; a typed name would be made into one.
+    await mkdir(join(docs, "Client Files"), { recursive: true })
+    await writeFile(join(docs, "Client Files", "brief.md"), "# Brief\n")
+    noteSpaceChanged(spaceId)
+    const into = await instance.request(
+      `/api/spaces/${spaceId}/documents/move-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:write",
+        },
+        body: JSON.stringify({
+          oldPath: "library",
+          newPath: "Client Files/library",
+          keepNames: true,
+        }),
+      }
+    )
+    expect(into.status).toBe(200)
+    expect(await into.json()).toMatchObject({ newPath: "Client Files/library" })
+    expect((await readDoc(spaceId, "Client Files/library/readme")).data).toBe(
+      "# Readme"
+    )
+  }, 10_000)
 
   it("uploads, serves and replaces files, keeping each version", async () => {
     const instance = app()
@@ -814,6 +1050,154 @@ describe("format-neutral document route", () => {
     ).toBe(flagged)
   })
 
+  it("serves ranges of a file, streamed at one revision without holding its Space", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    const opens = spyOn(OpenFileRevision, "open")
+    try {
+      const instance = app()
+      const url = (path: string) =>
+        `/api/spaces/${spaceId}/documents/file?path=${encodeURIComponent(path)}`
+      const get = (path: string, headers: Record<string, string> = {}, method = "GET") =>
+        instance.request(url(path), { method, headers })
+      const bytes = new Uint8Array(4 * FILE_READ_CHUNK_BYTES + 7).map((_, i) => i % 251)
+      const created = await instance.request(url("data/archive.bin"), {
+        method: "PUT",
+        body: bytes,
+      })
+      const { contentHash } = (await created.json()) as { contentHash: string }
+      const etag = `"${contentHash}"`
+      const securityHeaders = (response: Response) => {
+        expect(response.headers.get("content-security-policy")).toContain("sandbox")
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff")
+        expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin")
+        expect(response.headers.get("content-disposition")).toStartWith("attachment;")
+      }
+
+      const part = await get("data/archive.bin", { range: "bytes=10-19" })
+      expect(part.status).toBe(206)
+      expect(part.headers.get("content-range")).toBe(`bytes 10-19/${bytes.length}`)
+      expect(part.headers.get("accept-ranges")).toBe("bytes")
+      expect(new Uint8Array(await part.arrayBuffer())).toEqual(bytes.slice(10, 20))
+      securityHeaders(part)
+      const tail = await get("data/archive.bin", { range: "bytes=-5" })
+      expect(new Uint8Array(await tail.arrayBuffer())).toEqual(bytes.slice(-5))
+      const past = await get("data/archive.bin", { range: `bytes=${bytes.length}-` })
+      expect(past.status).toBe(416)
+      expect(past.headers.get("content-range")).toBe(`bytes */${bytes.length}`)
+      securityHeaders(past)
+      // A range of other content than the client's sends the whole file.
+      const stale = await get("data/archive.bin", { range: "bytes=0-0", "if-range": '"other"' })
+      expect(stale.status).toBe(200)
+      expect((await stale.arrayBuffer()).byteLength).toBe(bytes.length)
+      expect(
+        (await get("data/archive.bin", { range: "bytes=0-0", "if-range": etag })).status
+      ).toBe(206)
+      // Once the file's clock has moved past its write, its hash is kept.
+      setSystemTime(new Date(Date.now() + 3_000))
+      const head = await get("data/archive.bin", {}, "HEAD")
+      expect(head.status).toBe(200)
+      expect(head.headers.get("content-length")).toBe(String(bytes.length))
+      expect(head.headers.get("etag")).toBe(etag)
+
+      // A copy the client has is confirmed without opening the file.
+      opens.mockClear()
+      const revisit = await get("data/archive.bin", { "if-none-match": etag })
+      expect(revisit.status).toBe(304)
+      securityHeaders(revisit)
+      expect(opens).not.toHaveBeenCalled()
+      setSystemTime()
+
+      // The bytes arrive a chunk at a time, and the Space is free meanwhile.
+      const whole = await get("data/archive.bin")
+      const reader = whole.body!.getReader()
+      const first = await reader.read()
+      expect(first.value?.byteLength).toBe(FILE_READ_CHUNK_BYTES)
+      expect(
+        (await instance.request(url("data/other.bin"), { method: "PUT", body: "x" })).status
+      ).toBe(201)
+      // A new version saved meanwhile leaves this transfer whole and as it was.
+      expect(
+        (
+          await instance.request(`${url("data/archive.bin")}&replace=current`, {
+            method: "PUT",
+            body: bytes.slice(0, 100),
+          })
+        ).status
+      ).toBe(200)
+      const received = [first.value!]
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        received.push(next.value)
+      }
+      expect(new Uint8Array(await new Blob(received).arrayBuffer())).toEqual(bytes)
+
+      // A file changed in place partway fails the transfer, never mixing.
+      const docs = join(root, "spaces", spaceId, "docs")
+      await writeFile(join(docs, "data", "archive.bin"), bytes)
+      const changing = (await get("data/archive.bin")).body!.getReader()
+      await changing.read()
+      // Rewritten where it is, as an editor saving in place does.
+      await writeFile(join(docs, "data", "archive.bin"), bytes.subarray(1))
+      const rest = (async () => {
+        for (let next = await changing.read(); !next.done; next = await changing.read());
+      })()
+      await expect(rest).rejects.toThrow()
+
+      // A file renamed partway, as an editor keeping a backup does, finishes
+      // from what it was.
+      await writeFile(join(docs, "data", "archive.bin"), bytes)
+      const renaming = (await get("data/archive.bin")).body!.getReader()
+      const renamedFirst = await renaming.read()
+      await rename(join(docs, "data", "archive.bin"), join(docs, "data", "archive.bak"))
+      const renamedParts = [renamedFirst.value!]
+      for (let next = await renaming.read(); !next.done; next = await renaming.read()) {
+        renamedParts.push(next.value)
+      }
+      expect(new Uint8Array(await new Blob(renamedParts).arrayBuffer())).toEqual(bytes)
+      await rename(join(docs, "data", "archive.bak"), join(docs, "data", "archive.bin"))
+
+      // A rename explains one change, not a later same-size write that puts
+      // the time back.
+      const moved = join(docs, "data", "archive.moved")
+      await writeFile(join(docs, "data", "archive.bin"), bytes)
+      const pinnedTime = new Date("2026-10-20T09:00:00.000Z")
+      await utimes(join(docs, "data", "archive.bin"), pinnedTime, pinnedTime)
+      const departing = (await get("data/archive.bin")).body!.getReader()
+      await departing.read()
+      await rename(join(docs, "data", "archive.bin"), moved)
+      await departing.read()
+      const overwritten = bytes.slice()
+      overwritten[overwritten.length - 1] = overwritten[overwritten.length - 1]! ^ 0xff
+      await writeFile(moved, overwritten)
+      await utimes(moved, pinnedTime, pinnedTime)
+      const leftover = (async () => {
+        for (let next = await departing.read(); !next.done; next = await departing.read());
+      })()
+      await expect(leftover).rejects.toThrow()
+      await rename(moved, join(docs, "data", "archive.bin"))
+
+      // So does one of the same size whose writer puts the time back.
+      const archive = join(docs, "data", "archive.bin")
+      await writeFile(archive, bytes)
+      const when = new Date("2026-10-20T09:00:00.000Z")
+      await utimes(archive, when, when)
+      const sneaky = (await get("data/archive.bin")).body!.getReader()
+      await sneaky.read()
+      const altered = bytes.slice()
+      altered[altered.length - 1] = altered[altered.length - 1]! ^ 0xff
+      await writeFile(archive, altered)
+      await utimes(archive, when, when)
+      const remainder = (async () => {
+        for (let next = await sneaky.read(); !next.done; next = await sneaky.read());
+      })()
+      await expect(remainder).rejects.toThrow()
+    } finally {
+      opens.mockRestore()
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  })
+
   it("keeps a version when a file with history changes on disk", async () => {
     const previous = process.env["WORKTABLE_FILES"]
     process.env["WORKTABLE_FILES"] = "1"
@@ -1149,6 +1533,89 @@ describe("format-neutral document route", () => {
       else process.env["WORKTABLE_FILES"] = previous
     }
   }, 15_000)
+
+  it("restores a Doc with the images it showed, leaving the shared image as it is", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      const instance = app()
+      setSystemTime(new Date("2026-10-20T09:00:00.000Z"))
+      const docs = join(root, "spaces", spaceId, "docs")
+      const request = (method: string, action: string, body?: unknown) =>
+        instance.request(`/api/spaces/${spaceId}/documents${action}`, {
+          method,
+          ...(body === undefined
+            ? {}
+            : {
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+              }),
+        })
+      // The link differs from the file's name in case, and encodes its space.
+      await instance.request(
+        `/api/spaces/${spaceId}/documents/file?path=${encodeURIComponent("spec/Shot one.png")}`,
+        { method: "PUT", body: "Monday" }
+      )
+      const created = await request("POST", "", {
+        path: "spec",
+        format: { id: "worktable.markdown", sourceVersion: 1 },
+        lifetime: "durable",
+        // Two spellings of one image get one copy.
+        source: "# Spec\n\n![Shot](spec/shot%20one.png)\n\n![Again](./spec/Shot%20one.png#top)\n",
+      })
+      expect(created.status).toBe(201)
+      const monday = (
+        (await (await request("GET", "/versions?path=spec&all=true")).json()) as {
+          versions: Array<{ id: string }>
+        }
+      ).versions.at(-1)!.id
+
+      // Tuesday: a new screenshot, and the spec changes.
+      setSystemTime(new Date("2026-10-21T09:00:00.000Z"))
+      await instance.request(
+        `/api/spaces/${spaceId}/documents/file?path=${encodeURIComponent("spec/Shot one.png")}&replace=current`,
+        { method: "PUT", body: "Tuesday" }
+      )
+      const tuesday = await request("PUT", "", {
+        path: "spec",
+        source: "# Spec\n\nRewritten.\n\n![Shot](spec/shot%20one.png)\n",
+        expectedRevision: (await readRegisteredDocumentSource({ spaceId, path: "spec" }))
+          .sourceRevision,
+      })
+      expect(tuesday.status).toBe(200)
+
+      const restored = await request("POST", "/restore-version", {
+        path: "spec",
+        versionId: monday,
+        expectedRevision: (await readRegisteredDocumentSource({ spaceId, path: "spec" }))
+          .sourceRevision,
+      })
+      expect(restored.status).toBe(200)
+      const body = (await restored.json()) as {
+        keptImages: string[]
+        sourceRevision: string
+      }
+      const day = new Date(Date.parse(monday.slice(0, 10))).toISOString().slice(0, 10)
+      expect(body.keptImages).toEqual([`spec/Shot one-${day}.png`])
+      // The restored spec shows Monday's screenshot, kept as a copy beside it.
+      expect(await readFile(join(docs, "spec.md"), "utf8")).toBe(
+        `# Spec\n\n![Shot](spec/Shot%20one-${day}.png)\n\n![Again](spec/Shot%20one-${day}.png)\n`
+      )
+      expect(await readFile(join(docs, "spec", `Shot one-${day}.png`), "utf8")).toBe(
+        "Monday"
+      )
+      // The shared screenshot, which other Docs may use, stays as it is.
+      expect(await readFile(join(docs, "spec", "Shot one.png"), "utf8")).toBe("Tuesday")
+      // The revision returned is the Doc's current one.
+      expect(body.sourceRevision).toBe(
+        (await readRegisteredDocumentSource({ spaceId, path: "spec" })).sourceRevision
+      )
+    } finally {
+      setSystemTime()
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  })
 
   it("keeps HTML that was there an HTML Doc, and takes HTML added later as a file a person can open", async () => {
     const instance = app()

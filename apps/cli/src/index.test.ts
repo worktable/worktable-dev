@@ -7,7 +7,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
+  writeFileSync, statSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -341,6 +341,49 @@ describe("reachability and owner-auth command integration", () => {
       cleanup()
     }
   }, 20_000)
+
+  it("setup --reachable --owner-password --yes prints the remote-connect hint (never a raw token) and the reachability notice; token + session files are 0o600", () => {
+    const { ws, app, cleanup } = tempWsApp()
+    try {
+      const { stdout, exitCode } = runCli(
+        [
+          "setup",
+          "--reachable",
+          "--owner-password",
+          "a-strong-owner-password",
+          "--yes",
+          "--skip-mcp",
+          "--no-launch",
+        ],
+        { WORKTABLE_WORKSPACE: ws, WORKTABLE_APP_DIR: app }
+      )
+      expect(exitCode).toBe(0)
+      // The pairing flow replaced the paste-ready snippet: setup points at
+      // `worktable agent invite` and never prints a raw bearer.
+      expect(stdout).toContain("worktable agent invite")
+      expect(stdout).not.toMatch(/Bearer wt_[0-9a-f]{12}_/)
+      expect(stdout).toContain("reachable over the network")
+      expect(stdout).toContain("HTTPS tunnel")
+
+      const tokensPath = join(app, "tokens.json")
+      expect(existsSync(tokensPath)).toBe(true)
+      expect(statSync(tokensPath).mode & 0o777).toBe(0o600)
+
+      // The owner password is persisted machine-local at 0o600, never the workspace.
+      const sessionPath = join(app, "session.json")
+      expect(existsSync(sessionPath)).toBe(true)
+      expect(statSync(sessionPath).mode & 0o777).toBe(0o600)
+      expect(existsSync(join(ws, "session.json"))).toBe(false)
+
+      const config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
+      expect(config.service.reachable).toBe(true)
+      expect(config.service.host).toBe("0.0.0.0")
+      // No HTTPS-upstream ack, so it is not suppressed and not persisted.
+      expect(config.service.httpsUpstream).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
 })
 
 // Seed a reachable, already-acknowledged config (and a managed token) the same

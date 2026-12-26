@@ -4,7 +4,7 @@
 //
 // The documentation half of the file type table: where each surface lives,
 // how surfaces are expected to agree, and why a type breaks a rule where it
-// does. Only the conformance test imports this module, so none of it ships
+// does. Nothing imports this module, so none of it ships
 // to the app; file-types.ts holds what code reads.
 
 import type {

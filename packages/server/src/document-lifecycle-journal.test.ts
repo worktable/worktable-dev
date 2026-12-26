@@ -54,7 +54,7 @@ import {
   readDoc,
   readSpace,
   writeDoc,
-  writeSpace,
+  writeSpace, convertDocToMarkdownStorage, readDocSourceSnapshot,
 } from "./store.ts"
 import {
   ensureWorkspaceManifest as initializeWorkspace,
@@ -1643,4 +1643,139 @@ describe("recoverable document lifecycle", () => {
       }
     }
   }, 15_000)
+
+  it("rejects format targets derived from outdated source revisions", async () => {
+    const workspace = join(root, "stale-conversion", "workspace")
+    const app = join(root, "stale-conversion", "app")
+    mkdirSync(workspace, { recursive: true })
+    setWorkspaceRootOverride(workspace)
+    setAppDirOverride(app)
+    ensureWorkspaceManifest()
+    await writeSpace(makeSpace("space"))
+    await writeDoc("space", "doc", [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "Original", styles: {} }],
+      },
+    ])
+    let validationCount = 0
+    const result = await convertDocToMarkdownStorage("space", "doc", {
+      validateBeforeCommit: async () => {
+        validationCount += 1
+        if (validationCount === 1) {
+          writeFileSync(
+            join(workspace, "spaces", "space", "docs", "doc.json"),
+            JSON.stringify([
+              {
+                type: "paragraph",
+                content: [{ type: "text", text: "External", styles: {} }],
+              },
+            ])
+          )
+        }
+        return true
+      },
+    })
+
+    const stored = await readDoc("space", "doc")
+    expect(JSON.stringify(stored.data)).toContain("External")
+    expect(JSON.stringify(stored.data)).not.toContain("Original")
+    expect(
+      ["doc.json", "doc.md"].filter((name) =>
+        existsSync(join(workspace, "spaces", "space", "docs", name))
+      )
+    ).toHaveLength(1)
+    if (!result.ok) expect(stored.storedAs).toBe("json")
+
+    await writeSpace(makeSpace("markdown"))
+    await writeDoc("markdown", "doc", "# Original\n")
+    await updateDocumentInventory("markdown", {
+      upsert: [
+        {
+          documentId: mintDocumentId(),
+          path: "doc",
+          format: { id: "worktable.markdown", sourceVersion: 1 },
+          source: { kind: "file", relativePath: "docs/doc.md" },
+        },
+      ],
+    })
+    const markdownSnapshot = await readDocSourceSnapshot("markdown", "doc")
+    expect(markdownSnapshot.revision).toBeDefined()
+    writeFileSync(
+      join(workspace, "spaces", "markdown", "docs", "doc.md"),
+      "# External\n"
+    )
+    const markdownResult = await writeDoc(
+      "markdown",
+      "doc",
+      [
+        {
+          type: "heading",
+          props: { level: 1 },
+          content: [{ type: "text", text: "Original", styles: {} }],
+        },
+      ],
+      { sourceRevision: markdownSnapshot.revision }
+    )
+    expect(markdownResult).toMatchObject({ ok: false, storedAs: "md" })
+    expect(await readDoc("markdown", "doc")).toMatchObject({
+      data: "# External\n",
+      storedAs: "md",
+    })
+    expect(
+      existsSync(join(workspace, "spaces", "markdown", "docs", "doc.json"))
+    ).toBe(false)
+    expect(workspaceRecoveryRequired()).toBe(false)
+    expect(recoverInterruptedDocumentLifecycles()).toEqual([])
+  })
+
+  it("refuses corrupted recovery artifacts without changing the workspace again", async () => {
+    const workspace = join(root, "corrupt-recovery", "workspace")
+    const app = join(root, "corrupt-recovery", "app")
+    mkdirSync(workspace, { recursive: true })
+    setWorkspaceRootOverride(workspace)
+    setAppDirOverride(app)
+    ensureWorkspaceManifest()
+    await writeSpace(makeSpace("space"))
+    await writeDoc("space", "old", "# Stable\n")
+    await updateDocumentInventory("space", {
+      upsert: [
+        {
+          documentId: mintDocumentId(),
+          path: "old",
+          format: { id: "worktable.markdown", sourceVersion: 1 },
+          source: { kind: "file", relativePath: "docs/old.md" },
+        },
+      ],
+    })
+    setDocumentLifecycleStepHookForTests((step) => {
+      if (step === "source") {
+        throw new SimulatedDocumentLifecycleCrash(step)
+      }
+    })
+    await expect(renameDocAndSync("space", "old", "new")).rejects.toThrow(
+      "source"
+    )
+    setDocumentLifecycleStepHookForTests(null)
+
+    const oldBeforeRecovery = await docExists("space", "old")
+    const newBeforeRecovery = await docExists("space", "new")
+    writeFileSync(
+      join(
+        app,
+        "document-lifecycle",
+        workspaceCacheKey(),
+        "active",
+        "artifacts",
+        "inventory.before.bin"
+      ),
+      "corrupted\n"
+    )
+
+    expect(() => recoverInterruptedDocumentLifecycles()).toThrow(
+      /artifact (?:is invalid|does not match)|recovery artifact/i
+    )
+    expect(await docExists("space", "old")).toBe(oldBeforeRecovery)
+    expect(await docExists("space", "new")).toBe(newBeforeRecovery)
+  })
 })

@@ -1762,4 +1762,24 @@ mod tests {
         assert!(!error.message.contains("access_secret"));
         assert!(!error.message.contains("refresh_secret"));
     }
+
+    #[test]
+    fn authorization_deadline_allows_bounded_clock_skew_without_extending_the_callback() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let observed_staging_deadline = now + AUTHORIZATION_TIMEOUT + Duration::from_millis(34);
+        assert!(validate_authorization_deadline(observed_staging_deadline, now).is_ok());
+        assert_eq!(
+            authorization_callback_timeout(observed_staging_deadline, now),
+            AUTHORIZATION_TIMEOUT
+        );
+
+        let maximum_valid_deadline = now + AUTHORIZATION_TIMEOUT + AUTHORIZATION_CLOCK_SKEW;
+        assert!(validate_authorization_deadline(maximum_valid_deadline, now).is_ok());
+        assert!(validate_authorization_deadline(
+            maximum_valid_deadline + Duration::from_millis(1),
+            now
+        )
+        .is_err());
+        assert!(validate_authorization_deadline(now, now).is_err());
+    }
 }

@@ -374,6 +374,42 @@ describe("local-authority state model and command integration", () => {
     expect(readFileSync(configPath, "utf8")).toBe(beforeConfig)
   })
 
+  it("leaves a newer workspace registry untouched during recovery", async () => {
+    const workspace = join(root, "newer-registry")
+    await prepare(workspace)
+    expect(
+      (await runCli(["local-host", "activate", workspace, "--json"])).exitCode
+    ).toBe(0)
+    const registryPath = join(appDir, "local-workspaces.json")
+    const newerRegistry =
+      JSON.stringify(
+        {
+          schemaVersion: 2,
+          activeWorkspaceId: "ws_future",
+          workspaces: [{ future: "preserve-me" }],
+        },
+        null,
+        2
+      ) + "\n"
+    writeFileSync(registryPath, newerRegistry)
+
+    const inspection = await runCli(["local-host", "inspect", "--json"])
+    expect(inspection.exitCode).toBe(0)
+    expect(JSON.parse(inspection.stdout)).toMatchObject({
+      registryErrorCode: "LOCAL_REGISTRY_SCHEMA_UNSUPPORTED",
+    })
+
+    const recovered = await runCli(["local-host", "recover", "--json"])
+    expect(recovered.exitCode).toBe(1)
+    expect(recovered.stdout).toContain("Upgrade Worktable")
+    expect(readFileSync(registryPath, "utf8")).toBe(newerRegistry)
+    expect(
+      readdirSync(appDir).some((name) =>
+        name.startsWith("local-workspaces.corrupt-")
+      )
+    ).toBe(false)
+  })
+
   it("serializes transitions and recovers a dead owner's lock", async () => {
     const workspace = join(root, "locked")
     await prepare(workspace)

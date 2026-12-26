@@ -33,7 +33,7 @@ import {
   failDelivery,
   postThreadMessage,
   readThreadMessages,
-  waitForThreadReply,
+  waitForThreadReply, listThreadSummaries,
 } from "./thread-service.ts"
 import { threadPath } from "./thread-store.ts"
 
@@ -536,5 +536,32 @@ describe("thread service", () => {
         retryable: false,
       },
     })
+  })
+
+  it("does not retire delivery state from an incomplete portable scan", async () => {
+    const first = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Keep this delivery while the editor is mid-write.",
+      idempotencyKey: "incomplete-scan-delivery",
+    })
+    const path = threadPath("connected-agents", first.threadId)
+    const portable = await readFile(path, "utf8")
+    await writeFile(path, "{", "utf8")
+
+    expect(await listThreadSummaries(atlas, "connected-agents")).toEqual([])
+    expect(
+      await getThreadActivity(
+        "connected-agents",
+        first.threadId,
+        first.messageId
+      )
+    ).toMatchObject({
+      state: "queued",
+      error: undefined,
+    })
+
+    await writeFile(path, portable, "utf8")
+    const recovered = await claimNextThreadDelivery(atlas, 0)
+    expect(recovered?.messageId).toBe(first.messageId)
   })
 })

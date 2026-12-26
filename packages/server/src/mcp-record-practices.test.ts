@@ -9,6 +9,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
+import { writeRecord, buildRecordFile } from "./record-store.ts"
+
+async function createSpace(): Promise<void> {
+  await dispatchOperation("spaces.create", { name: "Product" })
+}
 
 let workspaceDir: string
 
@@ -87,5 +92,45 @@ describe("MCP record writes keep stored data", () => {
     })) as { record: { data: Record<string, unknown>; metadata: Record<string, unknown> } }
     expect(updated.record.data).toEqual({ title: "Two", platform: "X", review: "Verified" })
     expect(updated.record.metadata).toEqual({ source: "round-1", checkedBy: "verifier" })
+  })
+})
+
+describe("MCP record queries", () => {
+  async function seedSignals(count: number): Promise<void> {
+    await createSpace()
+    await dispatchOperation("records.upsert_collection", {
+      spaceId: "product",
+      collectionId: "signals",
+      name: "Signals",
+      fields: {
+        title: { type: "string", required: true },
+        tags: { type: "multi_select", values: ["team", "sharing", "tools"] },
+      },
+    })
+    for (let i = 0; i < count; i++) {
+      await writeRecord(
+        "product",
+        buildRecordFile({
+          id: `s-${String(i).padStart(3, "0")}`,
+          collectionId: "signals",
+          data: {
+            title: `Signal ${i}`,
+            tags: i % 2 === 0 ? ["team", "sharing"] : ["team"],
+          },
+        })
+      )
+    }
+  }
+
+  it("counts each value of a multi-select field", async () => {
+    await seedSignals(10)
+    const result = (await dispatchOperation("records.query", {
+      spaceId: "product",
+      collectionId: "signals",
+      aggregate: { groupBy: "tags", select: { n: { fn: "count" } } },
+    })) as { groups: Array<{ key: unknown; n: number }> }
+    expect(
+      Object.fromEntries(result.groups.map((group) => [group.key, group.n]))
+    ).toEqual({ team: 10, sharing: 5 })
   })
 })

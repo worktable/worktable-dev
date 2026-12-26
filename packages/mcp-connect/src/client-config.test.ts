@@ -213,4 +213,18 @@ describe("connector config transaction", () => {
     expect(() => removeCodex(path)).toThrow(/outside a removable TOML table/);
     expect(readFileSync(path, "utf8")).toBe(original);
   });
+
+  it("refuses to overwrite a config edited after the connector write", () => {
+    useTempRuntime();
+    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
+    const checked = preflightClient("codex", { replace: false });
+    expect(installClient("codex", TARGET).ok).toBe(true);
+    expect(captureClientConfigMutation(checked.snapshot!).ok).toBe(true);
+
+    writeFileSync(path, `${readFileSync(path, "utf8")}# concurrent edit\n`);
+    const restored = restoreClientConfig(checked.snapshot!);
+    expect(restored.ok).toBe(false);
+    expect(restored.message).toContain("refusing to overwrite the newer edit");
+    expect(readFileSync(path, "utf8")).toContain("# concurrent edit");
+  });
 });

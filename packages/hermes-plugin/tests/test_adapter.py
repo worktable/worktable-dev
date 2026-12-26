@@ -11,10 +11,11 @@ pytest.importorskip("gateway.platforms.base")
 from gateway.config import PlatformConfig  # noqa: E402
 from gateway.platform_registry import PlatformEntry, platform_registry  # noqa: E402
 
+from worktable_hermes.access import Access  # noqa: E402
 from worktable_hermes.adapter import WorktableAdapter  # noqa: E402
-from worktable_hermes.connector import Turn  # noqa: E402
+from worktable_hermes.connector import Connector, Turn  # noqa: E402
 from worktable_hermes.delivery import TOPIC_REQUEST  # noqa: E402
-from worktable_hermes.store import MemoryState  # noqa: E402
+from worktable_hermes.store import DeliveryStore, MemoryState  # noqa: E402
 
 
 OWNER, TEAMMATE = "ptc_maya_owner_01", "ptc_sam_member_01"
@@ -160,3 +161,20 @@ async def test_a_turn_ends_with_hermes_final_reply_and_ignores_notices(subject):
 
     await adapter.send("atlas/thr_1", "Here is the summary.", reply_to="msg_1/retry-1", metadata={"notify": True})
     assert await running == "Here is the summary."
+
+
+async def test_a_resumed_reply_without_a_waiting_turn_is_kept(subject):
+    adapter, _events = subject
+    store = DeliveryStore(MemoryState())
+    store.begin(
+        "atlas/thr_1",
+        "atlas/thr_1/msg_1",
+        {"messageId": "msg_1", "threadId": "thr_1", "identityId": "idt_hermes", "location": {"kind": "space", "spaceId": "atlas"}},
+    )
+    adapter._connector = Connector(
+        None, adapter, store, access=lambda: Access("ptc_maya_owner_01"), worktable_origin="https://worktable.example"
+    )
+
+    await adapter.send("atlas/thr_1", "Answer after restart.", metadata={"notify": True})
+
+    assert store.retained("atlas/thr_1/msg_1")["body"] == "Answer after restart."

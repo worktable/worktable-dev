@@ -4,7 +4,7 @@ import {
   existsSync,
   mkdtempSync,
   rmSync,
-  writeFileSync,
+  writeFileSync, mkdirSync, readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,6 +128,58 @@ describe("startServer with a rejected workspace folder", () => {
     expect(seedSchedules).toBe(0);
     expect(existsSync(join(root, "spaces"))).toBe(false);
     expect(existsSync(join(root, "worktable.workspace.json"))).toBe(false);
+  });
+
+  it("rejects an interrupted document journal that belongs to a replaced workspace", async () => {
+    root = mkdtempSync(join(tmpdir(), "worktable-document-replacement-"));
+    appDir = mkdtempSync(join(tmpdir(), "worktable-appdir-"));
+    setWorkspaceRootOverride(root);
+    setAppDirOverride(appDir);
+
+    const originalManifest = ensureWorkspaceManifest();
+    await writeSpace(makeSpace("space"));
+    await writeDoc("space", "old", "# Original\n");
+    await updateDocumentInventory("space", {
+      upsert: [
+        {
+          documentId: [...(await readDocumentInventory("space")).entries.values()].find(entry => entry.path === "old")!.documentId,
+          path: "old",
+          format: { id: "worktable.markdown", sourceVersion: 1 },
+          source: { kind: "file", relativePath: "docs/old.md" },
+        },
+      ],
+    });
+    setDocumentLifecycleStepHookForTests((step) => {
+      if (step === "source") {
+        throw new SimulatedDocumentLifecycleCrash("source");
+      }
+    });
+    await expect(renameDocAndSync("space", "old", "new")).rejects.toThrow(
+      "source"
+    );
+    setDocumentLifecycleStepHookForTests(null);
+
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root, { recursive: true });
+    const replacementManifest = ensureWorkspaceManifest();
+    expect(replacementManifest.id).not.toBe(originalManifest.id);
+    const marker = join(root, "replacement.txt");
+    writeFileSync(marker, "replacement data\n");
+    const replacementManifestBytes = readFileSync(
+      join(root, "worktable.workspace.json"),
+      "utf8"
+    );
+
+    server = startServer(0, "127.0.0.1");
+    const base = `http://127.0.0.1:${server.port}`;
+
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    expect((await fetch(`${base}/api/spaces`)).status).toBe(503);
+    expect(readFileSync(marker, "utf8")).toBe("replacement data\n");
+    expect(
+      readFileSync(join(root, "worktable.workspace.json"), "utf8")
+    ).toBe(replacementManifestBytes);
+    expect(existsSync(join(root, "spaces"))).toBe(false);
   });
 
   it("reconciles content edited during a crash recovery before serving workspace requests", async () => {

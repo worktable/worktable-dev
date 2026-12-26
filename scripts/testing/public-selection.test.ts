@@ -37,8 +37,8 @@ describe("public evidence ownership", () => {
       webBrowserSuiteIds.includes(s.id)
     )
     for (const path of [
-      "apps/web/e2e/agents.browser.ts",
-      "apps/web/e2e/organize.browser.ts",
+      "apps/web/e2e/drawing.browser.ts",
+      "apps/web/e2e/threads.browser.ts",
       "apps/web/e2e/nested/new-journey.browser.ts",
     ])
       expect(web.filter((s) => s.owns(path)).length).toBe(1)

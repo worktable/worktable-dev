@@ -20,3 +20,9 @@ async def test_asks_for_turns_claims_without_them_from_a_worktable_that_refuses_
     assert await tools.claim(0, now=1.0 + TURNS_REFUSAL_SECONDS) is None
     assert [request.get("turns") is True for request in requests] == [True, False, False, True]
     assert all(request.get("comments") is True for request in requests)
+
+
+def test_reads_the_result_when_notices_follow_it_in_the_joined_text():
+    # Hermes joins a result's text blocks when it has no structured content.
+    envelope = {"ok": True, "result": '{"delivery": null}\nFrom the Worktable: 2 comments wait for you.'}
+    assert parse_envelope(envelope) == {"delivery": None}

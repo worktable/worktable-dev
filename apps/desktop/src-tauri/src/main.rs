@@ -9757,4 +9757,72 @@ mod tests {
         assert!(inherited_sidecar_env_allowed("PATH".as_ref()));
         assert!(inherited_sidecar_env_allowed("HOME".as_ref()));
     }
+
+    #[test]
+    fn background_hosts_follow_link_and_restart_with_backoff() {
+        let inspection: LocalAuthorityInspection = serde_json::from_str(
+            r#"{
+                "schemaVersion": 1,
+                "ok": true,
+                "workspaces": [
+                    { "workspaceId": "ws_linked", "path": "/tmp/Linked", "linked": true },
+                    { "workspaceId": "ws_local", "path": "/tmp/Local", "linked": false },
+                    { "workspaceId": "ws_unreadable", "path": "/tmp/Unreadable", "linked": null }
+                ],
+                "runtime": null,
+                "runtimes": [
+                    {
+                        "owner": "cli",
+                        "workspaceId": "ws_local",
+                        "workspacePath": "/tmp/Local",
+                        "host": "127.0.0.1",
+                        "port": 43110,
+                        "processAlive": true,
+                        "endpointVerified": true
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            authority_workspace_link(&inspection, "ws_linked"),
+            Some(true)
+        );
+        assert_eq!(
+            authority_workspace_link(&inspection, "ws_local"),
+            Some(false)
+        );
+        assert_eq!(authority_workspace_link(&inspection, "ws_unreadable"), None);
+        assert_eq!(authority_workspace_link(&inspection, "ws_unknown"), None);
+        assert!(authority_workspace_has_live_host(&inspection, "ws_local"));
+        assert!(!authority_workspace_has_live_host(&inspection, "ws_linked"));
+        let hosts = ["ws_linked", "ws_local", "ws_unreadable", "ws_unknown"];
+        // Only a Worktable reported with Link off loses its background host.
+        assert_eq!(
+            background_hosts_with_link_off(&inspection, hosts),
+            vec!["ws_local".to_string()]
+        );
+
+        // An unreadable registry reports no Worktables: every host is kept.
+        let unreadable_registry: LocalAuthorityInspection = serde_json::from_str(
+            r#"{
+                "schemaVersion": 1,
+                "ok": true,
+                "registryError": "invalid local workspace registry",
+                "workspaces": [],
+                "runtime": null
+            }"#,
+        )
+        .unwrap();
+        assert!(background_hosts_with_link_off(&unreadable_registry, hosts).is_empty());
+        assert_eq!(
+            authority_workspace_link(&unreadable_registry, "ws_local"),
+            None
+        );
+
+        let delays: Vec<u64> = (0..9)
+            .map(|restarts| background_host_restart_delay(restarts).as_secs())
+            .collect();
+        assert_eq!(delays, vec![1, 1, 2, 4, 8, 16, 32, 60, 60]);
+    }
 }

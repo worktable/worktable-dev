@@ -1361,4 +1361,29 @@ mod tests {
             .is_none());
         let _ = fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn malformed_machine_state_is_preserved_without_blocking_startup() {
+        let root = temporary_root("malformed");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(UPDATE_STATE_FILE), b"{not-json").unwrap();
+        fs::write(root.join(UPDATE_RECOVERY_FILE), b"{not-json").unwrap();
+
+        let state = DesktopUpdaterState::default();
+        state.initialize(&root, "0.0.45").unwrap();
+        assert_eq!(state.snapshot().unwrap().state, "idle");
+        assert!(state.should_automatically_check(100_000).unwrap());
+        let quarantined = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(quarantined.len(), 2);
+        assert!(quarantined
+            .iter()
+            .any(|name| name.starts_with("desktop-updater-state.corrupt-")));
+        assert!(quarantined
+            .iter()
+            .any(|name| name.starts_with("desktop-update-recovery.corrupt-")));
+        let _ = fs::remove_dir_all(root);
+    }
 }

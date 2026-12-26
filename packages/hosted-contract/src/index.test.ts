@@ -9,8 +9,9 @@ import {
   HOSTED_OAUTH_SCOPES,
   hostedOAuthPrincipalId,
   installForAudience,
-  installResourceUrl,
+  installResourceUrl, decodeTenantBilling, encodeTenantBilling, LinkedHeartbeat, LINKED_CAPABILITIES, CLOUD_PLAN_IDS, BillingAccess,
 } from "./index.ts"
+import fc from "fast-check"
 
 describe("hosted OAuth connection contract", () => {
   it("shares one stable principal and enforced Worktable ceiling", () => {
@@ -191,6 +192,75 @@ describe("linked request contract", () => {
     ] as const)
       expect(parses(grant, "POST", path)).toBe(false)
   })
+
+  it("takes capability names Cloud doesn't know yet and an http(s) open URL, and no other new heartbeat field", () => {
+    const heartbeat = {
+      workspaceEpoch: "epoch",
+      bootSequence: 1,
+      bootNonce: "boot",
+      port: 49001,
+      connected: true,
+    }
+    expect(LinkedHeartbeat.parse(heartbeat)).toEqual(heartbeat)
+    const capabilities = [...Object.values(LINKED_CAPABILITIES), "share-later"]
+    expect(LinkedHeartbeat.parse({ ...heartbeat, capabilities })).toEqual({
+      ...heartbeat,
+      capabilities,
+    })
+    for (const openUrl of [
+      "http://127.0.0.1:43110",
+      "https://worktable.example.com",
+    ])
+      expect(LinkedHeartbeat.parse({ ...heartbeat, openUrl })).toEqual({
+        ...heartbeat,
+        openUrl,
+      })
+    for (const invalid of [
+      { ...heartbeat, openUrl: "javascript:alert(1)" },
+      { ...heartbeat, openUrl: "127.0.0.1:43110" },
+      { ...heartbeat, openUrl: `https://example.com/${"a".repeat(2048)}` },
+      { ...heartbeat, capabilities: ["Share Unlock"] },
+      {
+        ...heartbeat,
+        capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`),
+      },
+      { ...heartbeat, version: "0.1.25" },
+    ])
+      expect(LinkedHeartbeat.safeParse(invalid).success).toBe(false)
+    // A mark Cloud can't use is dropped; the heartbeat still counts.
+    const mark = {
+      name: "Notes",
+      color: "teal",
+      logo: { kind: "icon" as const, icon: "book" },
+    }
+    expect(LinkedHeartbeat.parse({ ...heartbeat, mark })).toEqual({
+      ...heartbeat,
+      mark,
+    })
+    expect(
+      LinkedHeartbeat.parse({
+        ...heartbeat,
+        mark: {
+          ...mark,
+          logo: { kind: "image", data: "data:image/svg+xml;base64,PHN2Zz4=" },
+        },
+      }).mark
+    ).toEqual({ name: "Notes", color: "teal" })
+    expect(
+      LinkedHeartbeat.parse({ ...heartbeat, mark: { shape: "x" } }).mark
+    ).toBeUndefined()
+    // A profile for Cloud's router; one it can't use is dropped the same way.
+    const profile = {
+      handle: "k7q2m9xd",
+      name: "Notes",
+      kind: "personal" as const,
+      version: "0.1.56",
+      spaces: [{ id: "general", name: "General" }],
+    }
+    expect(LinkedHeartbeat.parse({ ...heartbeat, profile }).profile).toEqual(profile)
+    for (const bad of [{ ...profile, handle: "K7Q2M9XD" }, { ...profile, kind: "shared" }, { ...profile, extra: 1 }])
+      expect(LinkedHeartbeat.parse({ ...heartbeat, profile: bad }).profile).toBeUndefined()
+  })
 })
 
 describe("browser assertion claims", () => {
@@ -218,5 +288,28 @@ describe("browser assertion claims", () => {
     for (const unusable of [null, "", "not a url", `https://p.example/${"a".repeat(3000)}`]) {
       expect(BrowserAssertionClaims.parse(claims(unusable)).wt.picture).toBeUndefined()
     }
+  })
+})
+
+describe("tenant billing header", () => {
+  it("round-trips any valid billing, including names outside ASCII", () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          plan: fc.constantFrom(...CLOUD_PLAN_IDS),
+          peopleLimit: fc.option(fc.integer({ min: 1, max: 1000 }), { nil: null }),
+          access: fc.constantFrom(...BillingAccess.options),
+          payer: fc.record({
+            subject: fc.string({ minLength: 1, maxLength: 40 }),
+            name: fc.string({ maxLength: 40 }),
+          }),
+        }),
+        (billing) => {
+          expect(decodeTenantBilling(encodeTenantBilling(billing))).toEqual(
+            billing
+          )
+        }
+      )
+    )
   })
 })

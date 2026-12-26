@@ -53,6 +53,7 @@ import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { createRecord, readRecordChanges, updateRecord } from "./record-store.ts"
 
 const KB = 1024
 let workspace: string
@@ -486,5 +487,29 @@ describe("storage limit", () => {
     await writeOnDisk(() => undefined)
     expect(summary().totalLimitBytes).toBe(storageTotalLimitBytes())
     await createDoc("more", 1 * KB)
+  })
+
+  it("keeps no Record change that would pass the total limit, and still writes the Record", async () => {
+    await createRecord("notes", "queue", {
+      id: "reply",
+      data: { status: "aaaa" },
+    })
+    const changes = async () =>
+      (await readRecordChanges("notes", "queue", "reply")).data ?? []
+    expect(await changes()).toHaveLength(1)
+    // Room for less than one change's line. Writing a value of the same size
+    // adds nothing to the Record's file, so the write itself still fits.
+    await limitsAbove(64)
+    const written = await updateRecord("notes", "queue", "reply", {
+      data: { status: "bbbb" },
+    })
+    expect(written.data?.data["status"]).toBe("bbbb")
+    expect(await changes()).toHaveLength(1)
+    // With room again, changes are kept again.
+    await limitsAbove(64 * KB)
+    await updateRecord("notes", "queue", "reply", { data: { status: "cccc" } })
+    expect((await changes())[0]?.fields).toEqual({
+      status: { before: "bbbb", after: "cccc" },
+    })
   })
 })

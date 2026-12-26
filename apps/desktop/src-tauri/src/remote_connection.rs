@@ -485,3 +485,20 @@ fn append_bounded_response_chunk(
     bytes.extend_from_slice(chunk);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_http_acknowledgement() {
+        assert_eq!(
+            validate_remote_origin("http://localhost:9000", false)
+                .unwrap_err()
+                .code,
+            "INSECURE_HTTP_CONFIRMATION_REQUIRED"
+        );
+        assert!(validate_remote_origin("http://localhost:9000", true).is_ok());
+        assert!(validate_remote_origin("https://example.com", false).is_ok());
+    }
+}

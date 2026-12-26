@@ -30,29 +30,15 @@ const packagedBoundaryTest =
 const serverTest = /^packages\/server\/.+\.(?:test|spec)\.[cm]?[jt]sx?$/
 const bunTest = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 
-// Web browser journeys run as three suites on separate CI runners, each with
-// one worker as before. The shards are balanced by measured duration (about
-// five minutes each on a GitHub runner); the last one also owns every file not
+// Web browser journeys run as two suites on separate CI runners, each with one
+// worker, balanced by measured duration. The last one also owns every file not
 // listed here. `--suite web-browser` still selects all of them.
 const webBrowserShards: string[][] = [
   [
-    "visitor-comments.browser.ts",
     "onboarding.browser.ts",
-    "doc-links.browser.ts",
-    "version-history.browser.ts",
-    "account.browser.ts",
-    "document-layout.browser.ts",
-    "sidebar-organization.browser.ts",
-  ],
-  [
     "drawing.browser.ts",
-    "agents.browser.ts",
-    "threads.browser.ts",
-    "annotations.browser.ts",
-    "worktable-menu.browser.ts",
-    "public-share-comments.browser.ts",
-    "share-runtime.browser.ts",
-    "share-broker.browser.ts",
+    "records.browser.ts",
+    "account.browser.ts",
   ],
   [],
 ]

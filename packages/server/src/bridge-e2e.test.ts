@@ -26,6 +26,53 @@ import { startServer } from "./index.ts"
 import { listDocVersions } from "./store.ts"
 import { createToken } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
+import { formatMcpBridgeError, McpBridgeError } from "@worktable/mcp-connect/bridge"
+
+async function waitForProcessExit(
+  pid: number,
+  timeoutMs = 2_000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return
+    }
+    // test-policy: external-readiness-backoff
+    await Bun.sleep(20)
+  }
+  throw new Error(
+    `MCP bridge child ${pid} was still alive after ${timeoutMs}ms`
+  )
+}
+
+async function withStageTimeout<T>(
+  label: string,
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+      timeoutMs
+    )
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function deferredSignal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
 
 const repoRoot = resolve(import.meta.dir, "../../..")
 const connectRoot = join(repoRoot, "packages", "mcp-connect")
@@ -293,4 +340,114 @@ describe("HTTP-to-stdio MCP bridge", () => {
       rmSync(servedArtifactDir, { recursive: true, force: true })
     }
   }, 20_000)
+
+  for (const phase of ["starting", "connected"] as const) {
+    it(`closes the bundled child on stdin EOF while ${phase}`, async () => {
+      const startupSeen = deferredSignal()
+      const cancelled = deferredSignal()
+      let releaseRequest: (() => void) | undefined
+      const pendingServer =
+        phase === "starting"
+          ? Bun.serve({
+              port: 0,
+              hostname: "127.0.0.1",
+              fetch(request) {
+                request.signal.addEventListener("abort", cancelled.resolve, {
+                  once: true,
+                })
+                startupSeen.resolve()
+                return new Promise<Response>((resolve) => {
+                  releaseRequest = () =>
+                    resolve(new Response(null, { status: 503 }))
+                })
+              },
+            })
+          : undefined
+      const endpoint = pendingServer
+        ? `http://127.0.0.1:${pendingServer.port}/mcp`
+        : startWorktable()
+      // SDK transport.close() sends signals as a fallback. Exercise plain EOF
+      // instead, including an initialization message buffered during startup.
+      const child = Bun.spawn(["node", unpackedBridge], {
+        env: inheritedEnv({ WORKTABLE_MCP_URL: endpoint }),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      try {
+        child.stdin.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-03-26",
+              capabilities: {},
+              // Exceed both Node stream high-water marks. Backpressure must
+              // not hide EOF while the upstream request is still pending.
+              clientInfo: {
+                name: "eof-proof-" + "x".repeat(256 * 1024),
+                version: "1.0.0",
+              },
+            },
+          }) + "\n"
+        )
+        if (phase === "starting") {
+          await withStageTimeout(
+            "upstream startup request",
+            startupSeen.promise,
+            2_000
+          )
+        } else {
+          const reader = child.stdout.getReader()
+          let response = ""
+          try {
+            while (!response.includes("\n")) {
+              const chunk = await withStageTimeout(
+                "bridge initialization",
+                reader.read(),
+                2_000
+              )
+              if (chunk.done)
+                throw new Error("Bridge exited before initialization")
+              response += new TextDecoder().decode(chunk.value)
+            }
+          } finally {
+            reader.releaseLock()
+          }
+          expect(JSON.parse(response.split("\n")[0]!)).toMatchObject({
+            id: 1,
+            result: { serverInfo: { name: expect.any(String) } },
+          })
+        }
+        child.stdin.end()
+        expect(
+          await withStageTimeout("bridge stdin EOF", child.exited, 2_000)
+        ).toBe(0)
+        expect(await new Response(child.stderr).text()).toBe("")
+        await waitForProcessExit(child.pid)
+        expect(() => process.kill(child.pid, 0)).toThrow()
+        if (phase === "starting") {
+          await withStageTimeout(
+            "upstream startup cancellation",
+            cancelled.promise,
+            2_000
+          )
+        } else {
+          const secret = "wt_secret_that_must_never_escape"
+          expect(formatMcpBridgeError(new Error(secret))).not.toContain(secret)
+          expect(
+            formatMcpBridgeError(
+              new McpBridgeError("UNAUTHORIZED", "credential rejected")
+            )
+          ).toBe("worktable-mcp-bridge: credential rejected")
+        }
+      } finally {
+        if (child.exitCode === null) child.kill()
+        await child.exited
+        releaseRequest?.()
+        await pendingServer?.stop(true)
+      }
+    })
+  }
 })

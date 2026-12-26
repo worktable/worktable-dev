@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "bun run ../../scripts/testing/run.ts required --test-path-prefix apps/skill-installer/"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@worktable/mcp-connect": "workspace:*",

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "bun:test"
 
-// The panel's sockets over a slow connection to the server.
+// The panel's sockets over a slow connection to the server, and its requests
+// when a chat is opened again.
 
 type Args = {
   frames?: string[]
@@ -20,6 +21,7 @@ let asked = () => {}
 const nextCall = () => new Promise<void>((resolve) => (asked = resolve))
 
 async function call(name: string, args: Args) {
+  if (name === "worktable_panel_load") return { meta: page("now") }
   if (name === "worktable_panel_type") {
     asked()
     await typing
@@ -40,6 +42,10 @@ async function call(name: string, args: Args) {
   return { meta: { frames, seq } }
 }
 
+/** What came with the panel: a page, answered a moment ago or days ago. */
+const start = { at: 0, answers: {} as Record<string, object> }
+const page = (text: string) => ({ status: 200, headers: {}, text })
+
 const before = { window: globalThis.window, document: globalThis.document }
 
 beforeAll(async () => {
@@ -47,12 +53,15 @@ beforeAll(async () => {
     window: Object.assign(events, {
       WebSocket: class {},
       location: { href: "https://chat.test/", host: "chat.test", origin: "https://chat.test" },
-      WorktablePanel: { call },
+      fetch: () => Promise.reject(new Error("The panel has no address to ask")),
+      WorktablePanel: { call, start: () => start },
     }),
     document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
   })
   const { installSockets } = await import("./sockets")
+  const { installRequests } = await import("./requests")
   installSockets()
+  installRequests()
 })
 
 afterAll(() => {
@@ -81,4 +90,14 @@ it("saves what was typed just before a Doc closes", async () => {
   answer.resolve()
   await closed
   expect(saved).toEqual(["a", "b"])
+})
+
+it("shows a page as it is now when its chat is opened again later", async () => {
+  const path = "/api/spaces/launch/documents/page?path=plan"
+  const open = async (at: number) => {
+    Object.assign(start, { at, answers: { [path]: page("then") } })
+    return (await window.fetch(path)).text()
+  }
+  expect(await open(Date.now())).toBe("then")
+  expect(await open(Date.now() - 86_400_000)).toBe("now")
 })

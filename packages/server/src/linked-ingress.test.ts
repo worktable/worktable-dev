@@ -69,6 +69,8 @@ import {
   stopWorkspaceRequestAdmissionAndDrain,
   resumeWorkspaceRequestAdmission,
 } from "./workspace-request-lifecycle.ts"
+import { readGrokBotCandidates, saveGrokBot, readGrokBots, updateGrokBot, removeGrokBot } from "./grok-bot-store.ts"
+import { postThreadMessage } from "./thread-service.ts"
 
 // Public server fixtures speak the contract without importing the private gateway.
 async function createLinkedRequest(options: {
@@ -861,4 +863,98 @@ it("an agent added to the owner's Worktables carries over the one connected stra
   expect(
     localSpaceLimitForKey(participantKey((await verifyToken(back.token))!))
   ).toEqual(new Set(["space"]))
+})
+
+it("keeps the legacy Grok identity and routes additional accounts with the same client label independently", async () => {
+  const botIngress = await newIngress([...HOSTED_OAUTH_SCOPES])
+  const claim = async (principalId: string) => {
+    const response = await botIngress.fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: botIngress.binding,
+        grant: { ...grant, principalId, displayName: "Cursor" },
+        method: "POST",
+        path: "/api/mcp",
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "worktable_thread_delivery",
+              arguments: {
+                request: {
+                  action: "claim",
+                  waitSeconds: 0,
+                  threadLocationVersion: 2,
+                },
+              },
+            },
+          })
+        ),
+      })
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.result.isError).not.toBe(true)
+    return body.result.structuredContent.delivery
+  }
+  const firstId = "oauth:grok:account-one"
+  const secondId = "oauth:grok:account-two"
+  expect(await claim(firstId)).toBeNull()
+  const configure = async (id: string, name: string) => {
+    const candidate = (await readGrokBotCandidates()).find((c) => c.id === id)!
+    await saveGrokBot(
+      {
+        connectionId: id,
+        principalId: id,
+        participantId: candidate.participantId,
+        participantKey: candidate.participantKey,
+        wakeMethod: "email",
+        emailAddress: `${name.toLowerCase()}@mail.grokbot.com`,
+        webhookUrl: "",
+        webhookKey: "",
+        enabled: true,
+        executionMinutes: 30,
+      },
+      name
+    )
+    const connection = (await readGrokBots()).find(
+      (c) => c.connectionId === id
+    )!
+    await updateGrokBot(connection, { verifiedAt: new Date().toISOString() })
+    return connection
+  }
+  const first = await configure(firstId, "Comet")
+  expect(first.participantKey).toBe("agent:Cursor")
+  expect(await claim(secondId)).toBeNull()
+  const second = await configure(secondId, "Orbit")
+  expect(second.participantId).not.toBe(first.participantId)
+  const owner = {
+    agent: null,
+    scopes: ["*"],
+    principal: { id: "owner", type: "human" as const, displayName: "Owner" },
+  }
+  const assign = (to: string, body: string) =>
+    postThreadMessage(owner, {
+      location: { kind: "worktable" },
+      to,
+      body,
+      idempotencyKey: body,
+      expectsReply: true,
+    })
+  const a = await assign(first.participantId, "For Comet")
+  const b = await assign(second.participantId, "For Orbit")
+  expect(await claim(secondId)).toMatchObject({ messageId: b.messageId })
+  expect(await claim(firstId)).toMatchObject({ messageId: a.messageId })
+  expect((await readGrokBotCandidates()).map((c) => c.displayName)).toEqual(
+    expect.arrayContaining(["Comet", "Orbit"])
+  )
+  await removeGrokBot(secondId)
+  expect(await claim(secondId)).toBeNull()
+  expect(
+    (await readGrokBots()).find((c) => c.connectionId === firstId)
+      ?.participantId
+  ).toBe(first.participantId)
 })

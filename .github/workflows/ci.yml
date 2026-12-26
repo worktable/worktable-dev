@@ -324,9 +324,7 @@ jobs:
         if: needs.plan.outputs.scope == 'product-docs'
       - name: Build and validate product documentation
         if: needs.plan.outputs.scope == 'product-docs'
-        run: |-
-          bun run build:docs
-          bun run test:required --suite bun-standard --test-file scripts/generate-docs-content.test.ts
+        run: bun run build:docs
   verify:
     name: verify
     needs:

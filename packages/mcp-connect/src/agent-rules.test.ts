@@ -78,4 +78,13 @@ describe("Worktable in an agent's rules", () => {
     expect(removeAgentRules("claude-code")).toBe(false)
     expect(readFileSync(claudeRules(), "utf8")).toBe(custom)
   })
+
+  it("leaves a file alone when its markers were changed", async () => {
+    const changed = `${AGENT_RULES_START}\nMine.\n${claudeBlock}\n`
+    write(claudeRules(), changed)
+    const result = await offer(true)
+    expect(result.added).toEqual([])
+    expect(removeAgentRules("claude-code")).toBe(false)
+    expect(readFileSync(claudeRules(), "utf8")).toBe(changed)
+  })
 })

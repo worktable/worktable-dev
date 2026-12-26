@@ -46,6 +46,8 @@ beforeEach(async () => {
   await writeFile(join(root, "panel", "main.css"), "")
   await writeFile(join(root, "panel", "modules", "main.js"), "")
   process.env["WORKTABLE_PANEL_DIR"] = join(root, "panel")
+  // The panel needs no preview tools.
+  process.env["WORKTABLE_MCP_PREVIEW"] = "0"
   resetPanelBuildForTests()
   const now = new Date().toISOString()
   await writeSpace({ type: "worktable.space", version: 1, id: "launch", name: "Launch", createdAt: now, updatedAt: now, createdBy: "test", settings: {} })
@@ -55,6 +57,7 @@ beforeEach(async () => {
 afterEach(async () => {
   endPanelSessions()
   delete process.env["WORKTABLE_PANEL_DIR"]
+  delete process.env["WORKTABLE_MCP_PREVIEW"]
   resetPanelBuildForTests()
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)

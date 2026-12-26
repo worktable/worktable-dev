@@ -270,7 +270,8 @@ ChatGPT or Claude, also gets `worktable_show`, which opens a Worktable page
 beside the conversation. What you change there is saved as you, and never goes
 past what the agent itself may do. The app also lists `worktable_panel_load`,
 `worktable_panel_save`, `worktable_panel_listen` and `worktable_panel_type`:
-the open page calls them, not the agent. Other agents' tools stay the same.
+the open page calls them, not the agent. An agent that belongs to a team
+rather than a person doesn't get them. Other agents' tools stay the same.
 
 ## Preview tools
 

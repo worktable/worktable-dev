@@ -120,6 +120,7 @@ export async function waitForPending(
   const holdId = suppliedHoldId ?? newPendingHoldId()
   const activeHoldId = useHold ? holdId : undefined
   let changed = Promise.withResolvers<void>()
+  const carry: Carry = { items: [] }
   const off = onPendingChange((change) => {
     const source = change.entry.source
     if (
@@ -130,10 +131,15 @@ export async function waitForPending(
         (source.kind === "threadReply" || source.kind === "commentReply") &&
         source.from.kind === "agent"
       )
-    )
+    ) {
+      // An item is given its new revision just before its holder lets go, so
+      // this wait may have started after the one and before the other. Read it
+      // again whatever its revision.
+      if (change.type === "released")
+        carry.items = [...new Set([...carry.items, change.entry.itemId])]
       changed.resolve()
+    }
   })
-  const carry: Carry = { items: [] }
   // Never past what the wait's reads left for a waking item.
   const cursor = (since: number) => Math.min(since, carry.floor ?? since)
   try {
@@ -256,7 +262,10 @@ async function readyPending(
   return null
 }
 
-/** Agents' replies a wait's reads left alone, for what wakes it. */
+/**
+ * What a wait reads again whatever its revision: agents' replies its reads
+ * left alone, for what wakes it, and items given back while it waits.
+ */
 interface Carry {
   items: string[]
   floor?: number

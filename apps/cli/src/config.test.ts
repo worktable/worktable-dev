@@ -10,6 +10,7 @@ import {
   getConfigCorruptPath,
   getConfigPath,
   isLoopbackHost,
+  loadConfigForRecreate,
   readConfig,
   writeConfig,
 } from "./config.ts";
@@ -153,6 +154,22 @@ describe("canonical config", () => {
     const recovered = readConfig();
     expect(recovered.service.reachable).toBe(true);
     expect(recovered.workspace).toBe(workspace);
+  });
+
+  it("loadConfigForRecreate returns defaults for a corrupt config WITHOUT persisting", () => {
+    useTempRuntime();
+    const path = getConfigPath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "{ corrupt");
+
+    // setup uses this to recreate: it must recover in-memory defaults but NOT
+    // write, so an abort during setup's later validation can't overwrite a
+    // corrupt-but-present install with loopback defaults. `recreated` flags that the
+    // defaults are not a trustworthy baseline of the running install.
+    const { config, recreated } = loadConfigForRecreate();
+    expect(config.service.reachable).toBe(false);
+    expect(recreated).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("{ corrupt");
   });
 });
 

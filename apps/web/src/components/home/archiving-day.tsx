@@ -3,7 +3,7 @@ import { useState } from "react"
 import { Button } from "@worktable/ui/components/button"
 import { Popover, PopoverContent } from "@worktable/ui/components/popover"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
-import type { ArchivingItem } from "@/components/home/home-cards"
+import type { ArchivingItem } from "@/lib/archiving"
 import { useLifetimeActions } from "@/hooks/use-document-organize"
 
 function ArchivingRow({ item }: { item: ArchivingItem }) {

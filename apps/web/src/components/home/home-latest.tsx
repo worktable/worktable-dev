@@ -1,11 +1,13 @@
 import { Link } from "@tanstack/react-router"
-import { ChevronDown } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 import type { ActivityActor, HomeRun } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
+import { MoreButton, Reveal } from "@/components/home/home-cards"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { shortWhen } from "@/lib/activity-format"
+import { leadDoc } from "@/lib/home"
+import { showTopOf } from "@/lib/motion"
 import { useActorName } from "@/lib/queries"
 
 /** A person's or agent's picture, at the size its place needs. */
@@ -29,19 +31,10 @@ export function ActorAvatar({
 }
 
 /** A short time that says the full one when pointed at. */
-export function When({
-  at,
-  className,
-  onClick,
-}: {
-  at: string
-  className?: string
-  onClick?: () => void
-}) {
+export function When({ at, className }: { at: string; className?: string }) {
   return (
     <time
       dateTime={at}
-      onClick={onClick}
       title={new Date(at).toLocaleString(undefined, {
         dateStyle: "medium",
         timeStyle: "short",
@@ -56,128 +49,128 @@ export function When({
   )
 }
 
-function RunRow({
+/** The mark on work that is new to the reader. */
+export function NewDot({ className }: { className?: string }) {
+  return (
+    <span
+      role="img"
+      aria-label="New"
+      className={cn("size-2 shrink-0 rounded-full bg-primary", className)}
+    />
+  )
+}
+
+/** One sitting: whose it was, the doc it was mostly about, and the rest. */
+export function RunRow({
   run,
   place,
-  className,
+  isNew = false,
 }: {
   run: HomeRun
-  /** Where the run happened: its Space on Home, its folder in a Space. */
-  place: ReactNode
-  className?: string
+  /** Where the run happened, unless the list already says. */
+  place?: ReactNode
+  /** Changed since the reader was last here. */
+  isNew?: boolean
 }) {
   const nameOf = useActorName()
   const [open, setOpen] = useState(false)
-  const link = useRef<HTMLAnchorElement>(null)
-  const [lead, ...rest] = run.docs
+  const row = useRef<HTMLLIElement>(null)
+  const lead = leadDoc(run)
   if (!lead) return null
+  const rest = run.docs.filter((doc) => doc !== lead)
   const others = rest.length + run.more
-  const more = others > 0 && (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={() => setOpen((value) => !value)}
-      className="relative inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-md text-[0.8125rem] text-muted-foreground tabular-nums outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground"
-    >
-      {others} More
-      <ChevronDown
-        className={cn("size-3 transition-transform", open && "rotate-180")}
-      />
-    </button>
-  )
   return (
-    <li className={className}>
-      {/* The title leads and the line under it stays quiet, with more room
-          between rows than inside one, so each row reads as one thing. */}
-      <div className="group relative grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-px rounded-xl px-2.5 py-3 transition-colors has-[a:focus-visible]:bg-surface-hover has-[a:hover]:bg-surface-hover">
-        <Link
-          ref={link}
-          to="/spaces/$spaceId/documents/$"
-          params={{ spaceId: run.spaceId, _splat: lead.path }}
-          className="absolute inset-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          aria-label={lead.title}
-        />
-        <ActorAvatar
-          actor={run.actor}
-          className="row-span-2 size-8 self-start text-xs @lg/page:self-center"
-        />
-        <span className="line-clamp-2 min-w-0 text-[0.9375rem] leading-6 font-medium text-foreground @lg/page:line-clamp-none @lg/page:truncate">
-          {lead.title}
+    <li ref={row} className="scroll-mt-14">
+      <Link
+        to="/spaces/$spaceId/documents/$"
+        params={{ spaceId: run.spaceId, _splat: lead.path }}
+        className="flex items-start gap-3.5 rounded-xl press-row px-2.5 py-2.5 outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <ActorAvatar actor={run.actor} className="mt-0.5 size-9 text-xs" />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
+            {lead.title}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground">
+            <span className="max-w-[70%] shrink-0 truncate">
+              {nameOf(run.actor)} {lead.created ? "created" : "edited"}
+            </span>
+            {place && (
+              <>
+                <span aria-hidden className="opacity-50">
+                  ·
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {place}
+                </span>
+              </>
+            )}
+          </span>
         </span>
-        {/* Over the link so it can say its full date; a click still opens. */}
-        <When
-          at={run.at}
-          onClick={() => link.current?.click()}
-          className="relative cursor-pointer self-start pt-1 @lg/page:row-span-2"
-        />
-        {/* On a phone the line runs under the time, so the place fits. */}
-        <div className="col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground @lg/page:col-span-1">
-          <span className="shrink-0">
-            {nameOf(run.actor)} {lead.created ? "created" : "edited"}
-          </span>
-          <span aria-hidden className="shrink-0 opacity-50">
-            ·
-          </span>
-          {place}
-          {more && (
-            <>
-              <span aria-hidden className="shrink-0 opacity-50">
-                ·
-              </span>
-              {more}
-            </>
-          )}
+        <span className="flex h-[1.35rem] shrink-0 items-center gap-2">
+          <When at={run.at} />
+          {isNew && <NewDot />}
+        </span>
+      </Link>
+      {others > 0 && (
+        <div className="pr-2.5 pb-2 pl-[3.75rem]">
+          <Reveal open={open} className="-mx-2.5">
+            <ul className="pb-2">
+              {rest.map((doc) => (
+                <li key={doc.path}>
+                  <Link
+                    to="/spaces/$spaceId/documents/$"
+                    params={{ spaceId: run.spaceId, _splat: doc.path }}
+                    className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg press-row px-2.5 text-sm text-foreground outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <DocumentFormatIcon
+                      formatId={doc.formatId}
+                      name={doc.path}
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                  </Link>
+                </li>
+              ))}
+              {run.more > 0 && (
+                <li className="px-2.5 py-1.5 text-[0.8125rem] text-muted-foreground">
+                  And {run.more} more
+                </li>
+              )}
+            </ul>
+          </Reveal>
+          <MoreButton
+            count={others}
+            open={open}
+            onToggle={() => {
+              if (open) showTopOf(row.current)
+              setOpen(!open)
+            }}
+          />
         </div>
-      </div>
-      {open && others > 0 && (
-        <ul className="pb-2 pl-[3.25rem]">
-          {rest.map((doc) => (
-            <li key={doc.path}>
-              <Link
-                to="/spaces/$spaceId/documents/$"
-                params={{ spaceId: run.spaceId, _splat: doc.path }}
-                className="group flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2 text-[0.8125rem] text-reading-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-              >
-                <DocumentFormatIcon
-                  formatId={doc.formatId}
-                  name={doc.path}
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                />
-                <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-                <When at={doc.at} />
-              </Link>
-            </li>
-          ))}
-          {run.more > 0 && (
-            <li className="flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground">
-              And {run.more} more
-            </li>
-          )}
-        </ul>
       )}
     </li>
   )
 }
 
-/**
- * The newest work, one row per sitting: who created or edited what, where,
- * and when. A phone shows the first four; Activity has the rest.
- */
+/** The newest work, one row per sitting: who created or edited what, where, and when. */
 export function LatestRuns({
   runs,
   place,
+  isNew,
 }: {
   runs: HomeRun[]
   place: (run: HomeRun) => ReactNode
+  isNew?: (run: HomeRun) => boolean
 }) {
   return (
     <ul className="-mx-2.5">
-      {runs.map((run, index) => (
+      {runs.map((run) => (
         <RunRow
           key={run.id}
           run={run}
           place={place(run)}
-          className={index >= 4 ? "hidden @lg/page:block" : undefined}
+          isNew={isNew?.(run)}
         />
       ))}
     </ul>
@@ -186,9 +179,12 @@ export function LatestRuns({
 
 export function LatestSkeleton() {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-5">
       {Array.from({ length: 4 }).map((_, index) => (
-        <div key={index} className="h-[3.875rem] animate-pulse rounded-xl bg-muted" />
+        <div key={index} className="flex items-center gap-3.5">
+          <div className="size-9 shrink-0 animate-pulse rounded-full bg-muted" />
+          <div className="h-10 flex-1 animate-pulse rounded-lg bg-muted" />
+        </div>
       ))}
     </div>
   )

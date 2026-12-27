@@ -5,24 +5,30 @@ import {
   Library as LibraryIcon,
   MessageSquareText,
 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { HelpIcon, TipCard } from "@/components/help/help"
 import type { PendingItem } from "@worktable/types"
 import { COMMENT_HASH_PREFIX } from "@worktable/types/constants"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { ThreadLink } from "@/components/home/activity-feed"
-import { Tip } from "@/components/home/home-cards"
+import {
+  MoreButton,
+  Reveal,
+  sectionHeading,
+  Tip,
+} from "@/components/home/home-cards"
 import { ActorAvatar } from "@/components/home/home-latest"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
+import { leave, showTopOf } from "@/lib/motion"
 import { useActorName, useSpaces, useWorkspace } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
 import { openSettings } from "@/lib/settings-open"
 
-const rowClass =
-  "group flex h-10 min-w-0 items-center gap-3 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent"
+const itemClass =
+  "group/row relative flex items-center transition-colors hover:bg-surface-hover"
 
 // ── Pending ────────────────────────────────────────────────
 
@@ -50,9 +56,10 @@ function PendingRow({
   item: PendingItem
   spaceName?: string
   /** Lets the item go without answering it. */
-  onDone: (id: string) => void
+  onDone: (id: string, row: HTMLElement | null) => Promise<void>
 }) {
   const nameOf = useActorName()
+  const [leaving, setLeaving] = useState(false)
   const { data: workspace } = useWorkspace()
   // Requests, comments and agents asking to join say who.
   const from = "from" in item ? item.from : null
@@ -62,12 +69,12 @@ function PendingRow({
     item.kind === "agentJoinRequest"
       ? item.agentName
       : item.kind === "threadRequest" || item.kind === "deliveryFailed"
-      ? item.threadTitle
-      : item.kind === "visitorCommentsPaused"
-        ? item.linkLabel || "Untitled link"
-        : item.kind === "skillProposal"
-          ? (item.skillTitle ?? item.skillName)
-          : (item.docTitle ?? item.docPath)
+        ? item.threadTitle
+        : item.kind === "visitorCommentsPaused"
+          ? item.linkLabel || "Untitled link"
+          : item.kind === "skillProposal"
+            ? (item.skillTitle ?? item.skillName)
+            : (item.docTitle ?? item.docPath)
   const detail =
     item.kind === "visitorComments"
       ? item.linkLabel || "Untitled link"
@@ -83,18 +90,20 @@ function PendingRow({
     item.kind === "agentJoinRequest"
       ? "asked to add this agent"
       : item.kind === "threadRequest"
-      ? item.guestReviews ? "needs review" : "asked you"
-      : item.kind === "commentRequest"
-        ? "commented"
-        : item.kind === "deliveryFailed"
-          ? item.unconfirmed
-            ? `No reply from ${item.agentName}`
-            : `Not delivered to ${item.agentName}`
-          : item.kind === "visitorCommentsPaused"
-            ? "Comments paused"
-            : item.kind === "skillProposal"
-              ? `${item.agentName} ${PROPOSED[item.change]}`
-              : `${item.count} visitor comment${item.count === 1 ? "" : "s"}`
+        ? item.guestReviews
+          ? "needs review"
+          : "asked you"
+        : item.kind === "commentRequest"
+          ? "commented"
+          : item.kind === "deliveryFailed"
+            ? item.unconfirmed
+              ? `No reply from ${item.agentName}`
+              : `Not delivered to ${item.agentName}`
+            : item.kind === "visitorCommentsPaused"
+              ? "Comments paused"
+              : item.kind === "skillProposal"
+                ? `${item.agentName} ${PROPOSED[item.change]}`
+                : `${item.count} visitor comment${item.count === 1 ? "" : "s"}`
   const Icon =
     item.kind === "deliveryFailed"
       ? CircleAlert
@@ -106,48 +115,34 @@ function PendingRow({
   const canMarkDone =
     (item.kind === "threadRequest" && !item.guestReviews) ||
     item.kind === "commentRequest"
-  const className = cn(
-    "group grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-px rounded-xl px-2.5 py-3 transition-colors hover:bg-surface-hover",
-    // Where nothing hovers, Done always shows, so the row keeps room for it.
-    canMarkDone && "[@media(hover:none)]:pr-12"
-  )
+  const className =
+    "flex min-w-0 flex-1 press-row items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   const children = (
     <>
       {from ? (
-        <ActorAvatar
-          actor={from}
-          className="row-span-2 size-8 self-start text-xs @lg/page:self-center"
-        />
+        <ActorAvatar actor={from} className="size-9 shrink-0 text-xs" />
       ) : (
         <span
           className={cn(
-            "row-span-2 flex size-8 items-center justify-center self-start rounded-full bg-surface-tint @lg/page:self-center",
+            "flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-tint",
             item.kind === "deliveryFailed"
               ? "text-destructive"
               : "text-muted-foreground"
           )}
         >
-          <Icon className="size-3.5" />
+          <Icon className="size-4" />
         </span>
       )}
-      <span className="line-clamp-2 min-w-0 text-[0.9375rem] leading-6 font-medium text-foreground @lg/page:line-clamp-none @lg/page:truncate">
-        {title}
-      </span>
-      <span className="shrink-0 self-start pt-1 text-xs text-muted-foreground tabular-nums transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0 @lg/page:row-span-2">
-        {shortWhen(item.at)}
-      </span>
-      <span className="col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground @lg/page:col-span-1">
-        <span className="shrink-0">
-          {from ? `${nameOf(from)} ${what}` : what}
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
+          {title}
         </span>
-        {detail && (
-          <>
-            <span aria-hidden className="shrink-0 opacity-50">
-              ·
-            </span>
-            <span className="min-w-0 truncate">{detail}</span>
-          </>
-        )}
+        <span className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-5 text-muted-foreground">
+          {[from ? `${nameOf(from)} ${what}` : what, detail, shortWhen(item.at)]
+            .filter(Boolean)
+            // The dot stays with what is before it when the line breaks.
+            .join("\u00a0· ")}
+        </span>
       </span>
     </>
   )
@@ -157,7 +152,7 @@ function PendingRow({
       <button
         type="button"
         onClick={() => openSettings("agents", item.agentId)}
-        className={cn(className, "w-full text-left")}
+        className={cn(className, "cursor-pointer text-left")}
       >
         {children}
       </button>
@@ -200,38 +195,93 @@ function PendingRow({
     )
   if (!canMarkDone) return link
   return (
-    <div className="group/row relative rounded-xl transition-colors hover:bg-surface-hover">
+    <>
       {link}
-      {/* Shown on hover where a pointer can hover, and always elsewhere. */}
-      <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 transition-opacity group-hover/row:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:hover)]:opacity-0">
+      {/* Beside the row where nothing hovers; over its end, on hover, where
+          a pointer can. */}
+      <span className="mr-3.5 flex shrink-0 transition-opacity [@media(hover:hover)]:absolute [@media(hover:hover)]:right-3 [@media(hover:hover)]:bottom-3 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:has-[:focus-visible]:opacity-100">
         <Tip label="Done">
           <button
             type="button"
             aria-label="Done"
-            onClick={() => onDone(item.id)}
+            aria-disabled={leaving}
+            onClick={(event) => {
+              if (leaving) return
+              setLeaving(true)
+              void onDone(item.id, event.currentTarget.closest("li")).finally(
+                () => setLeaving(false)
+              )
+            }}
             // The pad around it makes a finger's target of 44px, so a near
             // miss does not open the row.
-            className="relative flex size-7 cursor-pointer items-center justify-center rounded-md border border-card-border bg-card text-muted-foreground outline-none before:absolute before:-inset-[9px] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "relative flex size-9 press-tile cursor-pointer items-center justify-center rounded-[10px] border outline-none before:absolute before:-inset-1 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:size-8",
+              leaving
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-card-border bg-card text-muted-foreground hover:text-foreground"
+            )}
           >
-            <Check className="size-3.5" />
+            <Check className="size-4" />
           </button>
         </Tip>
       </span>
-    </div>
+    </>
   )
 }
 
 const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1)
 
+const noChange = () => () => {}
+
+/**
+ * How tall Pending stood last time, here or in one Space. It loads on its
+ * own and leads the page, so a cold load holds its place instead of moving
+ * everything under it when it arrives.
+ */
+function usePendingHeight(spaceId?: string) {
+  const key = `worktable-pending-height${spaceId ? `-${spaceId}` : ""}`
+  const read = () => {
+    try {
+      return Number(localStorage.getItem(key)) || 0
+    } catch {
+      return 0
+    }
+  }
+  const height = useSyncExternalStore(noChange, read, () => 0)
+  const remember = (next: number) => {
+    try {
+      if (next > 0) localStorage.setItem(key, String(next))
+      else localStorage.removeItem(key)
+    } catch {
+      // The page still loads; it only moves once when Pending arrives.
+    }
+  }
+  return [height, remember] as const
+}
+
 /** Shown when something is waiting on the reader, or when that is unknown. */
-export function PendingSection({ spaceId }: { spaceId?: string }) {
+export function PendingSection({
+  spaceId,
+  className,
+}: {
+  spaceId?: string
+  className?: string
+}) {
   const pending = usePending(spaceId)
   const markDone = useMarkPendingDone(spaceId)
-  const done = (id: string) =>
-    markDone.mutate(id, {
-      onError: () => toast.error("Couldn’t save. Try again."),
-    })
+  const done = async (id: string, row: HTMLElement | null) => {
+    // The last one takes the section with it.
+    const last = items.length === 1 && !gettingStarted
+    const back = await leave(last ? section.current : row)
+    try {
+      await markDone.mutateAsync(id)
+    } catch {
+      toast.error("Couldn’t save. Try again.")
+    } finally {
+      back()
+    }
+  }
   const { data: spaces } = useSpaces()
   const [showAll, setShowAll] = useState(false)
   const names = new Map((spaces ?? []).map((space) => [space.id, space.name]))
@@ -240,15 +290,58 @@ export function PendingSection({ spaceId }: { spaceId?: string }) {
   // Home points to Getting Started until the person is done or unpins it.
   const shortcut = useGettingStartedShortcut(spaces)
   const gettingStarted = !spaceId && shortcut?.progress.next ? shortcut : null
+  const section = useRef<HTMLElement>(null)
+  const [expectedHeight, rememberHeight] = usePendingHeight(spaceId)
+  const loaded = pending.data !== undefined
+  useEffect(() => {
+    if (loaded && !showAll) rememberHeight(section.current?.offsetHeight ?? 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its key only
+  }, [loaded, showAll, items.length, Boolean(gettingStarted), spaceId])
+  if (pending.isPending && expectedHeight > 0) {
+    return (
+      <section
+        aria-hidden
+        className={cn("flex min-w-0 flex-col", className)}
+        style={{ height: expectedHeight }}
+      >
+        <h2 className={cn(sectionHeading, "mb-2.5")}>Pending</h2>
+        <div className="flex-1 animate-pulse rounded-2xl bg-muted" />
+      </section>
+    )
+  }
   if (items.length === 0 && !failed && !gettingStarted) return null
-  const shown = showAll ? items : items.slice(0, PENDING_ROWS)
+  const extra = items.length - PENDING_ROWS
+  const lastShown = gettingStarted
+    ? -1
+    : showAll || extra <= 0
+      ? items.length - 1
+      : PENDING_ROWS - 1
+  const row = (item: PendingItem, index: number) => (
+    <li
+      key={item.id}
+      className={cn(
+        itemClass,
+        index === 0 && "rounded-t-2xl",
+        index === lastShown && "rounded-b-2xl"
+      )}
+    >
+      <PendingRow
+        item={item}
+        onDone={done}
+        spaceName={
+          spaceId || !item.spaceId ? undefined : names.get(item.spaceId)
+        }
+      />
+    </li>
+  )
   return (
-    <section aria-labelledby="pending-heading" className="min-w-0">
+    <section
+      ref={section}
+      aria-labelledby="pending-heading"
+      className={cn("min-w-0 scroll-mt-14", className)}
+    >
       <div className="mb-2.5 flex items-center gap-1.5">
-        <h2
-          id="pending-heading"
-          className="text-sm font-semibold text-foreground"
-        >
+        <h2 id="pending-heading" className={sectionHeading}>
           Pending
         </h2>
         <HelpIcon entry="pending" label="About Pending" />
@@ -273,47 +366,67 @@ export function PendingSection({ spaceId }: { spaceId?: string }) {
           </button>
         </p>
       ) : (
-        <div className="-mx-2.5">
-          {shown.map((item) => (
-            <PendingRow
-              key={item.id}
-              item={item}
-              onDone={done}
-              spaceName={
-                spaceId || !item.spaceId ? undefined : names.get(item.spaceId)
-              }
+        <>
+          <div className="divide-y divide-border/70 rounded-2xl card-surface">
+            {items.length > 0 && (
+              <ul className="divide-y divide-border/70">
+                {items.slice(0, PENDING_ROWS).map(row)}
+              </ul>
+            )}
+            {extra > 0 && (
+              <Reveal open={showAll}>
+                <ul className="divide-y divide-border/70">
+                  {items
+                    .slice(PENDING_ROWS)
+                    .map((item, index) => row(item, index + PENDING_ROWS))}
+                </ul>
+              </Reveal>
+            )}
+            {gettingStarted && (
+              <div
+                className={cn(
+                  itemClass,
+                  "rounded-b-2xl",
+                  items.length === 0 && "rounded-t-2xl"
+                )}
+              >
+                <Link
+                  to="/spaces/$spaceId"
+                  params={{ spaceId: gettingStarted.space.id }}
+                  className="flex min-w-0 flex-1 items-center gap-3.5 rounded-[inherit] press-row p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center">
+                    <ProgressRing
+                      done={gettingStarted.progress.done}
+                      total={gettingStarted.progress.total}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
+                      {gettingStarted.space.name}
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-5 text-muted-foreground">
+                      {gettingStarted.progress.done} of{" "}
+                      {gettingStarted.progress.total} · Next:{" "}
+                      {lowerFirst(gettingStarted.progress.next?.title ?? "")}
+                    </span>
+                  </span>
+                </Link>
+              </div>
+            )}
+          </div>
+          {extra > 0 && (
+            <MoreButton
+              count={extra}
+              open={showAll}
+              onToggle={() => {
+                if (showAll) showTopOf(section.current)
+                setShowAll(!showAll)
+              }}
+              className="mt-2.5"
             />
-          ))}
-          {items.length > shown.length && (
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="ml-[3.5rem] flex h-8 items-center text-[0.8125rem] text-muted-foreground hover:text-foreground"
-            >
-              {items.length - shown.length} More
-            </button>
           )}
-          {gettingStarted && (
-            <Link
-              to="/spaces/$spaceId"
-              params={{ spaceId: gettingStarted.space.id }}
-              className={rowClass}
-            >
-              <ProgressRing
-                done={gettingStarted.progress.done}
-                total={gettingStarted.progress.total}
-              />
-              <span className="shrink-0 font-medium text-foreground">
-                {gettingStarted.space.name}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {gettingStarted.progress.done} of{" "}
-                {gettingStarted.progress.total} · Next:{" "}
-                {lowerFirst(gettingStarted.progress.next?.title ?? "")}
-              </span>
-            </Link>
-          )}
-        </div>
+        </>
       )}
     </section>
   )

@@ -230,7 +230,7 @@ export function ThreadList({
   )
 }
 
-function ThreadListSkeleton() {
+export function ThreadListSkeleton() {
   return (
     <div className="flex flex-col gap-2 px-2" aria-label="Loading threads">
       {Array.from({ length: 5 }).map((_, index) => (
@@ -391,7 +391,7 @@ function threadLinkElement(target: ThreadLinkTarget, active: boolean) {
 }
 
 // Memoized: the view re-renders on every keystroke in the composer.
-const ThreadListRow = memo(function ThreadListRow({
+export const ThreadListRow = memo(function ThreadListRow({
   thread,
   active,
   location,

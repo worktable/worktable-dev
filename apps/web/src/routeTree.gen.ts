@@ -15,6 +15,7 @@ import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RecentRouteImport } from './routes/recent'
 import { Route as LibrarySplatRouteImport } from './routes/library/$'
+import { Route as SpacesIndexRouteImport } from './routes/spaces/index'
 import { Route as SpacesSpaceIdRouteImport } from './routes/spaces/$spaceId'
 import { Route as ThreadsSplatRouteImport } from './routes/threads/$'
 import { Route as SpacesSpaceIdDocsSplatRouteImport } from './routes/spaces/$spaceId/docs/$'
@@ -53,6 +54,11 @@ const RecentRoute = RecentRouteImport.update({
 const LibrarySplatRoute = LibrarySplatRouteImport.update({
   id: '/library/$',
   path: '/library/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SpacesIndexRoute = SpacesIndexRouteImport.update({
+  id: '/spaces/',
+  path: '/spaces/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SpacesSpaceIdRoute = SpacesSpaceIdRouteImport.update({
@@ -116,6 +122,7 @@ export interface FileRoutesByFullPath {
   '/library/$': typeof LibrarySplatRoute
   '/spaces/$spaceId': typeof SpacesSpaceIdRouteWithChildren
   '/threads/$': typeof ThreadsSplatRoute
+  '/spaces/': typeof SpacesIndexRoute
   '/spaces/$spaceId/docs/$': typeof SpacesSpaceIdDocsSplatRoute
   '/spaces/$spaceId/documents/$': typeof SpacesSpaceIdDocumentsSplatRoute
   '/spaces/$spaceId/folders/$': typeof SpacesSpaceIdFoldersSplatRoute
@@ -133,6 +140,7 @@ export interface FileRoutesByTo {
   '/library/$': typeof LibrarySplatRoute
   '/spaces/$spaceId': typeof SpacesSpaceIdRouteWithChildren
   '/threads/$': typeof ThreadsSplatRoute
+  '/spaces': typeof SpacesIndexRoute
   '/spaces/$spaceId/docs/$': typeof SpacesSpaceIdDocsSplatRoute
   '/spaces/$spaceId/documents/$': typeof SpacesSpaceIdDocumentsSplatRoute
   '/spaces/$spaceId/folders/$': typeof SpacesSpaceIdFoldersSplatRoute
@@ -151,6 +159,7 @@ export interface FileRoutesById {
   '/library/$': typeof LibrarySplatRoute
   '/spaces/$spaceId': typeof SpacesSpaceIdRouteWithChildren
   '/threads/$': typeof ThreadsSplatRoute
+  '/spaces/': typeof SpacesIndexRoute
   '/spaces/$spaceId/docs/$': typeof SpacesSpaceIdDocsSplatRoute
   '/spaces/$spaceId/documents/$': typeof SpacesSpaceIdDocumentsSplatRoute
   '/spaces/$spaceId/folders/$': typeof SpacesSpaceIdFoldersSplatRoute
@@ -170,6 +179,7 @@ export interface FileRouteTypes {
     | '/library/$'
     | '/spaces/$spaceId'
     | '/threads/$'
+    | '/spaces/'
     | '/spaces/$spaceId/docs/$'
     | '/spaces/$spaceId/documents/$'
     | '/spaces/$spaceId/folders/$'
@@ -187,6 +197,7 @@ export interface FileRouteTypes {
     | '/library/$'
     | '/spaces/$spaceId'
     | '/threads/$'
+    | '/spaces'
     | '/spaces/$spaceId/docs/$'
     | '/spaces/$spaceId/documents/$'
     | '/spaces/$spaceId/folders/$'
@@ -204,6 +215,7 @@ export interface FileRouteTypes {
     | '/library/$'
     | '/spaces/$spaceId'
     | '/threads/$'
+    | '/spaces/'
     | '/spaces/$spaceId/docs/$'
     | '/spaces/$spaceId/documents/$'
     | '/spaces/$spaceId/folders/$'
@@ -222,6 +234,7 @@ export interface RootRouteChildren {
   LibrarySplatRoute: typeof LibrarySplatRoute
   SpacesSpaceIdRoute: typeof SpacesSpaceIdRouteWithChildren
   ThreadsSplatRoute: typeof ThreadsSplatRoute
+  SpacesIndexRoute: typeof SpacesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -266,6 +279,13 @@ declare module '@tanstack/react-router' {
       path: '/library/$'
       fullPath: '/library/$'
       preLoaderRoute: typeof LibrarySplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/spaces/': {
+      id: '/spaces/'
+      path: '/spaces'
+      fullPath: '/spaces/'
+      preLoaderRoute: typeof SpacesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/spaces/$spaceId': {
@@ -368,6 +388,7 @@ const rootRouteChildren: RootRouteChildren = {
   LibrarySplatRoute: LibrarySplatRoute,
   SpacesSpaceIdRoute: SpacesSpaceIdRouteWithChildren,
   ThreadsSplatRoute: ThreadsSplatRoute,
+  SpacesIndexRoute: SpacesIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

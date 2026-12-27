@@ -12,6 +12,7 @@ import {
   FolderOpen,
   History,
   House,
+  LayoutGrid,
   Library as LibraryIcon,
   MessageCircle,
   MessageSquareText,
@@ -515,6 +516,8 @@ function CrumbIcon({
   const RoleIcon: LucideIcon =
     crumb.role === "home"
       ? House
+      : crumb.role === "spaces"
+        ? LayoutGrid
       : crumb.role === "activity"
         ? History
         : crumb.role === "recent"

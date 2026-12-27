@@ -16,7 +16,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
-import { useNavigate } from "@tanstack/react-router"
+import { useLocation, useNavigate } from "@tanstack/react-router"
 import {
   Share2Icon,
   ListChecksIcon,
@@ -174,7 +174,9 @@ type ThreadDraftIntent = Pick<
 
 export function ThreadsView({ ...props }: ThreadsViewProps) {
   const workspaceQuery = useWorkspace()
-  const [mobileNewOpen, setMobileNewOpen] = useState(false)
+  // A link that asks for a new thread opens on it, not on the list.
+  const asksForNew = useLocation({ select: (at) => at.state.newThread === true })
+  const [mobileNewOpen, setMobileNewOpen] = useState(asksForNew)
 
   if (!workspaceQuery.data) {
     return (

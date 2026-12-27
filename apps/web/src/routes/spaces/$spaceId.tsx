@@ -15,6 +15,7 @@ import { restoreSpace } from "@/lib/api"
 import { homeFeedQueryOptions } from "@/lib/home"
 import { spaceQueryOptions, useSpace, useSpaces } from "@/lib/queries"
 import { RelativeTime } from "@/lib/time"
+import { spaceTab } from "@/lib/space-tab"
 import { useSpaceSubscription } from "@/lib/ws"
 import { gettingStartedSpace } from "@/lib/setup"
 import {
@@ -41,6 +42,7 @@ const GettingStartedHome = lazy(() =>
 
 export const Route = createFileRoute("/spaces/$spaceId")({
   ssr: false,
+  validateSearch: (search: Record<string, unknown>) => spaceTab(search["tab"]),
   // Warm space details without delaying SPA-shell hydration. For Space Home,
   // also its page's code and its Latest feed, which its content waits for, so
   // a hover has them in before the click; its other document and collection
@@ -191,7 +193,7 @@ function SpaceDetailPage() {
                 inert={listBeside === null}
               >
                 {shownList !== null && lists && (
-                  <lists.FolderList spaceId={spaceId} folder={shownList} variant="column" />
+                  <lists.FolderList spaceId={spaceId} folder={shownList} />
                 )}
               </div>
             )}
@@ -224,7 +226,7 @@ function SpaceDetailPage() {
       ) : (
         <Suspense fallback={null}>
           <SpaceOverview
-            // A folder filter belongs to one Space; start each Space unfiltered.
+            // What someone looks for belongs to one Space.
             key={spaceId}
             spaceId={spaceId}
             space={space}

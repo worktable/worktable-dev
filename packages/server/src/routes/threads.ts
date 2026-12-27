@@ -66,8 +66,13 @@ import { denyPlayback, servePlayback } from "../media-playback.ts"
 import { contentHashOf, pinnedFileStream } from "../file-revision.ts"
 import { ThreadError, readThread, threadsDir } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
-import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
+import {
+  participantKey,
+  resolveParticipant,
+  ThreadParticipantError,
+} from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
+import { alertsPhoneOf, noteThreadRead } from "../thread-alerts.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
@@ -597,6 +602,12 @@ threadsRouter.put("/:threadId/place", async (c) => {
     )
   }
   try {
+    noteThreadRead(
+      participantKey(c.get("identity")),
+      routeLocation(c),
+      c.req.param("threadId"),
+      parsed.data.sequence
+    )
     await markThreadPlace(c.get("identity"), {
       location: routeLocation(c),
       threadId: c.req.param("threadId"),
@@ -666,7 +677,8 @@ threadsRouter.get("/:threadId", async (c) => {
     })
     // What a person opens in the app, they have seen: replies to them on
     // this page wait no more. Agents' reads count through their tools.
-    if (writtenInAppByPerson(c.get("identity"))) {
+    const person = writtenInAppByPerson(c.get("identity"))
+    if (person) {
       await settleRepliesSeen(c.get("identity"), {
         kind: "thread",
         threadId: read.thread.id,
@@ -677,6 +689,7 @@ threadsRouter.get("/:threadId", async (c) => {
       ...read,
       canRename: canManageThreads(c),
       ...((await hasInvitations(c, read.thread.id)) ? { hasGuests: true } : {}),
+      ...(person && alertsPhoneOf(c.get("identity")) ? { tellRead: true } : {}),
     })
   } catch (error) {
     return errorResponse(c, error)

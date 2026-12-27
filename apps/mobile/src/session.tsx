@@ -101,7 +101,7 @@ export function usePlace(
   )?.sequence
   const due =
     shown &&
-    !!read?.places &&
+    !!(read?.places || read?.tellRead) &&
     newest !== undefined &&
     !read.hasNewer &&
     (place ?? 0) < newest
@@ -292,6 +292,11 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
   else if (type === "visitor_comments_changed") refresh(cache, "pending")
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return
   if (!threadId) {
+    // Something changed for every thread, the ones read before included.
+    if (type === "thread_update")
+      for (const { queryKey } of cache.getQueryCache().getAll())
+        if (threadRoute.test(String(queryKey[0])))
+          void cache.invalidateQueries({ queryKey, exact: true })
     if (type !== "thread_places") refresh(cache, ...threadLists, "pending")
     return
   }

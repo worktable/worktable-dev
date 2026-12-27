@@ -13,4 +13,7 @@ android {
 dependencies {
   implementation 'com.facebook.react:react-android'
   implementation("com.squareup.okhttp3:okhttp:4.9.2")
+  // Registers with Play services under the Worktable's own key, and decrypts what it sends.
+  implementation("org.unifiedpush.android:connector:3.3.6")
+  implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
 }

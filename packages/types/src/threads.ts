@@ -1112,6 +1112,11 @@ export interface ThreadReadResult {
    * look, with read places, typing and failures, only when this is present.
    */
   places?: ThreadPlace[]
+  /**
+   * The person gets notifications on a phone, so the open thread says how far
+   * they have read, also without the chat look: the phone then clears its own.
+   */
+  tellRead?: boolean
   /** Who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
   /**

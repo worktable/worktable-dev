@@ -1,18 +1,26 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- Keeps the daily check through a restart of the phone. -->
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
   <application>
-    <service android:name="dev.worktable.device.ThreadAlerts" android:exported="false"
-        android:stopWithTask="false" android:foregroundServiceType="remoteMessaging"/>
-    <receiver android:name="dev.worktable.device.ResumeAlerts" android:exported="false">
+    <service android:name="dev.worktable.device.ThreadPush" android:exported="false">
       <intent-filter>
-        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="org.unifiedpush.android.connector.PUSH_EVENT"/>
+      </intent-filter>
+    </service>
+    <service android:name="dev.worktable.device.CheckAlerts" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <receiver android:name="dev.worktable.device.AppUpdated" android:exported="false">
+      <intent-filter>
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
       </intent-filter>
     </receiver>
+    <!-- The connector can also work through another app. This one never does, so no other app may reach it. -->
+    <receiver android:name="org.unifiedpush.android.connector.internal.MessagingReceiverImpl"
+        android:exported="false" tools:replace="android:exported"/>
+    <service android:name="org.unifiedpush.android.connector.internal.RaiseToForegroundService" tools:node="remove"/>
+    <activity android:name="org.unifiedpush.android.connector.internal.LinkActivity" tools:node="remove"/>
     <activity android:name="dev.worktable.device.SaveShareActivity"
         android:exported="true" android:excludeFromRecents="true"
         android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"

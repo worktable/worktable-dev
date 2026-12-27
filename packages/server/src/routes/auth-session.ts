@@ -5,6 +5,8 @@ import { authRequired } from "../auth.ts";
 import { isHosted } from "../hosted.ts";
 import { noteTeamSessionsChanged, teamsEnabled } from "../team-database.ts";
 import { verifyTeamSession } from "../team-session.ts";
+import { letGoOfEndedPhones } from "../thread-alerts.ts";
+import { forgetThisPhone } from "./push.ts";
 import {
   clearSessionCookie,
   hasOwnerPassword,
@@ -90,7 +92,8 @@ authSessionRouter.post("/login", async (c) => {
 });
 
 // POST /auth/logout — clear the session cookie on this device.
-authSessionRouter.post("/logout", (c) => {
+authSessionRouter.post("/logout", async (c) => {
+  await forgetThisPhone(c);
   clearSessionCookie(c);
   return c.json({ ok: true });
 });
@@ -149,6 +152,7 @@ authSessionRouter.post("/password", async (c) => {
     return c.json({ error: "Current password is incorrect" }, 401);
   }
   await setOwnerPassword(password);
+  letGoOfEndedPhones();
   // Re-issue so the active device keeps a valid cookie under the same secret.
   await issueSessionCookie(c);
   return c.json({ ok: true });
@@ -161,6 +165,7 @@ authSessionRouter.post("/logout-everywhere", async (c) => {
     return c.json({ error: "Unauthorized" }, 401);
   }
   await rotateSessionSecret();
+  letGoOfEndedPhones();
   // Open sockets were authorized by the old secret; recheck them now.
   noteTeamSessionsChanged();
   clearSessionCookie(c);

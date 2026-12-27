@@ -51,12 +51,16 @@ keys outside the checkout.
   its own header hidden.
 - **Sending.** A message goes into an outbox on the phone first and is sent
   when the server can be reached, once, even after a restart.
-- **Notifications.** Android keeps its own connection to the Worktable, shown
-  as a quiet notification, and picks it up again after a restart. It alerts for
-  a message that asks, names or answers the person signed in, or is to everyone
-  in a thread they're in, never for one between others. There is no
-  push service, so Android can delay a notification in deep sleep. iOS has
-  no notifications yet.
+- **Notifications.** The person's own Worktable sends them as standard Web Push
+  through Google, encrypted for this phone, with no relay and no Firebase
+  project. The app is closed until one arrives. The server decides what is for
+  whom (`packages/server/src/thread-alerts.ts`): a message that asks, names or
+  answers the person, or is to everyone in a thread they're in, never one
+  between others. It also clears a notification once its thread is read
+  elsewhere. On the phone, `ThreadAlerts.kt` registers, checks once a day that
+  the server can still reach it, and shows what arrives. This needs a server
+  with `/api/push` and a phone with Google Play services. iOS has no
+  notifications yet.
 - **Private Notes** stay on the phone and never reach a Worktable. Uninstalling
   the app deletes them.
 

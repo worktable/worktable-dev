@@ -68,11 +68,25 @@ function flush() {
 
 const TOAST = "held-send"
 
+let leaving = false
+
+/** Leaving the page sends what waits. */
+function sendOnLeaving() {
+  if (leaving) return
+  leaving = true
+  window.addEventListener("pagehide", flush)
+  // A phone may end a page it put away without telling it.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flush()
+  })
+}
+
 /**
  * One tap answers, so it waits a moment for Undo before it is sent. Only the
  * latest waits: the next one sends it, and so does leaving the page.
  */
 export function holdSend(held: HeldSend) {
+  sendOnLeaving()
   flush()
   change((next) => held.closes.forEach((key) => next.add(key)))
   waiting = { held, timer: setTimeout(flush, HOLD_MS) }
@@ -91,13 +105,5 @@ export function holdSend(held: HeldSend) {
         held.undone?.()
       },
     },
-  })
-}
-
-if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", flush)
-  // A phone may end a page it put away without telling it.
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flush()
   })
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import type { ThreadQuestionLink } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
-import { noteHint } from "@/lib/inbox-words"
+import { noteHint } from "@/lib/question-words"
 import type { Questions } from "@/lib/questions"
 
 /** How long a chosen answer shows as chosen before the card moves on. */

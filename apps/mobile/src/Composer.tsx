@@ -68,7 +68,7 @@ import { Queued } from "./Queued"
 import { FilePreview } from "./FilePreview"
 import { answersInWords, takeWords } from "./Docked"
 import type { Questions } from "./questions"
-import { answerPlaceholder } from "../../web/src/lib/inbox-words"
+import { answerPlaceholder } from "../../web/src/lib/question-words"
 import { useSearch, type Hit } from "./search"
 
 type Intent =

@@ -645,7 +645,7 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
     val now = SystemClock.uptimeMillis()
     val opening = hiddenByKeyboard() > covered
     covered = hiddenByKeyboard()
-    if (opening && kept && showBy > 0) showBy = now + 500
+    if (opening && kept) showBy = now + 500
     if (showBy < now) return
     val end = finish?.let { foot(it, true) } ?: return
     val top = end.first.y - end.second - 12 * dp - hiddenByKeyboard()

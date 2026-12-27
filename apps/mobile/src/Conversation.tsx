@@ -324,6 +324,15 @@ export function ConversationView({
   const follow = useFollow(nav)
   const editJob = useEditJob()
   const list = useRef<FlatList<Row>>(null)
+  const hidden = useRef(0)
+  /** Puts a message halfway up what the keyboard leaves in sight. */
+  const jump = (index: number, animated: boolean) =>
+    list.current?.scrollToIndex({
+      index,
+      animated,
+      viewPosition: 0.55,
+      viewOffset: -0.55 * hidden.current,
+    })
   const sending = useRef(0)
   const [startedWith] = useState(
     () => jobs.find((job) => job.key === t.job)?.to?.name
@@ -499,11 +508,7 @@ export function ConversationView({
     if (target === askingId) return mark(target)
     if (index >= 0) {
       const timer = setTimeout(() => {
-        list.current?.scrollToIndex({
-          index,
-          animated: false,
-          viewPosition: 0.55,
-        })
+        jump(index, false)
         mark(target)
       }, 100)
       return () => clearTimeout(timer)
@@ -834,6 +839,7 @@ export function ConversationView({
       {heading}
       <View style={[s.fill, { backgroundColor: c.chat }]}>
         <KeyboardRoom
+          hidden={hidden}
           list={
             !rows.length && !questions ? (
               <Opening />
@@ -1210,14 +1216,7 @@ export function ConversationView({
                 const index = rows.findIndex(
                   (row) => row.message?.id === chosen.id
                 )
-                if (index >= 0)
-                  requestAnimationFrame(() =>
-                    list.current?.scrollToIndex({
-                      index,
-                      viewPosition: 0.55,
-                      animated: true,
-                    })
-                  )
+                if (index >= 0) requestAnimationFrame(() => jump(index, true))
               }}
             />
           )}

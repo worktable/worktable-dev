@@ -4,6 +4,7 @@ import {
   useState,
   type ComponentType,
   type ReactNode,
+  type RefObject,
 } from "react"
 import { Platform, View, type ViewProps } from "react-native"
 import { requireNativeView } from "expo"
@@ -27,9 +28,12 @@ export const useRoom = () => useContext(Room)
 export function KeyboardRoom({
   list,
   bar,
+  hidden,
 }: {
   list: ReactNode
   bar: ReactNode
+  /** Kept at how much of the top of `list` the keyboard has pushed out of sight. */
+  hidden?: RefObject<number>
 }) {
   const [height, measure] = useState(0)
   // Where the native view has already put them, so that touches find them there.
@@ -42,7 +46,10 @@ export function KeyboardRoom({
       >
         <NativeRoom
           style={layout.fill}
-          onMove={({ nativeEvent: { list, bar } }) => move({ list, bar })}
+          onMove={({ nativeEvent: { list, bar } }) => {
+            if (hidden) hidden.current = list
+            move({ list, bar })
+          }}
         >
           <View
             collapsable={false}

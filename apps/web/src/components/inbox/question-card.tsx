@@ -66,7 +66,13 @@ export function QuestionCard({
   return (
     <div className="flex flex-1 flex-col">
       {set.questions.length > 1 && (
-        <div className={cn("flex items-center gap-1.5", !compact && "mt-5")}>
+        <div
+          className={cn(
+            "flex items-center gap-1.5",
+            // Clear of the button that folds it.
+            compact ? "pr-8" : "mt-5"
+          )}
+        >
           {set.questions.map((_, index) => (
             <button
               key={index}

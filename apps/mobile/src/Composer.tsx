@@ -59,6 +59,7 @@ import {
   answering,
   empty,
   mentionAt,
+  tooLong,
   type Attachment,
   type Draft,
 } from "./message"
@@ -193,7 +194,7 @@ export function Composer({
   function send(hold = false) {
     const { draft } = store.snapshot()
     if (!ready || (hold && !canHold)) return
-    if (draft.text.length > 100000)
+    if (tooLong(draft))
       return store.set({ error: "Shorten your message before sending." })
     if (draft.ask && !asked)
       return store.set({ error: "Choose who should reply again." })

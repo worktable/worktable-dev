@@ -65,11 +65,20 @@ export function messageBody(d: Draft) {
     .filter(Boolean)
     .join("\n\n")
 }
+const MAX_BODY = 100000
+/** Whether the message would be refused, counting links files get only later. */
+export function tooLong(d: Draft) {
+  const files = d.files.map((f) => ({
+    ...f,
+    file: f.file ?? { id: "att_" + "0".repeat(32), size: 1e9, name: f.name },
+  }))
+  return messageBody({ ...d, files }).length > MAX_BODY
+}
 // What a message says and answers is settled when Send is pressed. Its key goes
 // with it, so sending it again finds the first copy instead of adding another.
 export function outgoingRequest(job: Job) {
   const body = messageBody(job.draft)
-  if (!body || body.length > 100000) throw Error("Check the message length.")
+  if (!body || body.length > MAX_BODY) throw Error("Check the message length.")
   const reply = job.draft.reply
   return {
     body,

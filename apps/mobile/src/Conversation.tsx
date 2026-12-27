@@ -353,7 +353,9 @@ export function ConversationView({
           i.id === m.responseRequest!.identityId &&
           i.memberId === read.viewerMemberId
       ) &&
-      !closed.has(m.id)
+      !closed.has(m.id) &&
+      // Let go in the Inbox, where it is the thread's one row.
+      !closed.has("thread:" + t.id)
   )
   const questions = useQuestions(
     asking && {

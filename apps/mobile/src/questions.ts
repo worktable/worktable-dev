@@ -1,25 +1,58 @@
 import { useMemo, useSyncExternalStore } from "react"
+import { AppState } from "react-native"
 import { randomUUID } from "expo-crypto"
+import { File } from "expo-file-system"
 import {
   answerMessage,
   type ThreadAnswer,
   type ThreadQuestionSet,
 } from "../../../packages/types/src/thread-questions"
+import { savedOrigin } from "./device"
 import { HOLD, useHeld } from "./held"
 import { empty } from "./message"
 import { notice } from "./Notice"
 import { base } from "./routes"
-import { held, useSending } from "./sending"
+import { held, threadsFolder, useSending } from "./sending"
 
 /** What someone has answered of a message's questions so far. */
 type Progress = {
+  /** When it last changed, so old ones are let go. */
+  at: number
   step: number
   answers: (ThreadAnswer | undefined)[]
   text: Record<number, string>
 }
-const none: Progress = { step: 0, answers: [], text: {} }
-// Kept while the app is open, so the Inbox and the thread show one state.
-const kept = new Map<string, Progress>()
+const none: Progress = { at: 0, step: 0, answers: [], text: {} }
+// One state for the Inbox and the thread, saved on the phone: answers given
+// to some of the questions aren't sent until the last one is.
+const file = new File(threadsFolder, "answers.json")
+let kept = new Map<string, Progress>()
+try {
+  if (file.exists)
+    kept = new Map(
+      (JSON.parse(file.textSync()) as [string, Progress][]).filter(
+        ([, { at }]) => Date.now() - at < 30 * 86400000
+      )
+    )
+} catch {}
+let timer: ReturnType<typeof setTimeout> | undefined
+function save() {
+  clearTimeout(timer)
+  if (!savedOrigin()) return
+  try {
+    if (!threadsFolder.exists)
+      threadsFolder.create({ intermediates: true, idempotent: true })
+    file.writeSync(JSON.stringify([...kept]))
+  } catch {}
+}
+AppState.addEventListener("change", (state) => {
+  if (state !== "active" && kept.size) save()
+})
+/** Signed out: nothing of it stays. */
+export function dropAnswers() {
+  clearTimeout(timer)
+  kept.clear()
+}
 const listeners = new Set<() => void>()
 function subscribe(listener: () => void) {
   listeners.add(listener)
@@ -27,9 +60,11 @@ function subscribe(listener: () => void) {
     listeners.delete(listener)
   }
 }
-function keep(message: string, progress: Progress) {
-  kept.set(message, progress)
+function keep(message: string, progress: Omit<Progress, "at">) {
+  kept.set(message, { ...progress, at: Date.now() })
   listeners.forEach((listener) => listener())
+  clearTimeout(timer)
+  timer = setTimeout(save, 350)
 }
 
 /** What has been answered or let go here, before the server says so. */
@@ -133,6 +168,7 @@ export function useQuestions(asked: Asked | undefined) {
           answers,
           text: { ...progress.text, [step]: "" },
         })
+        save()
         return
       }
       const complete = answers as ThreadAnswer[]

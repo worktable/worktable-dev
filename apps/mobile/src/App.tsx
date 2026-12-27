@@ -60,6 +60,7 @@ import { ItemScreen } from "./Item"
 import { useKeepNewThreadDrafts } from "./drafts"
 import { noteOpened } from "./visit"
 import type { Routes, Screen } from "./navigation"
+import { dropAnswers } from "./questions"
 
 const Stack = createNativeStackNavigator<Routes>()
 /** Nothing to see, and there whatever screen is open. */
@@ -213,6 +214,7 @@ function Phone() {
           onPress: async () => {
             try {
               await forget()
+              dropAnswers()
               setLink(undefined)
               setConnection(undefined)
               setAddress("")

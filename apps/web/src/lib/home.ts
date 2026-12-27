@@ -4,7 +4,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
-import type { HomeFeed, HomePin, HomePinRef } from "@worktable/types"
+import type {
+  HomeFeed,
+  HomePin,
+  HomePinRef,
+  HomeRun,
+  HomeRunDoc,
+} from "@worktable/types"
 import { fetchJSON } from "./http.ts"
 import { pollUnlessLive } from "./space-observation.ts"
 
@@ -81,7 +87,10 @@ export function useHomePins() {
         body: JSON.stringify({ pins: next }),
       })
       // A refresh that started before the save still carries the old pins.
-      await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true })
+      await queryClient.cancelQueries({
+        queryKey: options.queryKey,
+        exact: true,
+      })
       queryClient.setQueryData(options.queryKey, (feed) =>
         feed ? { ...feed, pins } : feed
       )
@@ -94,8 +103,20 @@ export function useHomePins() {
     isPinned: (ref: HomePinRef) =>
       (data?.pins ?? []).some((pin) => samePin(pin, ref)),
     pin: (ref: HomePinRef) =>
-      save((pins) => (pins.some((pin) => samePin(pin, ref)) ? pins : [...pins, ref])),
+      save((pins) =>
+        pins.some((pin) => samePin(pin, ref)) ? pins : [...pins, ref]
+      ),
     unpin: (ref: HomePinRef) =>
       save((pins) => pins.filter((pin) => !samePin(pin, ref))),
   }
+}
+
+/**
+ * What a sitting is known by: its newest doc, before any picture it
+ * uploaded along the way.
+ */
+export function leadDoc(run: Pick<HomeRun, "docs">): HomeRunDoc | undefined {
+  return (
+    run.docs.find((doc) => doc.formatId !== "worktable.file") ?? run.docs[0]
+  )
 }

@@ -3,11 +3,8 @@ import {
   DrawerContent,
   DrawerTitle,
 } from "@worktable/ui/components/drawer"
-import {
-  archivingDayName,
-  ArchivingRow,
-  type ArchivingGroup,
-} from "@/components/home/archiving"
+import { ArchivingRow } from "@/components/home/archiving"
+import { archivingDayName, type ArchivingGroup } from "@/lib/archiving"
 
 /** What archives this week, by day, each with Keep. */
 export default function ArchivingSheet({

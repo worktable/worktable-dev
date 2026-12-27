@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router"
 import { useRef, useState, type ReactNode } from "react"
-import type { ActivityActor, HomeRun, HomeRunDoc } from "@worktable/types"
+import type { ActivityActor, HomeRun } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
 import { MoreButton, Reveal } from "@/components/home/home-cards"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { shortWhen } from "@/lib/activity-format"
+import { leadDoc } from "@/lib/home"
 import { showTopOf } from "@/lib/motion"
 import { useActorName } from "@/lib/queries"
 
@@ -56,16 +57,6 @@ export function NewDot({ className }: { className?: string }) {
       aria-label="New"
       className={cn("size-2 shrink-0 rounded-full bg-primary", className)}
     />
-  )
-}
-
-/**
- * What a sitting is known by: its newest doc, before any picture it
- * uploaded along the way.
- */
-export function leadDoc(run: Pick<HomeRun, "docs">): HomeRunDoc | undefined {
-  return (
-    run.docs.find((doc) => doc.formatId !== "worktable.file") ?? run.docs[0]
   )
 }
 

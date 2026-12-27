@@ -44,11 +44,7 @@ import {
   PinChip,
 } from "@/components/home/doc-card"
 import { sectionHeading } from "@/components/home/home-cards"
-import {
-  LatestRuns,
-  LatestSkeleton,
-  leadDoc,
-} from "@/components/home/home-latest"
+import { LatestRuns, LatestSkeleton } from "@/components/home/home-latest"
 import { PageWithActivity } from "@/components/home/page-with-activity"
 import { PendingSection } from "@/components/home/home-sections"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
@@ -61,7 +57,7 @@ import {
   RecordChips,
 } from "@/components/spaces/file-rows"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { useHomeFeed } from "@/lib/home"
+import { leadDoc, useHomeFeed } from "@/lib/home"
 import { recognitionChip } from "@/lib/recognition"
 import { SpaceNewMenu } from "@/components/spaces/space-new-menu"
 import { activityQueryKeys } from "@/lib/activity"
@@ -663,6 +659,8 @@ function PhoneFiles({
         )
       ).slice(0, FOUND_ROWS)
     : null
+  // A folder is the likely next tap, so its page is ready for it.
+  useEffect(() => void import("@/components/spaces/folder-page"), [])
   if (loading) return <FileRowsSkeleton />
   if (documents.length === 0) {
     return <EmptyPlace icon={Folder} title="No files yet" />

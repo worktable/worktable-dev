@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
-import type { ActivityActor, DocumentSummary } from "@worktable/types"
+import type { ActivityActor } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import {
   Collapsible,
@@ -8,6 +8,7 @@ import {
 } from "@worktable/ui/components/collapsible"
 import { cn } from "@worktable/ui/lib/utils"
 import { HelpIcon } from "@/components/help/help"
+import { dayFromToday, daysUntil, type ArchivingItem } from "@/lib/archiving"
 import { useActorName } from "@/lib/queries"
 
 /** Names a part of Home or Space Home; everything under it is smaller. */
@@ -86,14 +87,6 @@ function level(count: number): number {
   if (count <= 5) return 2
   if (count <= 12) return 3
   return 4
-}
-
-/** Local midnight `offset` days from today. */
-function dayFromToday(offset: number): Date {
-  const date = new Date()
-  date.setHours(0, 0, 0, 0)
-  date.setDate(date.getDate() + offset)
-  return date
 }
 
 function dayName(date: Date, today: boolean): string {
@@ -208,19 +201,6 @@ export function Tracker({
 }
 
 // ── Archiving ──────────────────────────────────────────────
-
-export interface ArchivingItem {
-  spaceId: string
-  spaceName?: string
-  document: Pick<DocumentSummary, "path" | "title" | "format" | "archiveOn">
-}
-
-/** Calendar days from today to a date, in the reader's time zone. */
-export function daysUntil(iso: string): number {
-  const date = new Date(iso)
-  date.setHours(0, 0, 0, 0)
-  return Math.round((date.getTime() - dayFromToday(0).getTime()) / 86_400_000)
-}
 
 /**
  * How many temporary docs archive today and on each of the six days after.

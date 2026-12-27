@@ -9,14 +9,10 @@ import type {
 } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { MoreButton, Reveal, Tracker } from "@/components/home/home-cards"
-import {
-  ActorAvatar,
-  leadDoc,
-  NewDot,
-  When,
-} from "@/components/home/home-latest"
+import { ActorAvatar, NewDot, When } from "@/components/home/home-latest"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import type { SpaceView } from "@/lib/api"
+import { leadDoc } from "@/lib/home"
 import { useIsNew } from "@/lib/home-visit"
 import { showTopOf } from "@/lib/motion"
 import { useActorName } from "@/lib/queries"

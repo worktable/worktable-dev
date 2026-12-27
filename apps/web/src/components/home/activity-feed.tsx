@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { lazy, Suspense, useId, useState, type ReactNode } from "react"
-import { ChevronDown, ChevronsRight, Clock3 } from "lucide-react"
-import { EmptyPlace } from "@/components/empty-place"
+import { ChevronDown, ChevronsRight } from "lucide-react"
 import type {
   ActivityActor,
   ActivityEntry,
@@ -713,7 +712,9 @@ export function ActivityPanel({
             </button>
           </p>
         ) : entries.length === 0 && live.length === 0 ? (
-          <EmptyPlace icon={Clock3} title="Nothing here yet" />
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            Nothing here yet
+          </p>
         ) : (
           <>
             {live.length > 0 && (

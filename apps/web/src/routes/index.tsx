@@ -7,7 +7,7 @@ import { WorktableAppIcon } from "@/components/worktable-app-icon"
 import { EmptyPlace } from "@/components/empty-place"
 import { FadeRow } from "@/components/fade-row"
 import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
-import { CardByline, DocCard, PinChip } from "@/components/home/doc-card"
+import { HomePinCard } from "@/components/home/home-pin"
 import { sectionHeading } from "@/components/home/home-cards"
 import { LatestRuns } from "@/components/home/home-latest"
 import { HomeNewMenu } from "@/components/home/home-new-menu"
@@ -19,19 +19,15 @@ import {
 } from "@/components/home/space-groups"
 import { SpacesGrid } from "@/components/home/spaces-grid"
 import { SpaceIcon } from "@/components/spaces/space-icon"
-import type { HomePin } from "@worktable/types"
 import { useIsMobile } from "@/hooks/use-mobile"
-import type { SpaceView } from "@/lib/api"
 import { useHomeFeed, useHomePins } from "@/lib/home"
 import { useSpaces, useWorkspace } from "@/lib/queries"
-import { recognitionChip } from "@/lib/recognition"
 import {
   useDocumentSharingAvailable,
   useHelpEnabled,
 } from "@/hooks/use-deployment-info"
 import { isGettingStartedSpace, usePersonalSetup } from "@/lib/setup"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
-import { recognitionColor } from "@worktable/types/recognition"
 
 export const Route = createFileRoute("/")({
   component: HomePage,
@@ -200,7 +196,7 @@ function HomePage() {
               />
             ))
           : pins.map((pin) => (
-              <Pin
+              <HomePinCard
                 key={`${pin.spaceId}/${pin.path}`}
                 pin={pin}
                 space={byId.get(pin.spaceId)}
@@ -329,55 +325,5 @@ function HomePage() {
       </div>
       {nextSteps}
     </PageWithActivity>
-  )
-}
-
-/** One of the reader's own pins. */
-function Pin({
-  pin,
-  space,
-  chip,
-  onUnpin,
-}: {
-  pin: HomePin
-  space: SpaceView | undefined
-  /** Small, where room is short. */
-  chip: boolean
-  onUnpin: () => Promise<unknown>
-}) {
-  const doc = {
-    spaceId: pin.spaceId,
-    path: pin.path,
-    title: pin.title ?? pin.path.split("/").at(-1) ?? pin.path,
-    formatId: pin.formatId,
-    revision: pin.revision,
-    picture: pin.picture,
-  }
-  const tint = recognitionChip(
-    recognitionColor(space?.settings?.color, pin.spaceId)
-  )
-  const disabled =
-    pin.status === "active"
-      ? undefined
-      : pin.status === "archived"
-        ? "Archived"
-        : "Missing"
-  return chip ? (
-    <PinChip doc={doc} tint={tint} disabled={disabled} onUnpin={onUnpin} />
-  ) : (
-    <DocCard
-      doc={doc}
-      tint={tint}
-      disabled={disabled}
-      place={
-        <>
-          {space && <SpaceIcon space={space} size="xs" />}
-          <span className="min-w-0 truncate">{space?.name ?? pin.spaceId}</span>
-        </>
-      }
-      byline={pin.updatedAt && <CardByline at={pin.updatedAt} />}
-      onUnpin={onUnpin}
-      className="h-45"
-    />
   )
 }

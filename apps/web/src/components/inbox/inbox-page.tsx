@@ -39,9 +39,9 @@ import { shortWhen } from "@/lib/activity-format"
 import { prepareReply } from "@/lib/annotations-api"
 import { createClientId } from "@/lib/client-id"
 import { holdSend } from "@/lib/held-send"
-import { answeredHere, itemWords } from "@/lib/inbox-words"
+import { answerPlaceholder, answeredHere, itemWords } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
-import { answerPlaceholder, useQuestions } from "@/lib/questions"
+import { useQuestions } from "@/lib/questions"
 import { postThreadReply, readThreadMessage } from "@/lib/threads-api"
 import { useShowPosted } from "@/lib/use-thread-mutations"
 
@@ -527,7 +527,7 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
               onSubmit={() => questions.answer({ text: questions.text.trim() })}
               pending={false}
               maxLength={10_000}
-              placeholder={answerPlaceholder(questions)}
+              placeholder={answerPlaceholder(questions.question)}
               label="Write your answer"
               sendLabel="Send answer"
             />

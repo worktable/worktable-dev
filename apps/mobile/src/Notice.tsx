@@ -9,12 +9,15 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { layout as s, useColors } from "./ui"
 
-type Said = { text: string; undo?: () => void }
+type Said = { text: string; undo?: () => void; top?: boolean }
 let show: (said: Said) => void = () => {}
 
-/** Says that something was done when the screen itself doesn't show it. */
-export function notice(text: string, undo?: () => void) {
-  show({ text, undo })
+/**
+ * Says that something was done when the screen itself doesn't show it. At the
+ * `top` it is clear of the next thing to answer and who asks it.
+ */
+export function notice(text: string, undo?: () => void, top = false) {
+  show({ text, undo, top })
   AccessibilityInfo.announceForAccessibility(text)
 }
 
@@ -46,11 +49,12 @@ export function Notices() {
       pointerEvents="box-none"
       style={{
         position: "absolute",
-        left: 16,
-        right: 16,
-        // Clear of the tabs and of a thread's composer.
-        bottom: insets.bottom + 76,
-        alignItems: "center",
+        // Over the title in a screen's bar, between its buttons, or clear of
+        // the tabs and a thread's composer.
+        ...(said.top
+          ? { top: insets.top + 2, left: 44, right: 100 }
+          : { bottom: insets.bottom + 76, left: 16, right: 16 }),
+        alignItems: said.top ? "flex-start" : "center",
         opacity: seen,
       }}
     >
@@ -72,7 +76,10 @@ export function Notices() {
           shadowOffset: { width: 0, height: 3 },
         }}
       >
-        <Text style={[s.label, { color: c.ink, flexShrink: 1 }]}>
+        <Text
+          numberOfLines={said.top ? 1 : undefined}
+          style={[s.label, { color: c.ink, flexShrink: 1 }]}
+        >
           {said.text}
         </Text>
         {said.undo && (

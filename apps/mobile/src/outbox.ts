@@ -1,3 +1,4 @@
+import type { ThreadAnswer } from "../../../packages/types/src/thread-questions"
 import type { ThreadPostResponse } from "../../../packages/types/src/threads"
 import type { Draft } from "./message"
 
@@ -14,6 +15,12 @@ export type Job = {
   responder?: string
   answering?: string
   draft: Draft
+  /** The message it answers, which waits on no one while this is on its way. */
+  closes?: string
+  /** Chosen for each question of that message. The draft says them in words. */
+  answers?: ThreadAnswer[]
+  /** Can be taken back until then, so it isn't sent before. */
+  until?: number
   /** Written for later, so it never counts as an answer. */
   apart?: boolean
   /** Held until this message has its answer from `responder`. */
@@ -28,7 +35,8 @@ export type Job = {
 export type Sent = { job: Job; result: ThreadPostResponse }
 
 type Work = {
-  send: (job: Job) => Promise<ThreadPostResponse>
+  /** Null when it has nothing left to do, so it leaves without a trace. */
+  send: (job: Job) => Promise<ThreadPostResponse | null>
   /** Asked for a held or delayed job. A string is why it can't go. */
   check: (job: Job) => Promise<"go" | "wait" | { stop: string }>
   save: (jobs: Job[]) => void
@@ -54,6 +62,7 @@ export class Outbox {
   // Sent in this session with nothing in between, so there's nothing to check.
   #fresh = new Set<string>()
   #timer?: ReturnType<typeof setTimeout>
+  #due?: ReturnType<typeof setTimeout>
   #tries = 0
   #closed = false
 
@@ -79,7 +88,23 @@ export class Outbox {
 
   add(job: Omit<Job, "state">) {
     this.#fresh.add(job.key)
+    // Something else was sent after it, so it isn't being taken back.
+    this.#hurry((item) => lane(item) === lane({ ...job, state: "waiting" }))
     this.#set([...this.#jobs, { ...job, state: "waiting" }])
+    this.#pump()
+  }
+  #hurry(which: (job: Job) => boolean) {
+    const now = Date.now()
+    if (this.#jobs.some((job) => which(job) && (job.until ?? 0) > now))
+      this.#set(
+        this.#jobs.map((job) =>
+          which(job) && (job.until ?? 0) > now ? { ...job, until: now } : job
+        )
+      )
+  }
+  /** The app is being put away: nothing waits to be taken back anymore. */
+  hurry() {
+    this.#hurry(() => true)
     this.#pump()
   }
   update(key: string, change: (job: Job) => Job) {
@@ -132,18 +157,28 @@ export class Outbox {
   close() {
     this.#closed = true
     clearTimeout(this.#timer)
+    clearTimeout(this.#due)
   }
 
   #pump() {
     if (this.#closed || this.#timer) return
+    clearTimeout(this.#due)
+    const now = Date.now()
     const lanes = new Map<string, Job>()
+    let due = Infinity
     for (const job of this.#jobs) {
       if (job.state !== "waiting" || job.behind) continue
+      if (job.until && job.until > now) {
+        due = Math.min(due, job.until)
+        continue
+      }
       if (job.after && this.#asked.has(job.key)) continue
       const next = lanes.get(lane(job))
       // What someone sends now goes before what they left for later.
       if (!next || (next.after && !job.after)) lanes.set(lane(job), job)
     }
+    if (due < Infinity)
+      this.#due = setTimeout(() => this.#pump(), due - now + 1)
     for (const [name, job] of lanes)
       if (!this.#busy.has(name)) void this.#run(name, job.key)
   }
@@ -180,11 +215,11 @@ export class Outbox {
           .filter((item) => item.key !== key)
           .map((item) =>
             item.behind === key
-              ? { ...item, behind: undefined, after: result.message.id }
+              ? { ...item, behind: undefined, after: result?.message.id }
               : item
           )
       )
-      this.#work.sent({ job, result })
+      if (result) this.#work.sent({ job, result })
     } catch (error) {
       if (this.#closed || !current()) return
       this.#fresh.delete(key)

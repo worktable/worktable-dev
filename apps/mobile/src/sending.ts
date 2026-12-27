@@ -60,6 +60,21 @@ function tidyFiles() {
   } catch {}
 }
 
+/** Answered, so it stops waiting here before the server's list says so. */
+export function forgetPending(client: QueryClient, ...ids: string[]) {
+  client.setQueryData<{
+    items: { id?: string; messageId?: string }[]
+    total: number
+  }>(["pending"], (held) => {
+    const items = held?.items.filter(
+      (item) => !ids.includes(item.id!) && !ids.includes(item.messageId!)
+    )
+    if (!held || !items || items.length === held.items.length) return held
+    const gone = held.items.length - items.length
+    return { ...held, items, total: held.total - gone }
+  })
+}
+
 function explain(error: unknown, job: Job) {
   if (error instanceof RequestError) {
     if (error.status === 403) return "You can’t post in this thread anymore."
@@ -87,7 +102,27 @@ export function sendingFor(
     if (file.exists) jobs = JSON.parse(file.textSync()) as Job[]
   } catch {}
 
-  async function send(job: Job): Promise<ThreadPostResponse> {
+  async function answer(job: Job) {
+    const path = job.root + "/" + job.thread
+    try {
+      return await request<ThreadPostResponse>(
+        origin,
+        path + "/messages/" + job.closes + "/answer",
+        "POST",
+        { answers: job.answers, idempotencyKey: job.key },
+        workspace.contentEpoch
+      )
+    } catch (error) {
+      // Answered or let go somewhere else, so it's closed here too.
+      if (!(error instanceof RequestError) || error.code !== "ALREADY_ANSWERED")
+        throw error
+      forgetPending(client, job.closes!)
+      refresh(client, path, "pending", ...threadLists)
+      return null
+    }
+  }
+  async function send(job: Job): Promise<ThreadPostResponse | null> {
+    if (job.answers) return answer(job)
     async function transfer(again: boolean) {
       for (const [index, item] of job.draft.files.entries()) {
         if (item.file && !again) continue
@@ -179,7 +214,12 @@ export function sendingFor(
         if (job.thread)
           client.setQueryData<ThreadReadResult>(
             [job.root + "/" + job.thread],
-            (read) => withReceipt(read, result, outgoingRequest(job).responseTo)
+            (read) =>
+              withReceipt(
+                read,
+                result,
+                job.closes ?? outgoingRequest(job).responseTo
+              )
           )
         // The pictures just shown are the ones that were sent.
         for (const { file, uri } of job.draft.files)
@@ -188,6 +228,7 @@ export function sendingFor(
               [job.root + "/" + result.threadId + "/files/" + file.id, "file"],
               uri
             )
+        if (job.closes) forgetPending(client, job.closes)
         refresh(client, "pending", ...threadLists)
         arrivals.forEach((listener) => listener(done))
       },

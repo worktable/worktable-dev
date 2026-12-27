@@ -92,7 +92,9 @@ export function outgoingRequest(job: Job) {
           ? reply.id
           : null
         : undefined,
-    responseIdentityId: job.responder ?? null,
+    // Someone named in a thread that exists says who is asked.
+    responseIdentityId:
+      job.responder ?? (job.thread && job.to ? undefined : null),
     idempotencyKey: job.key,
     answering: job.answering,
   }

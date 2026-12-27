@@ -50,6 +50,8 @@ export const layout = StyleSheet.create({
   label: { ...sans, fontSize: 16, lineHeight: 22, letterSpacing: 0.16 },
   /** Words to read. */
   body: { ...sans, fontSize: 15, lineHeight: 22, letterSpacing: 0.24 },
+  /** What someone is writing. */
+  writing: { ...sans, fontSize: 16, lineHeight: 23, letterSpacing: 0.28 },
   /** What stands under a row's first line. */
   detail: { ...sans, fontSize: 14, lineHeight: 20, letterSpacing: 0.2 },
   /** Times and counts. */

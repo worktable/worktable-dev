@@ -179,7 +179,7 @@ function LatestTab({ row, nav, contents, menu }: Place) {
       {!!waiting.length && (
         <>
           <SectionTitle title="Inbox" />
-          <RequestCard rows={waiting} nav={nav} scoped />
+          <RequestCard rows={waiting} nav={nav} />
         </>
       )}
       {!!pins.length && (

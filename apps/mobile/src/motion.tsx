@@ -109,7 +109,14 @@ export function Presence({
 }
 
 /** Comes in over the same moment, as a read avatar does when it moves on. */
-export function FadeIn({ children }: { children: ReactNode }) {
+export function FadeIn({
+  children,
+  grow = false,
+}: {
+  children: ReactNode
+  /** Takes the room that is left, for what is set at its bottom. */
+  grow?: boolean
+}) {
   const calm = useStill()
   const [shown] = useState(() => new Animated.Value(calm ? 1 : 0))
   useEffect(() => {
@@ -120,7 +127,11 @@ export function FadeIn({ children }: { children: ReactNode }) {
       useNativeDriver: true,
     }).start()
   }, [shown])
-  return <Animated.View style={{ opacity: shown }}>{children}</Animated.View>
+  return (
+    <Animated.View style={{ opacity: shown, flexGrow: grow ? 1 : 0 }}>
+      {children}
+    </Animated.View>
+  )
 }
 
 // typing-dot in packages/ui/src/styles/conversation.css, sampled

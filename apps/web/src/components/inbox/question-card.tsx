@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import type { ThreadQuestionLink } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
+import { noteHint } from "@/lib/inbox-words"
 import type { Questions } from "@/lib/questions"
 
 /** How long a chosen answer shows as chosen before the card moves on. */
@@ -187,11 +188,9 @@ export function QuestionCard({
 
 /** Said once there is text, when it could go either way. */
 export function NoteHint({ questions }: { questions: Questions }) {
-  return questions.question.choices?.length &&
-    questions.question.kind !== "review" ? (
-    <p className="px-4 pt-2 text-[0.8125rem] text-muted-foreground">
-      Send this on its own, or tap a choice to add it as a note.
-    </p>
+  const hint = noteHint(questions.question)
+  return hint ? (
+    <p className="px-4 pt-2 text-[0.8125rem] text-muted-foreground">{hint}</p>
   ) : null
 }
 

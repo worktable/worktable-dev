@@ -126,7 +126,7 @@ import { useThreadRename } from "@/lib/thread-naming"
 import { RenameDialog } from "@/components/docs/rename-dialog"
 import { NewThreadPanel } from "./new-thread-panel"
 import { Composer } from "@/components/composer"
-import { answerPlaceholder } from "@/lib/questions"
+import { answerPlaceholder } from "@/lib/inbox-words"
 import { DockedQuestion } from "./docked-question"
 import { useDockedQuestion } from "./use-docked-question"
 import { TipCard } from "@/components/help/help"
@@ -1461,7 +1461,7 @@ function ThreadDetail({
                       : "") +
                     "…"
                   : docked && !isPrivate
-                    ? answerPlaceholder(docked)
+                    ? answerPlaceholder(docked.question)
                     : threadPlaceholder(
                         threadMembers.length,
                         directAgent?.name

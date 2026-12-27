@@ -146,7 +146,7 @@ export function Home({
         runs: runs.filter((run) => run.spaceId === id),
       }))
   const pins = (home.data.pins ?? []).filter((pin) => spaces.has(pin.spaceId))
-  const total = pending.data?.total ?? 0
+  const { total } = pending
   return (
     <ScrollView
       ref={list}

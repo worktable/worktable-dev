@@ -174,7 +174,7 @@ export function Browse({
           page={page}
           select={select}
           create={page === "Threads" ? start : () => show("add")}
-          count={pending.data?.total ?? 0}
+          count={pending.total}
         />
       ) : (
         <View style={[s.inset, { padding: 12 }]}>

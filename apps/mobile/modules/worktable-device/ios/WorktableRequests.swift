@@ -15,8 +15,8 @@ private enum Routes {
   static let attachment = "att_[a-f0-9]{32}"
   static let collection = "\(space)/records/[a-zA-Z0-9_-]+"
   static let allowed = [
-    "GET": "workspace|spaces|home|pending|search|recent|\(space)(?:/(?:documents(?:/reference)?|records))?|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
-    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|\(space)/(?:docs|documents/(?:reference|lifetime))|\(collection)/query",
+    "GET": "workspace|spaces|home|pending(?:/history)?|search|recent|\(space)(?:/(?:documents(?:/reference)?|records))?|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
+    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:answer|reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|\(space)/(?:docs|documents/(?:reference|lifetime)|annotations/[a-zA-Z0-9_-]+/replies)|\(collection)/query",
     "PUT": "\(thread)/(?:place|lifetime)|\(message)/assignment|home/pins|profile/navigation",
     "PATCH": thread,
     "DELETE": "\(threads)/uploads/\(attachment)",

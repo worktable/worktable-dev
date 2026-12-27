@@ -1,5 +1,7 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
-import { threadList, type Conversation, type Item } from "./session"
+import { Alert } from "./alert"
+import { openLink } from "./links"
+import { threadList, useSession, type Conversation, type Item } from "./session"
 import type { Page, Note, Row } from "./model"
 
 /** The views of one Space. */
@@ -7,6 +9,8 @@ export type SpaceTab = "latest" | "files" | "threads"
 export type Routes = {
   Start: { page?: Page } | undefined
   /** No id yet: a thread whose first message, `job`, is on its way. */
+  /** One thing in the Inbox, and from there the ones after it. */
+  Item: { id: string }
   Conversation: Conversation & { note?: Note; job?: string; jump?: number }
   Web: { path: string; title?: string }
   Capture: { item: Note | null }
@@ -82,5 +86,20 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
         break
     }
     return true
+  }
+}
+
+/** Opens what a message or a question links to. */
+export function useFollow(nav: Pick<Nav, "push" | "popTo" | "isFocused">) {
+  const { origin } = useSession()
+  const visit = useDestination(nav)
+  return (path: string, title?: string) => {
+    if (path.startsWith("https://"))
+      void openLink(path, origin, visit, () => nav.isFocused(), title)
+    else if (!visit(path, title)) {
+      if (/^[/]spaces[/][\w-]+[/]?$/.test(path))
+        nav.push("Web", { path, title })
+      else Alert.alert("This link isn’t available.")
+    }
   }
 }

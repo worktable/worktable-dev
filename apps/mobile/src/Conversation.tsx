@@ -56,8 +56,7 @@ import {
 import { continueThread } from "../../../packages/types/src/thread-updates"
 import { withReaction } from "../../../packages/types/src/reactions"
 import { markdownPlainText } from "../../../packages/types/src/markdown"
-import { openLink } from "./links"
-import { useDestination, type Screen } from "./navigation"
+import { useFollow, type Screen } from "./navigation"
 import {
   base,
   detail,
@@ -98,6 +97,12 @@ import {
 import { QuoteSource } from "./RichMessage"
 import { inPlace, SelectWords, type WordSelection } from "./SelectWords"
 import { Composer } from "./Composer"
+import { Docked } from "./Docked"
+import { useClosed, useQuestions } from "./questions"
+import {
+  messageQuestion,
+  questionMessage,
+} from "../../../packages/types/src/thread-questions"
 import { newThreadDraft } from "./drafts"
 import type { Draft } from "./message"
 import { useEditJob } from "./Queued"
@@ -315,7 +320,9 @@ export function ConversationView({
   const [plain, showPlain] = useState<string>()
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
-  const navigate = useDestination(nav)
+  /** How tall the thread is between its bar and the keyboard. */
+  const [room, setRoom] = useState(0)
+  const follow = useFollow(nav)
   const editJob = useEditJob()
   const list = useRef<FlatList<Row>>(null)
   const sending = useRef(0)
@@ -334,8 +341,41 @@ export function ConversationView({
     })
   }, [starting, t.job, arrived])
 
+  // The oldest question still asked of this person stands above the message
+  // box, not in the thread, until it's answered.
+  const closed = useClosed()
+  const asking = read?.messages.find(
+    (m) =>
+      messageQuestion(m) &&
+      m.responseRequest?.status === "open" &&
+      read.thread.identities.some(
+        (i) =>
+          i.id === m.responseRequest!.identityId &&
+          i.memberId === read.viewerMemberId
+      ) &&
+      !closed.has(m.id)
+  )
+  const questions = useQuestions(
+    asking && {
+      space: t.space,
+      thread: t.id,
+      title: thread?.title,
+      message: asking.id,
+      asker:
+        thread?.identities.find((i) => i.id === asking.authorIdentityId)
+          ?.name ?? "your agent",
+      set: messageQuestion(asking)!,
+    }
+  )
+  const askingId = asking?.id
   const rows = useMemo(() => {
-    const messages = read?.messages ?? (first ? [first] : [])
+    const messages = (read?.messages ?? (first ? [first] : [])).flatMap((m) => {
+      const set = messageQuestion(m)
+      if (!set) return m
+      return m.id === askingId
+        ? []
+        : { ...m, body: questionMessage(set, { choices: false }) }
+    })
     // The server can show a message before it says that it was sent.
     const waiting = new Set(outgoing.map((job) => job.key))
     const all: Row[] = messages.map((message) => ({
@@ -350,7 +390,7 @@ export function ConversationView({
     for (const job of outgoing)
       if (!shown.has(job.key)) all.push({ key: job.key, at: job.at, job })
     return all.reverse()
-  }, [read?.messages, first, outgoing, rowKey])
+  }, [read?.messages, first, outgoing, rowKey, askingId])
 
   // Shown now or not, a message is new only once.
   useEffect(() => {
@@ -445,17 +485,6 @@ export function ConversationView({
     [identities]
   )
 
-  function follow(path: string, title?: string) {
-    if (path.startsWith("https://")) {
-      void openLink(path, origin, navigate, () => nav.isFocused(), title)
-      return
-    }
-    if (!navigate(path, title)) {
-      if (/^[/]spaces[/][\w-]+[/]?$/.test(path))
-        nav.push("Web", { path, title })
-      else Alert.alert("This link isn’t available.")
-    }
-  }
   const index = target
     ? rows.findIndex((row) => row.message?.id === target)
     : -1
@@ -465,6 +494,8 @@ export function ConversationView({
   }, [t.target, t.jump])
   useEffect(() => {
     if (!read || !target || handled === target) return
+    // It's in view already, above the message box.
+    if (target === askingId) return mark(target)
     if (index >= 0) {
       const timer = setTimeout(() => {
         list.current?.scrollToIndex({
@@ -482,7 +513,7 @@ export function ConversationView({
       newest.current = target
       void q.refetch({ cancelRefetch: false })
     } else if (read.hasOlder && !paging && !q.isFetching) void earlier()
-  }, [index, target, read, handled, paging, q.isFetching])
+  }, [index, target, read, handled, paging, q.isFetching, askingId])
   useEffect(() => {
     if (!handled) return
     const timer = setTimeout(() => select(undefined), 2600)
@@ -800,8 +831,11 @@ export function ConversationView({
   return (
     <>
       {heading}
-      <View style={[s.fill, { backgroundColor: c.chat }]}>
-        {!rows.length ? (
+      <View
+        style={[s.fill, { backgroundColor: c.chat }]}
+        onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
+      >
+        {!rows.length && !questions ? (
           <Opening />
         ) : (
           <View style={s.fill}>
@@ -956,23 +990,35 @@ export function ConversationView({
             }}
           />
         ) : (
-          <Composer
-            space={t.space}
-            path={draftPath}
-            agent={agent}
-            startedWith={read ? undefined : startedWith}
-            read={read}
-            // Who a message asks depends on both.
-            waiting={!read || !people.data}
-            autoFocus={starting}
-            seed={t.note}
-            intent={intent}
-            clearIntent={() => act(undefined)}
-            sent={() => {
-              sending.current = Date.now()
-              list.current?.scrollToOffset({ offset: 0, animated: false })
-            }}
-          />
+          <>
+            {questions && (
+              <Docked
+                key={questions.message}
+                questions={questions}
+                path={draftPath}
+                room={room}
+                follow={follow}
+              />
+            )}
+            <Composer
+              space={t.space}
+              asked={questions}
+              path={draftPath}
+              agent={agent}
+              startedWith={read ? undefined : startedWith}
+              read={read}
+              // Who a message asks depends on both.
+              waiting={!read || !people.data}
+              autoFocus={starting}
+              seed={t.note}
+              intent={intent}
+              clearIntent={() => act(undefined)}
+              sent={() => {
+                sending.current = Date.now()
+                list.current?.scrollToOffset({ offset: 0, animated: false })
+              }}
+            />
+          </>
         )}
       </View>
       {menu?.kind === "details" && read && (
@@ -1042,7 +1088,7 @@ export function ConversationView({
               outbox.retry(unsent.key)
             }}
           />
-          {!unsent.tried && unsent.state !== "sending" && (
+          {!unsent.tried && !unsent.answers && unsent.state !== "sending" && (
             <Choice
               icon={Pencil}
               label="Edit"

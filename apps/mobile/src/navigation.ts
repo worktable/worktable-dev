@@ -94,7 +94,7 @@ export function useFollow(nav: Pick<Nav, "push" | "popTo" | "isFocused">) {
   const { origin } = useSession()
   const visit = useDestination(nav)
   return (path: string, title?: string) => {
-    if (path.startsWith("https://"))
+    if (/^https?:[/][/]/.test(path))
       void openLink(path, origin, visit, () => nav.isFocused(), title)
     else if (!visit(path, title)) {
       if (/^[/]spaces[/][\w-]+[/]?$/.test(path))

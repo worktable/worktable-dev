@@ -537,18 +537,18 @@ export function destination(path: string) {
 export const cloudOrigin = "https://app.worktable.cloud"
 const notification = "dev.worktable.mobile.trial://open/"
 
-export function webLink(raw: string) {
-  if (!/^https:\/\/[^/]+/i.test(raw) || /[\\\u0000-\u001f]/.test(raw)) return
+/** A page for the browser. It may be plain http, like a preview at home. */
+export function pageLink(raw: string) {
+  if (!/^https?:\/\/[^/]+/i.test(raw) || /[\\\u0000-\u001f]/.test(raw)) return
   try {
     const url = new URL(raw)
-    if (
-      url.protocol === "https:" &&
-      url.hostname &&
-      !url.username &&
-      !url.password
-    )
-      return url
+    if (url.hostname && !url.username && !url.password) return url
   } catch {}
+}
+
+export function webLink(raw: string) {
+  const url = pageLink(raw)
+  return url?.protocol === "https:" ? url : undefined
 }
 
 export function linkedTarget(raw: string) {

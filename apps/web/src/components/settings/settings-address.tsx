@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react"
-import { getRouteApi, Navigate } from "@tanstack/react-router"
+import { Navigate, useNavigate, useSearch } from "@tanstack/react-router"
 import { isEmbedded } from "@/lib/embedded"
 import { openSettings, requestSettingsAgent } from "@/lib/settings-open"
 
@@ -9,8 +9,6 @@ const SettingsPage = lazy(() =>
   }))
 )
 
-const route = getRouteApi("/settings")
-
 /** What the address of Settings shows. */
 export function SettingsAddress() {
   return isEmbedded ? <EmbeddedSettings /> : <SettingsOverHome />
@@ -18,8 +16,8 @@ export function SettingsAddress() {
 
 /** Settings as a page, which the mobile app opens as it does any other. */
 function EmbeddedSettings() {
-  const { section, agent } = route.useSearch()
-  const navigate = route.useNavigate()
+  const { section, agent } = useSearch({ from: "/settings" })
+  const navigate = useNavigate({ from: "/settings" })
   useState(() => requestSettingsAgent(agent))
   return (
     <Suspense fallback={null}>
@@ -35,7 +33,7 @@ function EmbeddedSettings() {
 
 /** Everywhere else Settings is a dialog, so its address opens it over Home. */
 function SettingsOverHome() {
-  const { section, agent } = route.useSearch()
+  const { section, agent } = useSearch({ from: "/settings" })
   // The shell around this page starts listening after this effect has run.
   useEffect(
     () => queueMicrotask(() => openSettings(section, agent)),

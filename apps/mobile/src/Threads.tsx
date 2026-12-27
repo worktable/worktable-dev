@@ -7,24 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import {
-  FlatList,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native"
+import { FlatList, Text, View } from "react-native"
 import { Alert } from "./alert"
-import Check from "lucide-react-native/icons/check"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
-import ChevronRight from "lucide-react-native/icons/chevron-right"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import Pencil from "lucide-react-native/icons/pencil"
 import Plus from "lucide-react-native/icons/plus"
-import SearchIcon from "lucide-react-native/icons/search"
 import Send from "lucide-react-native/icons/send"
-import SquarePen from "lucide-react-native/icons/square-pen"
 import Trash from "lucide-react-native/icons/trash-2"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
 import { threadsInView } from "../../../packages/types/src/thread-updates"
@@ -46,23 +35,27 @@ import {
   useSpaces,
   type Conversation,
 } from "./session"
-import { Busy, Failure, listStyle, Notice, RowBody } from "./states"
+import { Busy, Failure, listStyle, Notice } from "./states"
 import { useScrollTop } from "./tabs"
 import { RenameThread, ThreadChoices } from "./ThreadActions"
 import {
-  Action,
   Avatar,
+  Chip,
   Choice,
+  Dot,
   Empty,
+  FaceDivider,
+  Option,
+  PressRow,
   RowLink,
   Sheet,
+  Sideways,
   SpaceIcon,
   Time,
   Top,
   layout as s,
   useColors,
 } from "./ui"
-import { font } from "./theme"
 
 const views = [
   ["people", "People"],
@@ -124,10 +117,9 @@ export const ThreadLink = memo(function ThreadLink({
         )
       : undefined
   return (
-    <Pressable
+    <PressRow
       onPress={() => open(thread)}
       onLongPress={menu && (() => menu(thread))}
-      accessibilityRole="button"
       accessibilityLabel={[
         thread.title,
         waiting && "In Inbox",
@@ -139,32 +131,19 @@ export const ThreadLink = memo(function ThreadLink({
       ]
         .filter(Boolean)
         .join(", ")}
-      style={({ pressed }) => [
-        s.row,
-        s.inset,
-        { gap: 12, backgroundColor: pressed ? c.field : undefined },
-      ]}
+      style={[s.item, { minHeight: 68 }]}
     >
       <Avatar
         name={other?.name || thread.title}
         id={other?.id}
         {...look(other?.id)}
       />
-      <RowBody>
+      <View style={[s.fill, { gap: 2 }]}>
         <View style={s.row}>
-          <Text numberOfLines={1} style={[s.title, s.fill, { color: c.ink }]}>
+          <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
             {thread.title}
           </Text>
-          {waiting && (
-            <View
-              style={{
-                width: 8,
-                height: 8,
-                backgroundColor: c.focus,
-                borderRadius: 4,
-              }}
-            />
-          )}
+          {waiting && <Dot />}
           <Time at={Date.parse(thread.updatedAt)} />
         </View>
         <View style={[s.row, { gap: 5 }]}>
@@ -175,8 +154,6 @@ export const ThreadLink = memo(function ThreadLink({
               s.detail,
               s.fill,
               {
-                fontSize: 14,
-                lineHeight: 20,
                 color:
                   last?.state === "failed"
                     ? c.warning
@@ -187,11 +164,7 @@ export const ThreadLink = memo(function ThreadLink({
             ]}
           >
             {location && (
-              <Text
-                style={{ color: c.recognition(space!, location.color).ink }}
-              >
-                {location.title} ·{" "}
-              </Text>
+              <Text style={{ color: c.muted }}>{location.title} · </Text>
             )}
             {last
               ? (last.state === "failed" ? "Not Sent: " : "Sending: ") +
@@ -203,8 +176,8 @@ export const ThreadLink = memo(function ThreadLink({
                   : preview(thread.lastMessage.excerpt)}
           </Text>
         </View>
-      </RowBody>
-    </Pressable>
+      </View>
+    </PressRow>
   )
 })
 
@@ -250,8 +223,7 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
   const space = spaceOf(job)
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
+      <PressRow
         onPress={() =>
           failed
             ? show(true)
@@ -262,43 +234,34 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
                 space,
               })
         }
-        style={({ pressed }) => [
-          s.row,
-          s.inset,
-          { gap: 12, backgroundColor: pressed ? c.field : undefined },
-        ]}
+        style={[s.item, { minHeight: 68 }]}
       >
         <Avatar
           name={job.to?.name || "?"}
           id={job.to?.id}
           {...look(job.to?.id)}
         />
-        <RowBody>
+        <View style={[s.fill, { gap: 2 }]}>
           <View style={s.row}>
-            <Text numberOfLines={1} style={[s.title, s.fill, { color: c.ink }]}>
+            <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
               {summary(job)}
             </Text>
-            <Text
-              style={[
-                s.caption,
-                { fontSize: 12, color: failed ? c.warning : c.muted },
-              ]}
-            >
+            <Text style={[s.small, { color: failed ? c.warning : c.muted }]}>
               {failed ? "Not Sent" : "Sending…"}
             </Text>
           </View>
           {!!job.to && (
-            <Text numberOfLines={1} style={[s.caption, { color: c.muted }]}>
+            <Text numberOfLines={1} style={[s.detail, { color: c.muted }]}>
               {job.to.name}
             </Text>
           )}
-        </RowBody>
-      </Pressable>
+        </View>
+      </PressRow>
       {open && (
         <Sheet title={summary(job)} close={() => show(false)}>
           {!!job.error && (
             <Text
-              style={[s.detail, s.inset, { color: c.muted, marginBottom: 6 }]}
+              style={[s.body, s.inset, { color: c.muted, marginBottom: 6 }]}
             >
               {job.error}
             </Text>
@@ -344,60 +307,6 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
         </Sheet>
       )}
     </>
-  )
-}
-
-function Chip({
-  title,
-  on,
-  icon,
-  onPress,
-  trailing,
-}: {
-  title: string
-  on: boolean
-  icon?: ReactNode
-  onPress: () => void
-  trailing?: ReactNode
-}) {
-  const c = useColors()
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: on }}
-      style={{ minHeight: 48, justifyContent: "center" }}
-      onPress={onPress}
-    >
-      <View
-        style={[
-          s.row,
-          {
-            gap: 6,
-            paddingHorizontal: 12,
-            minHeight: 34,
-            borderRadius: 17,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: on ? c.focus + "40" : c.line,
-            backgroundColor: on ? c.focus + "18" : undefined,
-          },
-        ]}
-      >
-        {icon}
-        <Text
-          style={[
-            s.caption,
-            {
-              fontFamily: font.medium,
-              fontSize: 14,
-              color: on ? c.focus : c.muted,
-            },
-          ]}
-        >
-          {title}
-        </Text>
-        {trailing}
-      </View>
-    </Pressable>
   )
 }
 
@@ -470,6 +379,7 @@ export function Threads({
       <FlatList
         ref={list}
         data={shown}
+        ItemSeparatorComponent={FaceDivider}
         keyExtractor={(item) => item.id}
         {...pull}
         contentContainerStyle={listStyle}
@@ -477,16 +387,24 @@ export function Threads({
           <>
             {head}
             {!choose && (
-              <ScrollView
-                horizontal
+              <Sideways
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={[s.row, s.inset, { gap: 6 }]}
+                contentContainerStyle={[
+                  s.row,
+                  s.inset,
+                  { gap: 6, paddingTop: 6, paddingBottom: 2 },
+                ]}
               >
                 <Chip
                   title={views.find(([key]) => key === view)![1]}
-                  on
+                  on={view !== "people"}
                   onPress={() => pick(true)}
-                  trailing={<ChevronDown size={14} color={c.focus} />}
+                  trailing={
+                    <ChevronDown
+                      size={14}
+                      color={view === "people" ? c.muted : c.focus}
+                    />
+                  }
                 />
                 {!space &&
                   places.length > 1 &&
@@ -503,7 +421,7 @@ export function Threads({
                       }
                     />
                   ))}
-              </ScrollView>
+              </Sideways>
             )}
             {offline && <Notice>Offline</Notice>}
             {!archived &&
@@ -537,15 +455,10 @@ export function Threads({
       {picking && (
         <Sheet title="Show" close={() => pick(false)}>
           {views.map(([key, label]) => (
-            <RowLink
+            <Option
               key={key}
-              title={label}
-              leading={
-                <View style={{ width: 24 }}>
-                  {key === view && <Check size={20} color={c.focus} />}
-                </View>
-              }
-              trailing={false}
+              label={label}
+              on={key === view}
               onPress={() => {
                 pick(false)
                 remember(key)
@@ -554,43 +467,6 @@ export function Threads({
           ))}
         </Sheet>
       )}
-    </>
-  )
-}
-
-/** One Space's threads, on their own screen. */
-export function SpaceThreads({
-  route,
-  navigation: nav,
-}: Screen<"SpaceThreads">) {
-  const { row } = route.params
-  return (
-    <>
-      <Top
-        title="Threads"
-        sub={row.title}
-        leading={<SpaceIcon row={row} />}
-        back={() => nav.goBack()}
-        right={
-          <>
-            <Action
-              compact
-              icon={SearchIcon}
-              label="Search Threads"
-              onPress={() =>
-                nav.push("Search", { space: row.spaceId, threads: true })
-              }
-            />
-            <Action
-              compact
-              icon={SquarePen}
-              label="New Thread"
-              onPress={() => nav.push("New", { space: row.spaceId })}
-            />
-          </>
-        }
-      />
-      <Threads nav={nav} space={row.spaceId} />
     </>
   )
 }
@@ -607,7 +483,6 @@ export function Destination({ navigation, route }: Screen<"Destination">) {
           <RowLink
             icon={Plus}
             title="New Thread"
-            trailing={<ChevronRight size={16} />}
             onPress={() => navigation.replace("New", { note })}
           />
         }

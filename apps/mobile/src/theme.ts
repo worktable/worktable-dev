@@ -26,14 +26,19 @@ function palette(mode: ThemeMode) {
     dark,
     paper: color(m.canvas),
     raised: color(m.raised),
-    canvas: color(m.canvas),
+    /** A card, a field or a flat button on the page. */
+    panel: color(m.panel),
+    /** The quiet edge around a card. */
+    panelEdge: color(m.cardBorder),
+    /** What rises over the page: a sheet. */
     card: color(m.overlay),
     chat: color(theme.conversation[mode].background),
     bubble: color(dark ? theme.conversation.dark.muted : m.muted),
     ink: color(m.foreground),
     reading: color(m.readingForeground),
     muted: color(m.mutedForeground),
-    field: color(m.decorative),
+    /** A row under the finger, and the well behind an icon. */
+    press: color(m.decorative),
     primary,
     /** The fill of code, reactions and Doc links in a message. */
     inset: color(m.surfaceInset),
@@ -46,10 +51,27 @@ function palette(mode: ThemeMode) {
     line: color(m.border),
     edge: color(m.borderInputHover),
     focus: color(theme.accents.primaryText[mode]),
-    key: color(button.primaryFaceTop),
+    /** A folder's icon. */
+    folder: color(theme.accents.primaryText[mode]) + "99",
     contrast: theme.brand.appIconMark,
-    rim: color(button.primaryEdge),
-    highlight: color(button.primaryHighlight),
+    /** The web app's primary key: a lit face that stands on a thin edge. */
+    key: {
+      face: primary,
+      top: color(button.primaryFaceTop),
+      bottom: color(button.primaryFaceBottom),
+      highlight: color(button.primaryHighlight),
+      edge: color(button.primaryEdge),
+      shadow: color(button.primaryShadow),
+      ambient: color(button.primaryAmbientShadow),
+    },
+    /** How strongly a day shows on the two-week tracker. */
+    levels: [0.05, 0.15, 0.3, 0.5, 0.76].map(
+      (share) =>
+        color(m.foreground) +
+        Math.round(share * 255)
+          .toString(16)
+          .padStart(2, "0")
+    ),
     bronze: color(theme.accents.bronze[mode]),
     warning: color(theme.status.destructive[mode]),
     backdrop: color(theme.elevation[mode].navigationBackdrop),
@@ -63,7 +85,6 @@ export const light = palette("light"),
   dark = palette("dark")
 export const useColors = () => (useColorScheme() === "dark" ? dark : light)
 export const font = {
-  book: "GeneralMedium",
   medium: "GeneralMedium",
   strong: "GeneralSemibold",
   display: "Fraunces",

@@ -1,11 +1,14 @@
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import { FlatList, Pressable, Text, View } from "react-native"
-import { Alert } from "./alert"
 import { useQueryClient } from "@tanstack/react-query"
+import { impactAsync, ImpactFeedbackStyle } from "expo-haptics"
 import Check from "lucide-react-native/icons/check"
+import CircleAlert from "lucide-react-native/icons/circle-alert"
 import InboxIcon from "lucide-react-native/icons/inbox"
+import { Alert } from "./alert"
 import { request } from "./device"
 import type { Row } from "./model"
+import { Presence } from "./motion"
 import { open, type Nav } from "./navigation"
 import {
   fromRow,
@@ -16,135 +19,215 @@ import {
   useSession,
   useSpaces,
 } from "./session"
-import { Busy, Failure, listStyle, RowBody } from "./states"
+import { Busy, Failure, listStyle } from "./states"
 import { useScrollTop } from "./tabs"
-import { useLook } from "./Threads"
 import {
-  Action,
   Avatar,
+  Divider,
+  edge,
   Empty,
-  SpaceIcon,
-  Time,
   layout as s,
+  PressRow,
+  radius,
+  stamp,
   useColors,
 } from "./ui"
-import { font } from "./theme"
 
 type Pending = { items: { id?: string }[]; total: number }
 
-export function RequestLink({
-  row,
-  nav,
-  inbox = false,
-}: {
-  row: Row
-  nav: Nav
-  inbox?: boolean
-}) {
+/** Long enough to see the check before the row folds away. */
+const seen = 90
+const folded = seen + 200
+
+/** Lets a request go without answering it. */
+function useDone(row: Row) {
   const { origin, workspace } = useSession()
   const cache = useQueryClient()
-  const c = useColors()
-  const look = useLook()
-  const who = row.actor
-  const space = useSpaces().rows.find((r) => r.spaceId === row.spaceId)
-  async function done() {
-    cache.setQueryData<Pending>(["pending"], (held) => {
-      if (!held?.items.some((item) => item.id === row.doneId)) return held
-      return {
-        ...held,
-        items: held.items.filter((item) => item.id !== row.doneId),
-        total: held.total - 1,
-      }
-    })
-    try {
-      await request(
+  const [leaving, leave] = useState(false)
+  return {
+    leaving,
+    done: () => {
+      if (leaving) return
+      leave(true)
+      void impactAsync(ImpactFeedbackStyle.Light)
+      const gone = new Promise((resolve) => setTimeout(resolve, folded))
+      void request(
         origin,
         "pending/done",
         "POST",
         { id: row.doneId },
         workspace.contentEpoch
-      )
-    } catch {
-      Alert.alert("Couldn’t mark this done")
-    }
-    refresh(cache, ...threadLists, "pending")
-  }
-  const detail =
-    who && row.detail.startsWith(who + " · ")
-      ? row.detail.slice(who.length + 3)
-      : row.detail
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => open(nav, fromRow(row))}
-      style={({ pressed }) => [
-        s.row,
-        s.inset,
-        {
-          gap: 12,
-          alignItems: "flex-start",
-          backgroundColor: pressed ? c.field : undefined,
+      ).then(
+        async () => {
+          await gone
+          cache.setQueryData<Pending>(["pending"], (held) => {
+            if (!held?.items.some((item) => item.id === row.doneId)) return held
+            return {
+              ...held,
+              items: held.items.filter((item) => item.id !== row.doneId),
+              total: held.total - 1,
+            }
+          })
+          refresh(cache, ...threadLists, "pending")
         },
-      ]}
-    >
-      <View style={{ paddingTop: 12 }}>
-        {who ? (
-          <Avatar
-            name={who}
-            id={row.actorId}
-            {...look(row.actorId)}
-            size={34}
-          />
-        ) : (
-          <View
-            style={[
-              s.symbol,
-              { width: 34, height: 34, backgroundColor: c.field },
-            ]}
-          >
-            <InboxIcon size={19} color={c.muted} />
-          </View>
-        )}
-      </View>
-      <RowBody>
-        <View style={[s.row, { gap: 6 }]}>
-          <Text
-            numberOfLines={1}
-            style={[s.fill, s.caption, { color: c.muted }]}
-          >
-            {!!who && (
-              <Text
-                style={[s.label, { color: c.ink, fontFamily: font.strong }]}
-              >
-                {who + " · "}
-              </Text>
-            )}
+        () => {
+          leave(false)
+          Alert.alert("Couldn’t mark this done")
+        }
+      )
+    },
+  }
+}
+
+/** One thing waiting: what it's about, who asked and where, and Done. */
+function RequestRow({
+  row,
+  nav,
+  card = false,
+  scoped = false,
+  line,
+}: {
+  row: Row
+  nav: Pick<Nav, "push">
+  /** In the card on Home, without the words that were said. */
+  card?: boolean
+  /** In a Space, which goes without saying. */
+  scoped?: boolean
+  /** A line above it, there only while the row is. */
+  line: boolean
+}) {
+  const c = useColors()
+  const { leaving, done } = useDone(row)
+  const space = useSpaces().rows.find((r) => r.spaceId === row.spaceId)
+  const Icon = row.what?.startsWith("No") ? CircleAlert : InboxIcon
+  return (
+    <Presence open={!leaving} hold={seen}>
+      {line && <Divider />}
+      <PressRow
+        onPress={() => open(nav, fromRow(row))}
+        style={[
+          s.row,
+          { gap: 12, paddingVertical: 13, paddingHorizontal: card ? 14 : edge },
+        ]}
+      >
+        <View style={!card && { alignSelf: "flex-start" }}>
+          {row.actor ? (
+            <Avatar name={row.actor} id={row.actorId} />
+          ) : (
+            <View
+              style={[
+                s.center,
+                {
+                  width: 36,
+                  height: 36,
+                  padding: 0,
+                  borderRadius: 18,
+                  backgroundColor: c.press,
+                },
+              ]}
+            >
+              <Icon
+                size={18}
+                color={Icon === CircleAlert ? c.warning : c.muted}
+              />
+            </View>
+          )}
+        </View>
+        <View style={s.fill}>
+          <Text numberOfLines={2} style={[s.label, { color: c.ink }]}>
             {row.title}
           </Text>
-          {space && <SpaceIcon row={space} size={17} bare />}
-          {!!row.at && <Time at={row.at} />}
-        </View>
-        {!!detail && (
           <Text
-            numberOfLines={inbox ? 4 : 2}
-            style={[s.detail, { color: c.reading }]}
+            numberOfLines={3}
+            style={[s.detail, { color: c.muted, marginTop: 1 }]}
           >
-            {detail}
+            {[
+              [row.actor, row.what].filter(Boolean).join(" "),
+              !scoped && space?.title,
+              // Kept whole when the line breaks.
+              row.at && stamp(row.at).replace(/\s/g, "\u00a0"),
+            ]
+              .filter(Boolean)
+              // The dot stays with what is before it when the line breaks.
+              .join("\u00a0· ")}
           </Text>
-        )}
-      </RowBody>
-      {inbox && !!row.doneId && (
-        <View style={{ paddingTop: 4 }}>
-          <Action
-            compact
-            label={"Done, " + row.title}
-            icon={Check}
-            tone={c.muted}
-            onPress={() => void done()}
-          />
+          {!card && !!row.detail && (
+            <Text
+              numberOfLines={3}
+              style={[s.body, { color: c.reading, marginTop: 6 }]}
+            >
+              {row.detail}
+            </Text>
+          )}
         </View>
-      )}
-    </Pressable>
+        {!!row.doneId && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={"Done, " + row.title}
+            hitSlop={8}
+            onPress={done}
+            style={({ pressed }) => [
+              s.center,
+              {
+                width: 36,
+                height: 36,
+                padding: 0,
+                borderRadius: radius.tile,
+                borderWidth: 1,
+                borderColor: leaving ? c.primary : c.edge,
+                backgroundColor: leaving
+                  ? c.primary
+                  : pressed
+                    ? c.press
+                    : c.panel,
+              },
+              !card && { alignSelf: "flex-start" },
+            ]}
+          >
+            <Check size={17} color={leaving ? c.contrast : c.muted} />
+          </Pressable>
+        )}
+      </PressRow>
+    </Presence>
+  )
+}
+
+const keyOf = (row: Row, index: number) => row.doneId ?? row.path + index
+
+/** What needs someone, on Home and in a Space. */
+export function RequestCard({
+  rows,
+  nav,
+  scoped,
+}: {
+  rows: Row[]
+  nav: Pick<Nav, "push">
+  scoped?: boolean
+}) {
+  const c = useColors()
+  return (
+    <View
+      style={{
+        marginHorizontal: edge,
+        marginTop: 4,
+        overflow: "hidden",
+        borderRadius: radius.card,
+        borderWidth: 1,
+        borderColor: c.panelEdge,
+        backgroundColor: c.panel,
+      }}
+    >
+      {rows.map((row, index) => (
+        <RequestRow
+          card
+          key={keyOf(row, index)}
+          row={row}
+          nav={nav}
+          scoped={scoped}
+          line={index > 0}
+        />
+      ))}
+    </View>
   )
 }
 
@@ -160,14 +243,20 @@ export function Inbox({ nav }: { nav: Nav }) {
       ref={list}
       data={pending.rows}
       {...pull}
-      keyExtractor={(row, index) => row.doneId ?? row.path + index}
+      keyExtractor={keyOf}
       contentContainerStyle={listStyle}
-      renderItem={({ item }) => <RequestLink inbox row={item} nav={nav} />}
+      renderItem={({ item, index }) => (
+        <RequestRow row={item} nav={nav} line={index > 0} />
+      )}
       ListEmptyComponent={
         pending.isPending ? (
           <Busy round />
         ) : (
-          <Empty title="You’re all caught up" />
+          <Empty
+            icon={Check}
+            title="You’re all caught up"
+            body="What needs you shows up here."
+          />
         )
       }
     />

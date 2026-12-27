@@ -16,6 +16,8 @@ export type Row = {
   doneId?: string
   actor?: string
   actorId?: string
+  /** What the actor did, after their name; or what happened, without one. */
+  what?: string
   color?: string
   symbol?: string
   /** The group a Space names, for people who haven't arranged their own. */
@@ -70,11 +72,11 @@ function string(value: unknown) {
 
 // List excerpts have already lost their line breaks and may end halfway
 // through a fenced block. Never show diagram source in place of a summary.
-export function preview(excerpt: unknown, from?: unknown) {
+export function preview(excerpt: unknown) {
   const raw = string(excerpt).slice(0, 512)
   const fence = /(?:```|~~~)(\w*)/.exec(raw)
   const prose = fence ? raw.slice(0, fence.index) : raw
-  const text =
+  return (
     markdownPlainText(prose)
       // Marks that led a line, now in the middle of one.
       .replace(/(^|\s)[-*+]\s+\[[ xX]\]\s+/g, "$1")
@@ -82,7 +84,7 @@ export function preview(excerpt: unknown, from?: unknown) {
       .replace(/\s+/g, " ")
       .trim() ||
     (fence ? (fence[1]?.toLowerCase() === "mermaid" ? "Diagram" : "Code") : "")
-  return [string(record(from).name), text].filter(Boolean).join(" · ")
+  )
 }
 
 function list(value: unknown) {
@@ -230,42 +232,6 @@ export function arranged(
   ].filter((section) => section.data.length)
 }
 
-/** One sitting: what someone worked on in one Space, newest first. */
-export type Run = {
-  id: string
-  who: { id: string; name: string; person: boolean }
-  created: boolean
-  docs: Row[]
-  /** Docs beyond the ones listed. */
-  more: number
-}
-export function homeRuns(places: unknown, digest: unknown): Run[] {
-  return list(record(digest).runs).flatMap((run) => {
-    const [section] = homeSections(places, {
-      runs: [],
-      pins: list(run.docs).map((doc) => ({
-        ...doc,
-        spaceId: run.spaceId,
-        status: "active",
-      })),
-    })
-    const docs = section!.rows
-    if (!docs.length) return []
-    const actor = record(run.actor)
-    return {
-      id: string(run.id) || docs[0]!.path + docs[0]!.at,
-      who: {
-        id: string(actor.id),
-        name: string(actor.name),
-        person: actor.kind === "person",
-      },
-      created: list(run.docs)[0]?.created === true,
-      docs,
-      more: typeof run.more === "number" ? run.more : 0,
-    }
-  })
-}
-
 export function threads(value: unknown): Row[] {
   return list(record(value).threads).map((t) => {
     const location = record(t.location)
@@ -314,13 +280,14 @@ export function pending(value: unknown): Row[] {
               : undefined,
           actor: string(record(p.from).name),
           actorId: string(record(p.from).id),
-          detail:
+          what:
             p.kind === "deliveryFailed"
-              ? string(p.agentName) &&
-                (p.unconfirmed
-                  ? "No reply from " + string(p.agentName)
-                  : "Not delivered to " + string(p.agentName))
-              : preview(p.excerpt, p.from),
+              ? (p.unconfirmed ? "No reply from " : "Not delivered to ") +
+                (string(p.agentName) || "an agent")
+              : p.guestReviews
+                ? "needs review"
+                : "asked you",
+          detail: p.kind === "deliveryFailed" ? "" : preview(p.excerpt),
           path: threadPath(p.threadId, p.spaceId, p.messageId),
         }
       case "visitorComments":
@@ -334,7 +301,15 @@ export function pending(value: unknown): Row[] {
           actorId: string(record(p.from).id),
           spaceId: string(p.spaceId),
           at,
-          detail: preview(p.excerpt, p.from) || "Visitor comments",
+          what:
+            p.kind === "commentRequest"
+              ? "commented"
+              : p.kind === "visitorCommentsPaused"
+                ? "Visitor comments paused"
+                : typeof p.count === "number" && p.count > 1
+                  ? p.count + " visitor comments"
+                  : "Visitor comment",
+          detail: preview(p.excerpt),
           path:
             documentPath(p.spaceId, p.docPath) +
             (p.kind === "commentRequest"
@@ -346,9 +321,10 @@ export function pending(value: unknown): Row[] {
           title: string(p.skillTitle) || string(p.skillName),
           kind: "request",
           at,
-          detail: [string(p.agentName) || "An agent", proposed(p.change)].join(
+          what: [string(p.agentName) || "An agent", proposed(p.change)].join(
             " "
           ),
+          detail: "",
           path:
             "/library/" + string(p.entryId).split("/").map(segment).join("/"),
         }
@@ -359,7 +335,8 @@ export function pending(value: unknown): Row[] {
           at,
           actor: string(record(p.from).name),
           actorId: string(record(p.from).id),
-          detail: "Asked to add this agent",
+          what: "asked to add this agent",
+          detail: "",
           path: "/settings/agents",
         }
       // A newer server may ask for something this app hasn't heard of.
@@ -514,7 +491,9 @@ export function destination(path: string) {
   if (!route && !url.hash && !url.search)
     return { kind: "tab" as const, page: "Home" as const }
   const space = /^\/spaces\/([\w-]+)(?:\/folders\/(.+))?$/.exec(route)
-  if (space && !url.search && !url.hash) {
+  const tab = /^\?tab=(files|threads)$/.exec(url.search)?.[1] as
+    "files" | "threads" | undefined
+  if (space && (tab || !url.search) && !url.hash) {
     const folder: string[] = []
     try {
       if (space[2])
@@ -530,6 +509,7 @@ export function destination(path: string) {
       kind: "space" as const,
       id: space[1]!,
       folder: folder.length ? folder.join("/") + "/" : undefined,
+      ...(tab && { tab }),
     }
   }
   if (

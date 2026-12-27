@@ -2,7 +2,6 @@ import { test } from "bun:test"
 import assert from "node:assert/strict"
 import {
   arranged,
-  homeRuns,
   startingArrangement,
   destination,
   incomingPath,
@@ -127,7 +126,7 @@ test("open the specific message or comment, preserving personal and Space locati
     "thread:thr_1"
   )
   assert.equal(requests[0].actorId, "ptc_atlas")
-  assert.equal(requests[0].detail, "Atlas · Play Daylight? See Set list")
+  assert.equal(requests[0].detail, "Play Daylight? See Set list")
   assert.deepEqual(
     requests.map((i) => i.path),
     [
@@ -335,29 +334,6 @@ test("confirmed choices appear with the reply, including when the event stream w
   )
 })
 
-test("Home lists sittings, not files, and leaves out Spaces someone can't open", () => {
-  const spaces = [{ id: "a", name: "Music" }]
-  const doc = (path, created = false) => ({ path, title: path, created })
-  const actor = { kind: "agent", id: "x", name: "Atlas" }
-  const runs = [
-    {
-      id: "1",
-      actor,
-      spaceId: "a",
-      docs: [doc("one", true), doc("two")],
-      more: 3,
-    },
-    { id: "2", actor, spaceId: "gone", docs: [doc("three")], more: 0 },
-  ]
-  const [run, ...others] = homeRuns({ spaces }, { runs })
-  assert.equal(others.length, 0)
-  assert.equal(run.created, true)
-  assert.equal(run.more, 3)
-  assert.deepEqual(
-    run.docs.map((d) => d.path),
-    ["/spaces/a/documents/one", "/spaces/a/documents/two"]
-  )
-})
 test("Spaces keep the pins and groups the web app shows", () => {
   const row = (spaceId, group) => ({ spaceId, title: spaceId, group })
   const rows = [row("a", "side-quests"), row("b"), row("c", "Side-Quests")]
@@ -400,7 +376,7 @@ test("a request from a newer server still shows, and an agent asking to join ope
   })
   assert.equal(join.path, "/settings/agents")
   assert.equal(unknown.title, "New")
-  assert.equal(lost.detail, "No reply from Atlas")
+  assert.equal(lost.what, "No reply from Atlas")
 })
 
 test("only the page itself speaks to the app", () => {

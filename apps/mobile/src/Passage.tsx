@@ -51,10 +51,7 @@ export function Passage({
       caretHidden
       selectionColor={c.focus}
       accessibilityLabel="Passage"
-      style={[
-        layout.detail,
-        { fontSize: 16, lineHeight: 25, color: c.reading, padding: 0 },
-      ]}
+      style={[layout.label, { lineHeight: 25, color: c.reading, padding: 0 }]}
       onSelectionChange={({ nativeEvent }) => update(nativeEvent.selection)}
     />
   )

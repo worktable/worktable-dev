@@ -4,7 +4,10 @@ import type {
   DocumentSummary,
   HomeEditors,
   HomeFeed,
+  HomeRun,
+  HomeRunDoc,
 } from "@worktable/types"
+import { leadDoc } from "./latest-docs"
 import { isEmbeddedFile } from "./space-document-tree"
 import { datedSegment } from "./tree"
 
@@ -106,7 +109,8 @@ export function spaceFiles(
   for (const [path, { count, newest }] of facts) {
     if (path.includes("/")) continue
     const place = places.get(path)
-    const last = place?.runs[0]?.docs[0]
+    // The phone app can be talking to a server that doesn't send these yet.
+    const last = place?.runs?.[0]?.docs[0]
     const editor = editorOf(feed?.editors, newest.path)
     files.push({
       path,
@@ -143,4 +147,54 @@ export function sortFiles(
       : Number(Boolean(a.document)) - Number(Boolean(b.document)) ||
         a.name.localeCompare(b.name, undefined, { numeric: true })
   )
+}
+
+/** A doc on a shelf: what one sitting made or changed, or a doc on its own. */
+export interface ShelfCard {
+  doc: DocumentSummary | HomeRunDoc
+  actor?: ActivityActor
+  created: boolean
+  at?: string
+  more: HomeRunDoc[]
+  uncounted: number
+}
+
+/**
+ * The newest work as cards, one a sitting, then the newest docs until the
+ * shelf is full, so a place that has gone quiet still shows what it holds.
+ */
+export function shelfCards(
+  runs: readonly HomeRun[],
+  documents: readonly DocumentSummary[],
+  feed: HomeFeed | undefined,
+  limit: number
+): ShelfCard[] {
+  const cards = runs.slice(0, limit).map((run): ShelfCard => {
+    const lead = leadDoc(run)!
+    return {
+      doc: lead,
+      actor: run.actor,
+      created: lead.created,
+      at: lead.at,
+      more: run.docs.filter((doc) => doc !== lead),
+      uncounted: run.more,
+    }
+  })
+  if (cards.length === limit) return cards
+  const listed = new Set(runs.flatMap((run) => run.docs.map((doc) => doc.path)))
+  for (const document of newestDocuments(documents)) {
+    if (cards.length === limit) break
+    if (listed.has(document.path)) continue
+    cards.push({
+      doc: document,
+      actor: editorOf(feed?.editors, document.path),
+      created:
+        document.createdAt !== undefined &&
+        document.createdAt === document.updatedAt,
+      at: document.updatedAt,
+      more: [],
+      uncounted: 0,
+    })
+  }
+  return cards
 }

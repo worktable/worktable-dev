@@ -1,49 +1,30 @@
 import { Fragment, useMemo, useRef, useState } from "react"
-import { FlatList, SectionList, Text, TextInput, View } from "react-native"
+import { SectionList, Text, View } from "react-native"
 import { Alert } from "./alert"
-import { useIsFocused } from "@react-navigation/native"
 import { useQueryClient } from "@tanstack/react-query"
 import { setStringAsync } from "expo-clipboard"
-import Check from "lucide-react-native/icons/check"
-import Database from "lucide-react-native/icons/database"
 import FileText from "lucide-react-native/icons/file-text"
 import Folder from "lucide-react-native/icons/folder"
 import FolderInput from "lucide-react-native/icons/folder-input"
+import Layers from "lucide-react-native/icons/layers"
 import LinkIcon from "lucide-react-native/icons/link"
-import MessagesSquare from "lucide-react-native/icons/messages-square"
 import Pin from "lucide-react-native/icons/pin"
 import PinOff from "lucide-react-native/icons/pin-off"
 import Plus from "lucide-react-native/icons/plus"
-import SearchIcon from "lucide-react-native/icons/search"
 import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal"
-import SquarePen from "lucide-react-native/icons/square-pen"
-import type { DocumentListItem } from "../../../packages/types/src/documents"
-import type { DocListEntry } from "../../../packages/types/src/index"
-import type { SpaceFile } from "../../../packages/types/src/index"
-import {
-  findTreeNode,
-  getDocOrder,
-  getDocSort,
-  spaceDocumentTrees,
-} from "../../web/src/lib/space-document-tree"
-import {
-  humanizeSegment,
-  nodeTime,
-  type TreeNode,
-} from "../../web/src/lib/tree"
+import type { HomeFeed, HomePlace } from "../../../packages/types/src/activity"
 import { useArrangement } from "./arrange"
 import { request, RequestError } from "./device"
-import { useDocMenu } from "./DocRow"
 import { arranged, documentPath, type Row } from "./model"
-import type { Nav, Screen } from "./navigation"
+import type { Nav } from "./navigation"
 import {
+  homeFeed,
   refresh,
-  useFresh,
+  refreshWork,
   usePull,
   useRead,
   useSession,
   useSpaces,
-  useThreads,
 } from "./session"
 import { Busy, Failure, listStyle } from "./states"
 import { useScrollTop } from "./tabs"
@@ -51,17 +32,19 @@ import { NameSheet } from "./ThreadActions"
 import {
   Action,
   Choice,
-  docIcon,
   Empty,
-  RowLink,
+  FaceDivider,
+  layout as s,
+  Option,
+  PressRow,
   SectionTitle,
   Sheet,
   SheetField,
   SpaceIcon,
-  Top,
-  layout as s,
+  Time,
   useColors,
 } from "./ui"
+import { Faces, Tracker } from "./work"
 
 /** Pin, group, copy: the same for a Space wherever it is shown. */
 export function SpaceSheet({
@@ -73,7 +56,6 @@ export function SpaceSheet({
   close: () => void
   details: () => void
 }) {
-  const c = useColors()
   const { origin } = useSession()
   const { arrangement, pin, move, group } = useArrangement()
   const [view, show] = useState<"move" | "new">()
@@ -90,34 +72,25 @@ export function SpaceSheet({
       />
     )
   const current = arrangement?.spaceGroups[id]
-  const mark = (on: boolean) => (
-    <View style={{ width: 24 }}>
-      {on && <Check size={20} color={c.focus} />}
-    </View>
-  )
   if (view === "move" && arrangement)
     return (
       <Sheet title="Move to Group" close={close}>
         {[...arrangement.groups]
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((item) => (
-            <RowLink
+            <Option
               key={item.id}
-              title={item.name}
-              leading={mark(item.id === current)}
-              trailing={false}
+              label={item.name}
+              on={item.id === current}
               onPress={() => {
                 close()
                 move(id, item.id)
               }}
             />
           ))}
-        <RowLink
-          title="No Group"
-          leading={mark(
-            !arrangement.groups.some((item) => item.id === current)
-          )}
-          trailing={false}
+        <Option
+          label="No Group"
+          on={!arrangement.groups.some((item) => item.id === current)}
           onPress={() => {
             close()
             move(id)
@@ -166,9 +139,49 @@ export function SpaceSheet({
   )
 }
 
+/** One Space: its last two weeks, who worked there, and when. */
+function SpaceRow({
+  row,
+  place,
+  open,
+  menu,
+}: {
+  row: Row
+  place?: HomePlace
+  open: () => void
+  menu: () => void
+}) {
+  const c = useColors()
+  return (
+    <PressRow
+      accessibilityLabel={row.title}
+      onPress={open}
+      onLongPress={menu}
+      style={[s.item, { minHeight: 64 }]}
+    >
+      <SpaceIcon row={row} />
+      <View style={[s.fill, { gap: 6 }]}>
+        <Text numberOfLines={1} style={[s.label, { color: c.ink }]}>
+          {row.title}
+        </Text>
+        {place && <Tracker days={place.days} />}
+      </View>
+      {place && (
+        <>
+          <Faces actors={place.actors} />
+          <View style={{ minWidth: 54, alignItems: "flex-end" }}>
+            <Time at={Date.parse(place.lastAt)} />
+          </View>
+        </>
+      )}
+    </PressRow>
+  )
+}
+
 export function Spaces({ nav }: { nav: Nav }) {
   const q = useSpaces()
-  const pull = usePull(q)
+  const home = useRead<HomeFeed>(homeFeed)
+  const pull = usePull(q, home)
   const { arrangement } = useArrangement()
   const [picked, pick] = useState<Row>()
   const list = useRef<SectionList<Row>>(null)
@@ -176,6 +189,10 @@ export function Spaces({ nav }: { nav: Nav }) {
   const sections = useMemo(
     () => arranged(q.rows, arrangement),
     [q.rows, arrangement]
+  )
+  const places = useMemo(
+    () => new Map(home.data?.places?.map((place) => [place.id, place])),
+    [home.data]
   )
   if (q.isError && !q.data) return <Failure retry={() => void q.refetch()} />
   return (
@@ -187,8 +204,13 @@ export function Spaces({ nav }: { nav: Nav }) {
         stickySectionHeadersEnabled={false}
         keyExtractor={(row) => row.path}
         {...pull}
+        ItemSeparatorComponent={FaceDivider}
         ListEmptyComponent={
-          q.isPending ? <Busy /> : <Empty title="No Spaces yet" icon={Folder} />
+          q.isPending ? (
+            <Busy round />
+          ) : (
+            <Empty title="No Spaces yet" icon={Layers} />
+          )
         }
         renderSectionHeader={({ section }) =>
           section.title ? (
@@ -198,11 +220,11 @@ export function Spaces({ nav }: { nav: Nav }) {
           )
         }
         renderItem={({ item }) => (
-          <RowLink
-            title={item.title}
-            leading={<SpaceIcon row={item} />}
-            onPress={() => nav.push("Space", { row: item })}
-            onLongPress={() => pick(item)}
+          <SpaceRow
+            row={item}
+            place={places.get(item.spaceId!)}
+            open={() => nav.push("Space", { row: item })}
+            menu={() => pick(item)}
           />
         )}
       />
@@ -276,7 +298,6 @@ export function SpaceChoices({
   /** Only the ones someone can add to. */
   editable?: boolean
 }) {
-  const c = useColors()
   const { rows } = useSpaces()
   const { arrangement } = useArrangement()
   return arranged(
@@ -286,13 +307,11 @@ export function SpaceChoices({
     <Fragment key={title}>
       {!!title && <SectionTitle title={title} />}
       {data.map((row) => (
-        <RowLink
+        <Option
           key={row.path}
           leading={<SpaceIcon row={row} />}
-          title={row.title}
-          trailing={
-            row.spaceId === chosen && <Check size={18} color={c.focus} />
-          }
+          label={row.title}
+          on={row.spaceId === chosen}
           onPress={() => pick(row)}
         />
       ))}
@@ -324,7 +343,7 @@ export function ChooseSpace({
   )
 }
 
-function NewDoc({
+export function NewDoc({
   space,
   folder,
   close,
@@ -367,11 +386,7 @@ function NewDoc({
         },
         workspace.contentEpoch
       )
-      refresh(
-        cache,
-        "spaces/" + encodeURIComponent(space) + "/documents",
-        "home"
-      )
+      refreshWork(cache, space)
       opened(documentPath(space, result.path), title)
     } catch (error) {
       report(
@@ -407,7 +422,7 @@ function NewDoc({
         {!!error && (
           <Text
             accessibilityRole="alert"
-            style={[s.caption, { color: c.warning }]}
+            style={[s.detail, { color: c.warning }]}
           >
             {error}
           </Text>
@@ -420,254 +435,5 @@ function NewDoc({
         />
       </View>
     </Sheet>
-  )
-}
-
-const noDocs: DocListEntry[] = []
-
-type Collections = {
-  collections: {
-    id: string
-    name: string
-    description?: string
-    count?: number
-  }[]
-}
-
-function Count({ n }: { n: number }) {
-  const c = useColors()
-  return <Text style={[s.caption, { color: c.muted }]}>{n}</Text>
-}
-
-export function Space({ route, navigation: nav }: Screen<"Space">) {
-  const [menu, show] = useState<"create" | "doc" | "space" | undefined>(
-    route.params.create ? "doc" : undefined
-  )
-  const space = route.params.row.spaceId!,
-    spaces = useSpaces(),
-    row = spaces.rows.find((r) => r.spaceId === space) ?? route.params.row,
-    root = "spaces/" + encodeURIComponent(space),
-    q = useRead<{ documents: DocumentListItem[] }>(root + "/documents")
-  const folder = route.params.folder ?? ""
-  const records = useRead<Collections>(root + "/records", !folder)
-  const focused = useIsFocused()
-  useFresh(root + "/documents", focused)
-  useFresh(root + "/records", focused && !folder)
-  const pull = usePull(q, records)
-  const collections = folder ? [] : (records.data?.collections ?? [])
-  const threads = useThreads().data?.threads.filter(
-    (t) => t.location.kind === "space" && t.location.spaceId === space
-  )
-  const { menu: menuFor, sheet } = useDocMenu()
-  // The order, names and grouping the web app's sidebar gives them.
-  const settings = (spaces.data?.spaces as SpaceFile[] | undefined)?.find(
-    (item) => item.id === space
-  )
-  const { nodes, title } = useMemo(() => {
-    const { active } = spaceDocumentTrees({
-      documents: q.data?.documents ?? [],
-      docs: noDocs,
-      sort: settings ? getDocSort(settings) : "custom",
-      order: settings && getDocOrder(settings),
-      live: true,
-    })
-    const node = folder ? findTreeNode(active, folder.slice(0, -1)) : undefined
-    return {
-      // A Doc can share its name with a folder. It leads what's inside.
-      nodes: node?.format
-        ? [{ ...node, isFolder: false }, ...node.children]
-        : (node?.children ?? (folder ? [] : active)),
-      title:
-        node?.label ?? humanizeSegment(folder.slice(0, -1).split("/").at(-1)!),
-    }
-  }, [q.data, folder, settings])
-  const docRow = (node: TreeNode): Row => ({
-    kind: "doc",
-    title: node.label,
-    detail: row.title,
-    spaceId: space,
-    pathInSpace: node.path,
-    format: node.format?.id,
-    path: documentPath(space, node.path),
-    at: nodeTime(node) || undefined,
-  })
-  return (
-    <>
-      <Top
-        leading={<SpaceIcon row={row} />}
-        title={folder ? title : row.title}
-        sub={folder ? row.title : undefined}
-        onPress={() => show("space")}
-        back={() => nav.goBack()}
-        right={
-          <>
-            <Action
-              compact
-              icon={SearchIcon}
-              label="Search This Space"
-              onPress={() => nav.push("Search", { space })}
-            />
-            <Action
-              compact
-              icon={Plus}
-              label="Create"
-              onPress={() => show("create")}
-            />
-          </>
-        }
-      />
-      <FlatList
-        data={nodes}
-        {...pull}
-        contentContainerStyle={listStyle}
-        keyExtractor={(node) => (node.isFolder ? "folder:" : "") + node.path}
-        ListHeaderComponent={
-          <>
-            {!folder && (
-              <>
-                <RowLink
-                  icon={MessagesSquare}
-                  title="Threads"
-                  trailing={
-                    threads?.length ? <Count n={threads.length} /> : undefined
-                  }
-                  onPress={() => nav.push("SpaceThreads", { row })}
-                />
-                {!!collections.length && (
-                  <RowLink
-                    icon={Database}
-                    title="Records"
-                    trailing={<Count n={collections.length} />}
-                    onPress={() => nav.push("Records", { row })}
-                  />
-                )}
-                {!!nodes.length && <SectionTitle title="Docs" />}
-              </>
-            )}
-          </>
-        }
-        ListEmptyComponent={
-          q.isPending ? (
-            <Busy />
-          ) : q.isError && !q.data ? (
-            <Failure retry={() => void q.refetch()} />
-          ) : (
-            <Empty title="No Docs yet" icon={FileText} />
-          )
-        }
-        renderItem={({ item }) => {
-          if (item.isFolder)
-            return (
-              <RowLink
-                icon={Folder}
-                title={item.label}
-                onPress={() =>
-                  nav.push("Space", { row, folder: item.path + "/" })
-                }
-              />
-            )
-          const doc = docRow(item)
-          return (
-            <RowLink
-              icon={docIcon(doc.format, doc.pathInSpace)}
-              title={doc.title}
-              at={doc.at}
-              onPress={() =>
-                nav.push("Web", { path: doc.path, title: doc.title })
-              }
-              onLongPress={() => menuFor(doc)}
-            />
-          )
-        }}
-      />
-      {sheet}
-      {menu === "space" && (
-        <SpaceSheet
-          row={row}
-          close={() => show(undefined)}
-          details={() => nav.push("Web", { path: row.path, title: row.title })}
-        />
-      )}
-      {menu === "create" && (
-        <Sheet title={row.title} close={() => show(undefined)}>
-          {!row.readOnly && (
-            <Choice
-              icon={FileText}
-              label="New Doc"
-              onPress={() => show("doc")}
-            />
-          )}
-          <Choice
-            icon={SquarePen}
-            label="New Thread"
-            onPress={() => {
-              show(undefined)
-              nav.push("New", { space })
-            }}
-          />
-        </Sheet>
-      )}
-      {menu === "doc" && (
-        <NewDoc
-          space={space}
-          folder={folder}
-          close={() => show(undefined)}
-          opened={(path, title) => {
-            show(undefined)
-            nav.push("Web", { path, title })
-          }}
-        />
-      )}
-    </>
-  )
-}
-
-/** One Space's collections. A collection itself opens in the web app. */
-export function Records({ route, navigation: nav }: Screen<"Records">) {
-  const { row } = route.params
-  const q = useRead<Collections>(
-    "spaces/" + encodeURIComponent(row.spaceId!) + "/records"
-  )
-  const pull = usePull(q)
-  return (
-    <>
-      <Top
-        title="Records"
-        sub={row.title}
-        leading={<SpaceIcon row={row} />}
-        back={() => nav.goBack()}
-      />
-      <FlatList
-        data={q.data?.collections}
-        {...pull}
-        contentContainerStyle={listStyle}
-        keyExtractor={(item) => item.id}
-        ListEmptyComponent={
-          q.isPending ? (
-            <Busy />
-          ) : q.isError ? (
-            <Failure retry={() => void q.refetch()} />
-          ) : (
-            <Empty title="No Records yet" icon={Database} />
-          )
-        }
-        renderItem={({ item }) => (
-          <RowLink
-            icon={Database}
-            title={item.name}
-            detail={item.description}
-            trailing={
-              item.count === undefined ? undefined : <Count n={item.count} />
-            }
-            onPress={() =>
-              nav.push("Web", {
-                path: row.path + "/records/" + encodeURIComponent(item.id),
-                title: item.name,
-              })
-            }
-          />
-        )}
-      />
-    </>
   )
 }

@@ -127,6 +127,7 @@ function controlsChunk(id: string) {
     id.endsWith("/packages/ui/src/components/fade-row.tsx") ||
     id.endsWith("/apps/web/src/lib/archiving.ts") ||
     id.endsWith("/apps/web/src/lib/home-visit.ts") ||
+    id.endsWith("/apps/web/src/lib/latest-docs.ts") ||
     id.endsWith("/packages/ui/src/lib/motion.ts")
   )
     return "home-parts"

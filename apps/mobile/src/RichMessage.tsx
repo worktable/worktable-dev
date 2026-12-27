@@ -50,7 +50,7 @@ export const reading = {
   includeFontPadding: false,
 } as const
 export const quoted = {
-  fontFamily: font.book,
+  fontFamily: font.medium,
   fontSize: 14,
   lineHeight: 20,
   letterSpacing: 0.28,
@@ -129,7 +129,7 @@ export function Picture({ id, uri }: { id: string; uri?: string }) {
         width,
         height: width / shape,
         borderRadius: 14,
-        backgroundColor: c.field,
+        backgroundColor: c.press,
       }}
     />
   )
@@ -166,7 +166,7 @@ export function FileChip({ name, size }: { name: string; size?: number }) {
           {name}
         </Text>
         {!!size && (
-          <Text style={[s.caption, { fontSize: 12, color: c.muted }]}>
+          <Text style={[s.detail, { fontSize: 12, color: c.muted }]}>
             {weight(size)}
           </Text>
         )}
@@ -378,7 +378,7 @@ export const RichMessage = memo(function RichMessage({
       strike = false,
       destination = "",
       marked = false
-    const family = face.family ?? font.book
+    const family = face.family ?? font.medium
     const parts: ReactNode[] = []
     const say = (
       content: string,
@@ -575,7 +575,7 @@ export const RichMessage = memo(function RichMessage({
             {
               alignSelf: "flex-start",
               borderRadius: 9.6,
-              backgroundColor: pressed ? c.field : c.inset,
+              backgroundColor: pressed ? c.press : c.inset,
               paddingHorizontal: 5,
               gap: 4,
             },
@@ -783,7 +783,7 @@ export const RichMessage = memo(function RichMessage({
                 style={[
                   reading,
                   {
-                    fontFamily: font.book,
+                    fontFamily: font.medium,
                     color: c.muted,
                     minWidth: 40,
                     textAlign: "right",
@@ -829,7 +829,7 @@ export const RichMessage = memo(function RichMessage({
           borderRadius: 16,
           borderWidth: 1,
           borderColor: chosen ? c.focus : answer ? c.edge : c.line,
-          backgroundColor: pressed ? c.field : answer ? c.raised : undefined,
+          backgroundColor: pressed ? c.press : answer ? c.raised : undefined,
         })}
       >
         {chosen && <Check size={16} color={c.focus} strokeWidth={2.4} />}

@@ -20,11 +20,8 @@ import {
 } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import type {
-  ActivityActor,
   DocumentSummary,
   HomeFeed,
-  HomeRun,
-  HomeRunDoc,
   ResolvedStartHerePin,
   WithContentRevision,
   WithPicture,
@@ -57,7 +54,8 @@ import {
   RecordChips,
 } from "@/components/spaces/file-rows"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { leadDoc, useHomeFeed } from "@/lib/home"
+import { useHomeFeed } from "@/lib/home"
+import { leadDoc } from "@/lib/latest-docs"
 import { recognitionChip } from "@/lib/recognition"
 import { SpaceNewMenu } from "@/components/spaces/space-new-menu"
 import { activityQueryKeys } from "@/lib/activity"
@@ -72,6 +70,8 @@ import {
   newestDocuments,
   spaceFiles,
   topFolder,
+  shelfCards,
+  type ShelfCard,
 } from "@/lib/space-files"
 import { spaceTab } from "@/lib/space-tab"
 import { MemberWelcome } from "@/components/getting-started/member-welcome"
@@ -92,56 +92,6 @@ const FOUND_ROWS = 50
 
 const shelfGrid =
   "grid grid-cols-2 gap-3.5 @min-[34rem]/page:grid-cols-3 @min-[44rem]/page:grid-cols-4 @min-[60rem]/page:grid-cols-5 [&>:nth-child(5)]:hidden @min-[60rem]/page:[&>:nth-child(5)]:flex @max-[44rem]/page:@min-[34rem]/page:[&>:nth-child(4)]:hidden"
-
-/** A doc on a shelf: what one sitting made or changed, or a doc on its own. */
-interface ShelfCard {
-  doc: DocumentSummary | HomeRunDoc
-  actor?: ActivityActor
-  created: boolean
-  at?: string
-  more: HomeRunDoc[]
-  uncounted: number
-}
-
-/**
- * The newest work as cards, one a sitting, then the newest docs until the
- * shelf is full, so a place that has gone quiet still shows what it holds.
- */
-function shelfCards(
-  runs: readonly HomeRun[],
-  documents: readonly DocumentSummary[],
-  feed: HomeFeed | undefined,
-  limit: number
-): ShelfCard[] {
-  const cards = runs.slice(0, limit).map((run): ShelfCard => {
-    const lead = leadDoc(run)!
-    return {
-      doc: lead,
-      actor: run.actor,
-      created: lead.created,
-      at: lead.at,
-      more: run.docs.filter((doc) => doc !== lead),
-      uncounted: run.more,
-    }
-  })
-  if (cards.length === limit) return cards
-  const listed = new Set(runs.flatMap((run) => run.docs.map((doc) => doc.path)))
-  for (const document of newestDocuments(documents)) {
-    if (cards.length === limit) break
-    if (listed.has(document.path)) continue
-    cards.push({
-      doc: document,
-      actor: editorOf(feed?.editors, document.path),
-      created:
-        document.createdAt !== undefined &&
-        document.createdAt === document.updatedAt,
-      at: document.updatedAt,
-      more: [],
-      uncounted: 0,
-    })
-  }
-  return cards
-}
 
 export function SpaceOverview({
   spaceId,

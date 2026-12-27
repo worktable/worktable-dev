@@ -41,6 +41,7 @@ class WorktableDeviceModule : Module() {
       Prop("ink") { view: QuotePassage, color: Int -> view.passage.setTextColor(color) }
       Prop("highlight") { view: QuotePassage, color: Int -> view.passage.highlightColor = color }
     }
+    View(SidewaysArea::class) {}
     View(TextMarks::class) {
       // Each mark is its color, radius, reach above and below the baseline, and to its sides.
       Prop("marks") { view: TextMarks, marks: List<List<Double>> ->

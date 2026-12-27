@@ -52,8 +52,8 @@ internal object Routes {
   private val attachment = Regex("$THREAD/files/$ATTACHMENT")
   private val document = Regex("$SPACE/documents/file")
   private val allowed = mapOf(
-    "GET" to "workspace|spaces|home|pending|search|recent|$SPACE/(?:documents(?:/reference)?|records)|$THREADS(?:/participants)?|$THREAD(?:/shared)?|$MESSAGE",
-    "POST" to "spaces|$THREADS|$THREAD/messages|$MESSAGE/(?:reactions|retry|withdraw)|$THREAD/files/$ATTACHMENT/save|pending/done|$SPACE/(?:docs|documents/reference)|$COLLECTION/query",
+    "GET" to "workspace|spaces|home|pending|search|recent|$SPACE(?:/(?:documents(?:/reference)?|records))?|$THREADS(?:/participants)?|$THREAD(?:/shared)?|$MESSAGE",
+    "POST" to "spaces|$THREADS|$THREAD/messages|$MESSAGE/(?:reactions|retry|withdraw)|$THREAD/files/$ATTACHMENT/save|pending/done|$SPACE/(?:docs|documents/(?:reference|lifetime))|$COLLECTION/query",
     "PUT" to "$THREAD/(?:place|lifetime)|$MESSAGE/assignment|home/pins|profile/navigation",
     "PATCH" to THREAD,
     "DELETE" to "$THREADS/uploads/$ATTACHMENT",

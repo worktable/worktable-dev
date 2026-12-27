@@ -1,11 +1,12 @@
-import { useEffect, useState, type ComponentProps } from "react"
-import { Pressable, ScrollView, Text, View } from "react-native"
+import { useEffect, useState } from "react"
+import { Pressable, Text, View } from "react-native"
 import { setStringAsync } from "expo-clipboard"
 import Check from "lucide-react-native/icons/check"
 import Copy from "lucide-react-native/icons/copy"
 import WrapText from "lucide-react-native/icons/text-wrap"
 import type { LucideIcon } from "lucide-react-native"
 import { codeLanguageName } from "../../../packages/ui/src/lib/code-language"
+import { Sideways } from "./controls"
 import { usePref } from "./prefs"
 import { font, useColors } from "./theme"
 
@@ -36,21 +37,13 @@ export function BlockButton({
         borderRadius: 6,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? c.field : undefined,
+        backgroundColor: pressed ? c.press : undefined,
       })}
     >
       <Icon size={14} color={active ? c.focus : c.muted} />
     </Pressable>
   )
 }
-
-/**
- * Scrolls sideways, as tall as what's in it. A ScrollView grows to fill what
- * it's in, which made a bubble holding one far too tall.
- */
-export const Sideways = (props: ComponentProps<typeof ScrollView>) => (
-  <ScrollView horizontal {...props} style={{ flexGrow: 0, flexShrink: 0 }} />
-)
 
 /** Code with its language, and the web app's Wrap and Copy. */
 export function CodeBlock({

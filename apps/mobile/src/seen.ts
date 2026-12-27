@@ -8,7 +8,7 @@ import type { ThreadReadResult } from "../../../packages/types/src/threads"
 // everything read from here is asked for again as soon as it's on screen.
 const root = new Directory(Paths.document, "seen-v1")
 const kept =
-  /^(?:workspace|home|spaces|pending|threads\?archived=exclude|(?:spaces\/[^/]+\/)?threads\/(?:participants|thr_[\w-]+)|spaces\/[^/]+\/(?:documents|records))$/
+  /^(?:workspace|home\?\S+|spaces|pending|threads\?archived=exclude|(?:spaces\/[^/]+\/)?threads\/(?:participants|thr_[\w-]+)|spaces\/[^/]+(?:\/(?:documents|records))?)$/
 const threadLimit = 80
 const messageLimit = 60
 

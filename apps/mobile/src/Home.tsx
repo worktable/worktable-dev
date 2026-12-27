@@ -1,210 +1,128 @@
-import { useMemo, useRef, useState, type ComponentRef } from "react"
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native"
-import ChevronDown from "lucide-react-native/icons/chevron-down"
-import ChevronRight from "lucide-react-native/icons/chevron-right"
-import ChevronUp from "lucide-react-native/icons/chevron-up"
+import { useEffect, useMemo, useRef, type ComponentRef } from "react"
+import { AppState, RefreshControl, ScrollView, Text, View } from "react-native"
+import { useIsFocused } from "@react-navigation/native"
+import FileText from "lucide-react-native/icons/file-text"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import StickyNote from "lucide-react-native/icons/sticky-note"
-import type { HomeFeed } from "../../../packages/types/src/activity"
-import { RequestLink } from "./Inbox"
-import { homeRuns, homeSections, type Row, type Run } from "./model"
+import type { HomeFeed, HomeRun } from "../../../packages/types/src/activity"
+import { ArchivingLine } from "./Archiving"
+import { useDocMenu } from "./DocRow"
+import { RequestCard } from "./Inbox"
+import type { Row } from "./model"
 import type { Nav } from "./navigation"
 import {
+  homeFeed,
+  useKnown,
   usePending,
   usePull,
   useRead,
-  useSession,
   useSpaces,
-  type Workspace,
 } from "./session"
-import { useDocMenu } from "./DocRow"
-import { Busy, Failure, listStyle, RowBody } from "./states"
+import { Busy, Failure, listStyle } from "./states"
 import { useScrollTop } from "./tabs"
 import {
-  Avatar,
-  docIcon,
+  Empty,
+  layout as s,
+  PressTile,
   RowLink,
   SectionTitle,
   SpaceIcon,
-  Time,
-  layout as s,
   useColors,
 } from "./ui"
+import { visitHome } from "./visit"
+import { docRow, Latest, Onward, openDoc, PinChip, Shelf } from "./work"
 
-/** What to call whoever did something: the name they go by now, or You. */
-function useName() {
-  const { workspace } = useSession()
-  const now = useRead<Workspace>("workspace").data ?? workspace
-  return ({ id, name, person }: Run["who"]) => {
-    const current = now.presentations?.[id]?.name || name
-    if (!person) return current || "An agent"
-    return !now.teamContext || now.person?.activityId === id
-      ? "You"
-      : current || "Someone"
-  }
-}
+/** Spaces whose newest work shows; Activity has the rest. */
+const groups = 4
+/** Docs under each Space before More, and under the only one there is. */
+const groupSize = 3
+const aloneSize = 8
 
-function RunLink({
-  run,
-  nav,
+/** The newest work in one Space, under its name. */
+function SpaceGroup({
   space,
+  runs,
+  limit,
+  nav,
   menu,
 }: {
-  run: Run
+  space: Row
+  runs: HomeRun[]
+  limit: number
   nav: Nav
-  space?: Row
   menu: (row: Row) => void
 }) {
   const c = useColors()
-  const nameOf = useName()
-  const { workspace } = useSession()
-  const now = useRead<Workspace>("workspace").data ?? workspace
-  const look = now.presentations?.[run.who.id]
-  const [open, show] = useState(false)
-  const [lead, ...rest] = run.docs
-  const others = rest.length + run.more
-  const name = nameOf(run.who)
-  const visit = (row: Row) =>
-    nav.push("Web", { path: row.path, title: row.title })
+  const enter = () => nav.push("Space", { row: space })
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => visit(lead!)}
-        onLongPress={() => menu(lead!)}
-        style={({ pressed }) => [
-          s.row,
-          s.inset,
-          { gap: 12, backgroundColor: pressed ? c.field : undefined },
-        ]}
+    <View style={{ marginBottom: 26 }}>
+      <PressTile
+        accessibilityLabel={space.title}
+        onPress={enter}
+        style={[s.row, s.inset, { gap: 12, minHeight: 44 }]}
       >
-        <Avatar
-          name={name === "You" ? now.person?.name || name : name}
-          id={run.who.id}
-          platform={look?.platform}
-          icon={look?.icon}
-          size={34}
-        />
-        <RowBody>
-          <View style={s.row}>
-            <Text
-              numberOfLines={1}
-              style={[s.fill, s.label, { color: c.ink, fontSize: 16 }]}
-            >
-              {lead!.title}
-            </Text>
-            {!!lead!.at && <Time at={lead!.at} />}
-          </View>
-          <View style={[s.row, { gap: 5 }]}>
-            {space && <SpaceIcon row={space} size={14} bare />}
-            <Text
-              numberOfLines={1}
-              style={[
-                s.caption,
-                { flexShrink: 1, fontSize: 14, color: c.muted },
-              ]}
-            >
-              {lead!.detail} · {name} {run.created ? "created" : "edited"}
-            </Text>
-            {others > 0 && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: open }}
-                hitSlop={14}
-                onPress={() => show(!open)}
-                style={[s.row, { gap: 2 }]}
-              >
-                <Text style={[s.caption, { fontSize: 14, color: c.focus }]}>
-                  · {others} More
-                </Text>
-                {open ? (
-                  <ChevronUp size={14} color={c.focus} />
-                ) : (
-                  <ChevronDown size={14} color={c.focus} />
-                )}
-              </Pressable>
-            )}
-          </View>
-        </RowBody>
-      </Pressable>
-      {open &&
-        rest.map((row) => {
-          const Icon = docIcon(row.format, row.pathInSpace)
-          return (
-            <Pressable
-              key={row.path}
-              accessibilityRole="button"
-              onPress={() => visit(row)}
-              onLongPress={() => menu(row)}
-              style={({ pressed }) => [
-                s.row,
-                {
-                  minHeight: 46,
-                  paddingLeft: 62,
-                  paddingRight: 16,
-                  backgroundColor: pressed ? c.field : undefined,
-                },
-              ]}
-            >
-              <Icon size={17} color={c.muted} strokeWidth={1.8} />
-              <Text
-                numberOfLines={1}
-                style={[s.fill, s.label, { color: c.reading }]}
-              >
-                {row.title}
-              </Text>
-              {!!row.at && <Time at={row.at} />}
-            </Pressable>
-          )
-        })}
-      {open && run.more > 0 && (
-        <Text
-          style={[
-            s.caption,
-            { color: c.muted, paddingLeft: 62, paddingVertical: 8 },
-          ]}
-        >
-          And {run.more} more
+        <SpaceIcon row={space} />
+        <Text numberOfLines={1} style={[s.title, s.fill, { color: c.ink }]}>
+          {space.title}
         </Text>
-      )}
-    </>
+      </PressTile>
+      <Latest
+        runs={runs}
+        limit={limit}
+        space={space}
+        nav={nav}
+        menu={menu}
+        rest={<Onward label="Open Space" onPress={enter} />}
+      />
+    </View>
   )
 }
 
-export function Home({ nav, showInbox }: { nav: Nav; showInbox: () => void }) {
+function greeting(name?: string) {
+  const hour = new Date().getHours()
+  const part =
+    hour >= 5 && hour < 12
+      ? "Good morning"
+      : hour >= 12 && hour < 18
+        ? "Good afternoon"
+        : "Good evening"
+  // Someone who hasn't said their name isn't greeted by one.
+  const first = name?.trim().split(/\s+/)[0]
+  return first && first !== "Owner" ? `${part}, ${first}` : part
+}
+
+export function Home({
+  nav,
+  shown,
+  showInbox,
+}: {
+  nav: Nav
+  /** Whether Home is the tab that is open. */
+  shown: boolean
+  showInbox: () => void
+}) {
   const c = useColors(),
-    p = usePending(),
+    pending = usePending(),
     places = useSpaces(),
-    home = useRead<HomeFeed>("home")
-  const pull = usePull(home, places, p)
-  const { width } = useWindowDimensions()
+    home = useRead<HomeFeed>(homeFeed)
+  const { workspace } = useKnown()
+  const pull = usePull(home, places, pending)
   const list = useRef<ComponentRef<typeof ScrollView>>(null)
   useScrollTop("Home", list)
   const { menu, sheet } = useDocMenu()
-  const pins = useMemo(
-    () =>
-      places.data && home.data
-        ? homeSections(places.data, home.data)[0]!.rows
-        : [],
-    [places.data, home.data]
+  const here = useIsFocused() && shown
+  useEffect(() => {
+    if (!here) return
+    visitHome()
+    const app = AppState.addEventListener("change", (state) => {
+      if (state === "active") visitHome()
+    })
+    return () => app.remove()
+  }, [here])
+  const spaces = useMemo(
+    () => new Map(places.rows.map((row) => [row.spaceId!, row])),
+    [places.rows]
   )
-  const runs = useMemo(
-    () =>
-      places.data && home.data
-        ? homeRuns(places.data, home.data).slice(0, 6)
-        : [],
-    [places.data, home.data]
-  )
-  const placeOf = (row: Row) =>
-    places.rows.find((place) => place.spaceId === row.spaceId)
   if (!home.data || !places.data)
     return home.isError || places.isError ? (
       <Failure
@@ -214,9 +132,21 @@ export function Home({ nav, showInbox }: { nav: Nav; showInbox: () => void }) {
         }}
       />
     ) : (
-      <Busy />
+      <Busy round />
     )
-  const bare = !pins.length && !runs.length
+  const runs = home.data.runs.filter((run) => spaces.has(run.spaceId))
+  const active = (home.data.places ?? []).filter(
+    (place) => spaces.has(place.id) && !!place.runs?.length
+  )
+  // Quiet for two weeks, or a server that doesn't say: what came last.
+  const latest = active.length
+    ? active.map((place) => ({ id: place.id, runs: place.runs }))
+    : [...new Set(runs.map((run) => run.spaceId))].map((id) => ({
+        id,
+        runs: runs.filter((run) => run.spaceId === id),
+      }))
+  const pins = (home.data.pins ?? []).filter((pin) => spaces.has(pin.spaceId))
+  const total = pending.data?.total ?? 0
   return (
     <ScrollView
       ref={list}
@@ -231,111 +161,94 @@ export function Home({ nav, showInbox }: { nav: Nav; showInbox: () => void }) {
         />
       }
     >
-      {p.rows[0] && (
+      <Text
+        accessibilityRole="header"
+        style={[s.display, s.inset, { color: c.ink, marginTop: 22 }]}
+      >
+        {greeting(workspace.person?.name)}
+      </Text>
+      {!!pending.rows.length && (
         <>
-          <Pressable
-            onPress={showInbox}
-            accessibilityRole="button"
-            style={[s.row, s.inset, { minHeight: 48, paddingTop: 6, gap: 5 }]}
-          >
-            <Text style={[s.title, s.fill, { color: c.ink }]}>Inbox</Text>
-            <Text style={[s.caption, { color: c.focus }]}>{p.data?.total}</Text>
-            <ChevronRight size={15} color={c.focus} />
-          </Pressable>
-          {p.rows.slice(0, 2).map((row, i) => (
-            <RequestLink key={row.path + i} row={row} nav={nav} />
-          ))}
+          <SectionTitle
+            title="Inbox"
+            action={
+              total > 3 && <Onward label={`All ${total}`} onPress={showInbox} />
+            }
+          />
+          <RequestCard rows={pending.rows.slice(0, 3)} nav={nav} />
         </>
       )}
       {!!pins.length && (
         <>
           <SectionTitle title="Pinned" />
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={[
-              s.inset,
-              s.row,
-              { paddingVertical: 4, alignItems: "stretch" },
-            ]}
-          >
-            {pins.map((r) => (
-              <Pressable
-                key={r.path}
-                accessibilityRole="button"
-                onPress={() =>
-                  nav.push("Web", { path: r.path, title: r.title })
-                }
-                onLongPress={() => menu(r)}
-                style={({ pressed }) => ({
-                  padding: 12,
-                  width: Math.min(220, Math.max(146, (width - 42) / 2)),
-                  minHeight: 74,
-                  borderRadius: 12,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: c.edge,
-                  backgroundColor: pressed ? c.field : c.raised,
-                  gap: 5,
-                })}
-              >
-                <View style={s.row}>
-                  <SpaceIcon size={20} row={placeOf(r) ?? r} />
-                  <Text
-                    style={[s.caption, s.fill, { color: c.muted }]}
-                    numberOfLines={1}
-                  >
-                    {r.detail}
-                  </Text>
-                </View>
-                <Text
-                  numberOfLines={2}
-                  style={[
-                    s.title,
-                    { color: c.ink, fontSize: 15, lineHeight: 20 },
-                  ]}
-                >
-                  {r.title}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
+          <Shelf>
+            {pins.map((pin) => {
+              const space = spaces.get(pin.spaceId)!
+              return (
+                <PinChip
+                  key={pin.spaceId + "/" + pin.path}
+                  pin={{
+                    ...pin,
+                    row: docRow(
+                      pin.spaceId,
+                      {
+                        path: pin.path,
+                        title: pin.title ?? pin.path.split("/").at(-1)!,
+                        formatId: pin.formatId ?? "",
+                      },
+                      space.title
+                    ),
+                  }}
+                  tint={c.recognition(space.spaceId!, space.color)}
+                  open={(row) => openDoc(nav, row)}
+                  menu={menu}
+                />
+              )
+            })}
+          </Shelf>
         </>
       )}
-      {!!runs.length && (
+      {latest.length ? (
         <>
-          <SectionTitle title="Recent" />
-          {runs.map((run) => (
-            <RunLink
-              key={run.id}
-              run={run}
+          <SectionTitle title="Latest" />
+          <View style={{ height: 4 }} />
+          {latest.slice(0, groups).map((place) => (
+            <SpaceGroup
+              key={place.id}
+              space={spaces.get(place.id)!}
+              runs={
+                latest.length === 1
+                  ? runs.filter((run) => run.spaceId === place.id)
+                  : place.runs
+              }
+              limit={latest.length === 1 ? aloneSize : groupSize}
               nav={nav}
-              space={placeOf(run.docs[0]!)}
               menu={menu}
             />
           ))}
-        </>
-      )}
-      {bare && !!places.rows.length && (
-        <>
-          <SectionTitle title="Spaces" />
-          {places.rows.map((row) => (
-            <RowLink
-              key={row.path}
-              title={row.title}
-              leading={<SpaceIcon row={row} />}
-              onPress={() => nav.push("Space", { row })}
+          <View style={[s.inset, { marginBottom: 14 }]}>
+            <Onward
+              label="All Activity"
+              onPress={() =>
+                nav.push("Web", { path: "/activity", title: "Activity" })
+              }
             />
-          ))}
+          </View>
         </>
-      )}
-      <View style={{ marginTop: 12 }}>
-        <RowLink
-          title="Private Notes"
-          icon={StickyNote}
-          trailing={<LockKeyhole size={16} color={c.muted} />}
-          onPress={() => nav.push("Notes")}
+      ) : (
+        <Empty
+          icon={FileText}
+          title="Nothing here yet"
+          body="What you and your agents make shows up here."
         />
-      </View>
+      )}
+      <ArchivingLine items={home.data.temporary ?? []} nav={nav} />
+      <RowLink
+        title="Private Notes"
+        icon={StickyNote}
+        trailing={<LockKeyhole size={16} color={c.muted} />}
+        onPress={() => nav.push("Notes")}
+      />
       {sheet}
     </ScrollView>
   )

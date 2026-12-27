@@ -1,15 +1,7 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react"
-import {
-  BackHandler,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native"
+import { BackHandler, Platform, Text, View } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
 import Bell from "lucide-react-native/icons/bell"
-import ChevronDown from "lucide-react-native/icons/chevron-down"
 import FileText from "lucide-react-native/icons/file-text"
 import FolderPlus from "lucide-react-native/icons/folder-plus"
 import History from "lucide-react-native/icons/history"
@@ -29,7 +21,13 @@ import type { Page } from "./model"
 import { useDestination, type Screen } from "./navigation"
 import { Notes } from "./Notes"
 import { hasNotifications, LinkSettings, Notifications } from "./PhoneSettings"
-import { useFresh, usePending, useSession, useSpaces } from "./session"
+import {
+  useFresh,
+  usePending,
+  useSession,
+  useSpaces,
+  homeFeed,
+} from "./session"
 import { ChooseSpace, NewSpace, Spaces } from "./Spaces"
 import { TopContext } from "./tabs"
 import { Threads } from "./Threads"
@@ -37,9 +35,10 @@ import {
   Action,
   WorktableTile,
   Choice,
+  layout as s,
   Navigation,
   Sheet,
-  layout as s,
+  Top,
   useColors,
 } from "./ui"
 
@@ -69,7 +68,7 @@ export function Browse({
   const [menu, show] = useState<Menu>()
   const focused = useIsFocused()
   const close = () => show(undefined)
-  useFresh("home", focused && page === "Home")
+  useFresh(homeFeed, focused && page === "Home")
   useEffect(() => {
     if (!origin || !incoming) return
     let active = true
@@ -114,69 +113,51 @@ export function Browse({
     go(() => nav.push("Web", { path, title }))
   return (
     <TopContext.Provider value={tops}>
-      <View
-        style={[
-          s.bar,
-          {
-            gap: 0,
-            paddingLeft: 16,
-            paddingRight: 8,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderColor: c.line,
-          },
-        ]}
-      >
-        {page === "Home" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={workspace.name + ", Menu"}
-            onPress={() => show("account")}
-            style={[s.row, s.fill, { minHeight: 48, gap: 8 }]}
-          >
-            <WorktableTile />
-            <Text
-              style={[s.title, { color: c.ink, fontSize: 18, flexShrink: 1 }]}
-              numberOfLines={1}
-            >
-              {workspace.name}
-            </Text>
-            <ChevronDown size={16} color={c.muted} />
-          </Pressable>
-        ) : (
-          <Text
-            accessibilityRole="header"
-            style={[
-              s.fill,
-              s.title,
-              { fontSize: 21, lineHeight: 29, color: c.ink },
-            ]}
-          >
-            {page === "Notes" ? "Private Notes" : page}
-          </Text>
-        )}
-        {page === "Inbox" && hasNotifications && (
-          <Action
-            compact
-            icon={Bell}
-            label="Notifications"
-            onPress={() => show("notifications")}
-          />
-        )}
-        {page === "Notes" ? (
-          <Action label="Connect" icon={LockKeyhole} onPress={disconnect} />
-        ) : (
-          <Action
-            compact
-            icon={SearchIcon}
-            label="Search"
-            onPress={() => nav.push("Search", { threads: page === "Threads" })}
-          />
-        )}
-      </View>
+      <Top
+        place
+        leading={page === "Home" ? <WorktableTile /> : undefined}
+        title={
+          page === "Home"
+            ? workspace.name
+            : page === "Notes"
+              ? "Private Notes"
+              : page
+        }
+        menu={page === "Home"}
+        onPress={page === "Home" ? () => show("account") : undefined}
+        right={
+          page === "Notes" ? (
+            <Action label="Connect" icon={LockKeyhole} onPress={disconnect} />
+          ) : (
+            <>
+              {page === "Inbox" && hasNotifications && (
+                <Action
+                  compact
+                  icon={Bell}
+                  label="Notifications"
+                  onPress={() => show("notifications")}
+                />
+              )}
+              <Action
+                compact
+                icon={SearchIcon}
+                label="Search"
+                onPress={() =>
+                  nav.push("Search", { threads: page === "Threads" })
+                }
+              />
+            </>
+          )
+        }
+      />
       {visited.map((key) => (
         <View style={[s.fill, key !== page && { display: "none" }]} key={key}>
           {key === "Home" ? (
-            <Home nav={nav} showInbox={() => select("Inbox")} />
+            <Home
+              nav={nav}
+              shown={page === "Home"}
+              showInbox={() => select("Inbox")}
+            />
           ) : key === "Threads" ? (
             <Threads nav={nav} />
           ) : key === "Spaces" ? (
@@ -220,10 +201,7 @@ export function Browse({
         <NewSpace close={close} opened={(row) => nav.push("Space", { row })} />
       )}
       {menu === "account" && (
-        <Sheet title={workspace.name} close={close}>
-          <Text style={[s.caption, s.inset, { color: c.muted }]}>
-            {new URL(origin).host}
-          </Text>
+        <Sheet title={workspace.name} sub={new URL(origin).host} close={close}>
           <Choice
             icon={History}
             label="Activity"

@@ -9,6 +9,7 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 import { HelpIcon } from "@/components/help/help"
 import { dayFromToday, daysUntil, type ArchivingItem } from "@/lib/archiving"
+import { activityLevel } from "@/lib/latest-docs"
 import { useActorName } from "@/lib/queries"
 
 /** Names a part of Home or Space Home; everything under it is smaller. */
@@ -80,14 +81,6 @@ const LEVELS = [
   "bg-[color-mix(in_oklch,var(--foreground)_50%,transparent)]",
   "bg-[color-mix(in_oklch,var(--foreground)_76%,transparent)]",
 ] as const
-
-function level(count: number): number {
-  if (count <= 0) return 0
-  if (count <= 2) return 1
-  if (count <= 5) return 2
-  if (count <= 12) return 3
-  return 4
-}
 
 function dayName(date: Date, today: boolean): string {
   return today
@@ -161,7 +154,10 @@ export function Tracker({
         <span
           key={index}
           onPointerEnter={() => setHovered(index)}
-          className={cn("aspect-square rounded-[3px]", LEVELS[level(dayCount)])}
+          className={cn(
+            "aspect-square rounded-[3px]",
+            LEVELS[activityLevel(dayCount)]
+          )}
         />
       ))}
       {hovered !== null && (

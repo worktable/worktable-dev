@@ -75,7 +75,7 @@ function Render({ code, full = false }: { code: string; full?: boolean }) {
   }, [c, code, full])
   if (!source || size < 0)
     return (
-      <Text selectable style={[layout.caption, { color: c.reading }]}>
+      <Text selectable style={[layout.detail, { color: c.reading }]}>
         {code}
       </Text>
     )

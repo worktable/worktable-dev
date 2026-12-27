@@ -2,6 +2,8 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack"
 import { threadList, type Conversation, type Item } from "./session"
 import type { Page, Note, Row } from "./model"
 
+/** The views of one Space. */
+export type SpaceTab = "latest" | "files" | "threads"
 export type Routes = {
   Start: { page?: Page } | undefined
   /** No id yet: a thread whose first message, `job`, is on its way. */
@@ -9,16 +11,14 @@ export type Routes = {
   Web: { path: string; title?: string }
   Capture: { item: Note | null }
   Notes: undefined
-  Space: { row: Row; folder?: string; create?: boolean }
-  SpaceThreads: { row: Row }
-  Records: { row: Row }
+  Space: { row: Row; folder?: string; create?: boolean; tab?: SpaceTab }
   Search: { thread?: Conversation; space?: string; threads?: boolean }
   New: { space?: string; note?: Note; to?: string } | undefined
   Destination: { note: Note }
 }
 export type Screen<P extends keyof Routes> = NativeStackScreenProps<Routes, P>
 export type Nav = Screen<"Start">["navigation"]
-export function open(nav: Nav, item: Item) {
+export function open(nav: Pick<Nav, "push">, item: Item) {
   if (item.kind === "thread") nav.push("Conversation", item.value)
   else nav.push("Web", { path: item.path })
 }
@@ -73,6 +73,7 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
             detail: "",
           },
           folder: dest.folder,
+          tab: dest.tab,
         })
         break
       }

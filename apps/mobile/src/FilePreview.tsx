@@ -35,8 +35,9 @@ import {
 } from "./ui"
 import { notice } from "./Notice"
 import { SpaceChoices } from "./Spaces"
-import { useSpaces, useSession, refresh } from "./session"
+import { refreshWork, useSession, useSpaces } from "./session"
 import { device, request } from "./device"
+import { font } from "./theme"
 
 const maxPreview = 128 * 1024
 function TextFile({ name, uri }: { name: string; uri: string }) {
@@ -89,8 +90,9 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
                 selectable
                 key={i}
                 style={[
-                  index ? s.detail : s.label,
-                  { color: c.reading, fontSize: 14 },
+                  s.detail,
+                  !index && { fontFamily: font.strong },
+                  { color: c.reading },
                 ]}
               >
                 {row[i]}
@@ -99,7 +101,7 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
           )}
         />
         {(columns < count || visible.length <= rowCount) && (
-          <Text style={[s.caption, { color: c.muted }]}>
+          <Text style={[s.detail, { color: c.muted }]}>
             Showing the first {visible.length - 1} rows and {columns} columns
           </Text>
         )}
@@ -108,7 +110,7 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
   }
   return (
     <ScrollView style={s.fill} contentContainerStyle={{ padding: 18 }}>
-      <Text selectable style={[s.detail, { color: c.reading }]}>
+      <Text selectable style={[s.body, { color: c.reading }]}>
         {text || "Empty file"}
       </Text>
     </ScrollView>
@@ -223,11 +225,7 @@ function SaveToSpace({ path, done }: { path: string; done: () => void }) {
         { spaceId },
         workspace.contentEpoch
       )
-      refresh(
-        cache,
-        "spaces/" + encodeURIComponent(spaceId) + "/documents",
-        "home"
-      )
+      refreshWork(cache, spaceId)
       done()
       notice(`Saved to ${space}`)
     } catch {
@@ -287,7 +285,7 @@ export function FilePreview({
   }
   const other = (
     <View style={s.center}>
-      <FileText size={42} color={c.muted} />
+      <FileText size={28} strokeWidth={1.6} color={c.muted} />
       <Text style={[s.title, { color: c.ink }]}>{name}</Text>
       {uri && <Action primary label="Open" onPress={() => void open()} />}
     </View>
@@ -313,7 +311,7 @@ export function FilePreview({
                 <Action
                   compact
                   icon={Share}
-                  label="Share file"
+                  label="Share File"
                   onPress={share}
                 />
               )}

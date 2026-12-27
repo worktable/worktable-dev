@@ -392,8 +392,8 @@ function Opening() {
         style={{
           width: "60%",
           height: 30,
-          backgroundColor: c.field,
-          borderRadius: 7,
+          backgroundColor: c.press,
+          borderRadius: 6,
           marginBottom: 24,
         }}
       />
@@ -403,7 +403,7 @@ function Opening() {
           style={{
             width: `${width}%`,
             height: 14,
-            backgroundColor: c.field,
+            backgroundColor: c.press,
             borderRadius: 6,
           }}
         />

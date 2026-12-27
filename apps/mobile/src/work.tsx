@@ -12,9 +12,12 @@ import {
   activityLevel,
   groupDocs,
   type GroupDoc,
-  type ShelfCard,
 } from "../../web/src/lib/latest-docs"
-import { folderLabel, topFolder } from "../../web/src/lib/space-files"
+import {
+  folderLabel,
+  topFolder,
+  type ShelfCard,
+} from "../../web/src/lib/space-files"
 import { documentPath, type Row } from "./model"
 import { Presence } from "./motion"
 import type { Nav } from "./navigation"

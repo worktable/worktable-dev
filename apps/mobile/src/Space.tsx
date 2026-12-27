@@ -8,6 +8,7 @@ import {
   type FlatListProps,
 } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
+import AlertTriangle from "lucide-react-native/icons/triangle-alert"
 import Database from "lucide-react-native/icons/database"
 import FileText from "lucide-react-native/icons/file-text"
 import Folder from "lucide-react-native/icons/folder"
@@ -26,8 +27,8 @@ import type {
   DocListEntry,
   SpaceFile as SpaceSettings,
 } from "../../../packages/types/src/index"
-import { shelfCards } from "../../web/src/lib/latest-docs"
 import {
+  documentListItemArchived,
   findTreeNode,
   getDocOrder,
   getDocSort,
@@ -39,8 +40,11 @@ import {
   folderFacts,
   folderLabel,
   newestDocuments,
+  shelfCards,
   sortFiles,
   spaceFiles,
+  topFolder,
+  type SpaceFile,
 } from "../../web/src/lib/space-files"
 import { nodeTime, type TreeNode } from "../../web/src/lib/tree"
 import { ArchivingLine } from "./Archiving"
@@ -387,6 +391,31 @@ function RecordChips({
   )
 }
 
+/**
+ * Files whose names clash, which the Docs a Space counts leave out. The web
+ * app shows them in its sidebar; here this list is the only place they appear.
+ */
+const clashes = (
+  items: DocumentListItem[] | undefined,
+  known: Contents["facts"]
+): SpaceFile[] => {
+  const found = new Map<string, SpaceFile>()
+  for (const item of items ?? []) {
+    if (item.kind !== "conflict" || documentListItemArchived(item)) continue
+    const folder = topFolder(item.pathKey)
+    if (folder && known.has(folder)) continue
+    const path = folder ?? item.pathKey
+    found.set(path, {
+      path,
+      name: folderLabel(path),
+      count: folder ? (found.get(path)?.count ?? 0) + 1 : undefined,
+      actors: [],
+      at: 0,
+    })
+  }
+  return [...found.values()]
+}
+
 const matching = (documents: DocumentSummary[], query: string) => {
   const wanted = query.trim().toLowerCase()
   return newestDocuments(
@@ -403,8 +432,11 @@ function FilesTab(place: Place) {
   const pull = usePull(documents, feed, records)
   const [query, set] = useState("")
   const files = useMemo(
-    () => sortFiles(spaceFiles(current, facts, feed.data), "name"),
-    [current, facts, feed.data]
+    () => [
+      ...sortFiles(spaceFiles(current, facts, feed.data), "name"),
+      ...clashes(documents.data?.documents, facts),
+    ],
+    [current, facts, feed.data, documents.data]
   )
   if (!documents.data)
     return documents.isError ? (
@@ -430,7 +462,10 @@ function FilesTab(place: Place) {
     <FileList
       pull={pull}
       data={files}
-      keyExtractor={(file) => (file.document ? "d:" : "f:") + file.path}
+      keyExtractor={(file) =>
+        (file.document ? "d:" : file.count === undefined ? "c:" : "f:") +
+        file.path
+      }
       ListHeaderComponent={<>{find}</>}
       ListFooterComponent={
         <RecordChips
@@ -442,6 +477,21 @@ function FilesTab(place: Place) {
       renderItem={({ item }) =>
         item.document ? (
           <DocLine {...place} document={item.document} menu={menu} />
+        ) : item.count === undefined ? (
+          <WorkRow
+            icon={AlertTriangle}
+            title={item.name}
+            onPress={() =>
+              openDoc(
+                nav,
+                docRow(
+                  row.spaceId!,
+                  { path: item.path, title: item.name, formatId: "" },
+                  row.title
+                )
+              )
+            }
+          />
         ) : (
           <WorkRow
             icon={Folder}
@@ -549,7 +599,11 @@ function FolderPage(
         )
         return (
           <WorkRow
-            icon={docIcon(doc.format, doc.pathInSpace)}
+            icon={
+              item.kind === "conflict"
+                ? AlertTriangle
+                : docIcon(doc.format, doc.pathInSpace)
+            }
             title={doc.title}
             by={editorOf(editors, item.path)}
             at={nodeTime(item) || undefined}

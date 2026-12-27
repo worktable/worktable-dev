@@ -1,11 +1,4 @@
-import type {
-  ActivityActor,
-  DocumentSummary,
-  HomeFeed,
-  HomeRun,
-  HomeRunDoc,
-} from "@worktable/types"
-import { editorOf, newestDocuments } from "./space-files"
+import type { ActivityActor, HomeRun, HomeRunDoc } from "@worktable/types"
 
 // Which docs stand for the newest work, on Home and in a Space. The phone app
 // picks them the same way, from here.
@@ -54,56 +47,6 @@ export function groupDocs(
   while (shown.length < limit && rest.length > 0) shown.push(rest.shift()!)
   shown.sort(newest)
   return { shown, rest, uncounted }
-}
-
-/** A doc on a shelf: what one sitting made or changed, or a doc on its own. */
-export interface ShelfCard {
-  doc: DocumentSummary | HomeRunDoc
-  actor?: ActivityActor
-  created: boolean
-  at?: string
-  more: HomeRunDoc[]
-  uncounted: number
-}
-
-/**
- * The newest work as cards, one a sitting, then the newest docs until the
- * shelf is full, so a place that has gone quiet still shows what it holds.
- */
-export function shelfCards(
-  runs: readonly HomeRun[],
-  documents: readonly DocumentSummary[],
-  feed: HomeFeed | undefined,
-  limit: number
-): ShelfCard[] {
-  const cards = runs.slice(0, limit).map((run): ShelfCard => {
-    const lead = leadDoc(run)!
-    return {
-      doc: lead,
-      actor: run.actor,
-      created: lead.created,
-      at: lead.at,
-      more: run.docs.filter((doc) => doc !== lead),
-      uncounted: run.more,
-    }
-  })
-  if (cards.length === limit) return cards
-  const listed = new Set(runs.flatMap((run) => run.docs.map((doc) => doc.path)))
-  for (const document of newestDocuments(documents)) {
-    if (cards.length === limit) break
-    if (listed.has(document.path)) continue
-    cards.push({
-      doc: document,
-      actor: editorOf(feed?.editors, document.path),
-      created:
-        document.createdAt !== undefined &&
-        document.createdAt === document.updatedAt,
-      at: document.updatedAt,
-      more: [],
-      uncounted: 0,
-    })
-  }
-  return cards
 }
 
 // ── What is new since someone was last on Home ─────────────

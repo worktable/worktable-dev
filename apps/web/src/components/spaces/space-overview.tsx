@@ -55,7 +55,7 @@ import {
 } from "@/components/spaces/file-rows"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useHomeFeed } from "@/lib/home"
-import { leadDoc, shelfCards, type ShelfCard } from "@/lib/latest-docs"
+import { leadDoc } from "@/lib/latest-docs"
 import { recognitionChip } from "@/lib/recognition"
 import { SpaceNewMenu } from "@/components/spaces/space-new-menu"
 import { activityQueryKeys } from "@/lib/activity"
@@ -70,6 +70,8 @@ import {
   newestDocuments,
   spaceFiles,
   topFolder,
+  shelfCards,
+  type ShelfCard,
 } from "@/lib/space-files"
 import { spaceTab } from "@/lib/space-tab"
 import { MemberWelcome } from "@/components/getting-started/member-welcome"

@@ -5,6 +5,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query"
 import type {
   ActivityActor,
@@ -110,6 +111,22 @@ function pendingOptions(spaceId?: string) {
 /** How an item is told from a later one in the same thread or comment. */
 export function pendingKey(item: PendingItem): string {
   return `${item.id}@${item.at}`
+}
+
+/** Takes what was just closed out of every list that already has it. */
+export async function dropPending(
+  queryClient: QueryClient,
+  gone: (item: PendingItem) => boolean
+) {
+  const { pending: queryKey } = activityQueryKeys
+  // A read that began before would bring it back.
+  await queryClient.cancelQueries({ queryKey })
+  queryClient.setQueriesData<PendingResult>({ queryKey }, (current) => {
+    if (!current?.items.some(gone)) return current
+    const items = current.items.filter((item) => !gone(item))
+    return { items, total: items.length }
+  })
+  void queryClient.invalidateQueries({ queryKey })
 }
 
 /** Leaves out what was answered or let go here and is still on its way. */

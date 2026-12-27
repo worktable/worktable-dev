@@ -154,6 +154,9 @@ function threadRequests(requests: ViewerThreadRequest[]): PendingItem[] {
         name: shown.author.name,
       },
       excerpt: shown.excerpt,
+      ...(asked || shown === oldest
+        ? {}
+        : { excerptMessageId: shown.messageId }),
       ...(asked ? { question: asked.question } : {}),
     }
   })

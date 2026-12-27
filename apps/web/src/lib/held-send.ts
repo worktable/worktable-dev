@@ -8,6 +8,7 @@ interface HeldSend {
   closes: string[]
   /** What the toast says until it goes. */
   said: string
+  /** Resolves once the lists here no longer show what it closed. */
   send: () => Promise<unknown>
   /** Puts back what the person had, when they undo or it can't be sent. */
   back?: () => void
@@ -35,8 +36,12 @@ function change(edit: (next: Set<string>) => void) {
   for (const listener of listeners) listener()
 }
 
-function reopen(held: HeldSend) {
+function reveal(held: HeldSend) {
   change((next) => held.closes.forEach((key) => next.delete(key)))
+}
+
+function reopen(held: HeldSend) {
+  reveal(held)
   held.back?.()
 }
 
@@ -47,14 +52,18 @@ function flush() {
   waiting = null
   clearTimeout(timer)
   toast.dismiss(TOAST)
-  held.send().catch((error: unknown) => {
-    reopen(held)
-    toast.error(
-      error instanceof Error && error.message
-        ? error.message
-        : "Couldn’t send. Try again."
-    )
-  })
+  held.send().then(
+    // The lists say so by themselves now. Asked again, it shows again.
+    () => reveal(held),
+    (error: unknown) => {
+      reopen(held)
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : "Couldn’t send. Try again."
+      )
+    }
+  )
 }
 
 const TOAST = "held-send"

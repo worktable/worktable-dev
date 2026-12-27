@@ -10,7 +10,7 @@ import type {
   ThreadRenameResult,
   ThreadWaitResult,
 } from "@worktable/types"
-import { fetchJSON, type ReadOptions } from "./http"
+import { fetchJSON, lastingBody, type ReadOptions } from "./http"
 import { withThreadBlocks } from "./thread-blocks"
 
 export type ThreadListScope = { kind: "all" } | ThreadLocation
@@ -21,9 +21,6 @@ export type ThreadParticipant = ParticipantRef & {
   platform?: AgentPlatformId
   icon?: string | null
 }
-/** What a browser still sends on once its page is gone is limited to 64 KB. */
-const KEEPALIVE_LIMIT = 60_000
-
 type ThreadManagementResult = { threadId: string; revision: number }
 
 export function threadScopeContains(
@@ -160,10 +157,7 @@ export function postThreadReply(
 ): Promise<ThreadPostResponse> {
   return fetchJSON(
     `${threadBase(location)}/${encodeURIComponent(threadId)}/messages`,
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    }
+    { method: "POST", ...lastingBody(input) }
   )
 }
 
@@ -174,10 +168,9 @@ export function answerThreadQuestions(
   messageId: string,
   input: { answers: ThreadAnswer[]; idempotencyKey: string }
 ): Promise<ThreadPostResponse> {
-  const body = JSON.stringify(input)
   return fetchJSON(
     `${threadBase(location)}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/answer`,
-    { method: "POST", body, keepalive: body.length < KEEPALIVE_LIMIT }
+    { method: "POST", ...lastingBody(input) }
   )
 }
 

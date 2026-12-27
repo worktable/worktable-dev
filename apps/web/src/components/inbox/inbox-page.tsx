@@ -29,14 +29,14 @@ import { NoteHint, QuestionCard } from "@/components/inbox/question-card"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import {
-  activityQueryKeys,
+  dropPending,
   finishPending,
   pendingKey,
   useInboxHistory,
   usePending,
 } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
-import { replyAnnotation } from "@/lib/annotations-api"
+import { prepareReply } from "@/lib/annotations-api"
 import { createClientId } from "@/lib/client-id"
 import { holdSend } from "@/lib/held-send"
 import { answeredHere, itemWords } from "@/lib/inbox-words"
@@ -432,13 +432,21 @@ const locationOf = (item: { spaceId: string | null }): ThreadLocation =>
     ? { kind: "space", spaceId: item.spaceId }
     : { kind: "worktable" }
 
+/** Unsent replies, kept while the app is open: Undo and Back find them. */
+const replies = new Map<string, string>()
+
 /** Someone's question or message, answered or let go in place. */
 function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
   const nameOf = useActorName()
   const queryClient = useQueryClient()
   const showPosted = useShowPosted()
   const box = useRef<HTMLTextAreaElement>(null)
-  const [reply, setReply] = useState("")
+  const key = pendingKey(item)
+  const [reply, writeReply] = useState(() => replies.get(key) ?? "")
+  const setReply = (text: string) => {
+    replies.set(key, text)
+    writeReply(text)
+  }
   const who = nameOf(item.from)
   const questions = useQuestions(
     item.kind === "threadRequest" && item.question
@@ -452,17 +460,17 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
         }
       : undefined
   )
-  const reread = () =>
-    queryClient.invalidateQueries({ queryKey: activityQueryKeys.pending })
+  const drop = () =>
+    dropPending(queryClient, (other) => pendingKey(other) === key)
 
   const letGo = () =>
     holdSend({
-      closes: [pendingKey(item)],
+      closes: [key],
       undone: onUndone,
       said: questions ? "Dismissed" : "Done",
       send: async () => {
         await finishPending(item.id)
-        await reread()
+        await drop()
       },
     })
 
@@ -470,8 +478,11 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
     const body = reply.trim()
     if (!body) return
     const idempotencyKey = createClientId("inbox-reply")
+    const sendComment =
+      item.kind === "commentRequest" &&
+      prepareReply(item.spaceId, item.annotationId, body, idempotencyKey)
     holdSend({
-      closes: [pendingKey(item)],
+      closes: [key],
       undone: onUndone,
       said: `Sent to ${who}`,
       send: async () => {
@@ -486,10 +497,9 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
                 : { responseIdentityId: null }),
             })
           )
-        } else {
-          await replyAnnotation(item.spaceId, item.annotationId, body)
-        }
-        await reread()
+        } else if (sendComment) await sendComment()
+        replies.delete(key)
+        await drop()
       },
     })
   }
@@ -549,14 +559,15 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
 /** What they wrote. A long message is read whole once it is open. */
 function Words({ item }: { item: Asked }) {
   const cut = item.kind === "threadRequest" && item.excerpt.endsWith("…")
+  const messageId =
+    item.kind === "threadRequest"
+      ? (item.excerptMessageId ?? item.messageId)
+      : undefined
   const { data } = useQuery({
-    queryKey: [
-      "thread-message",
-      item.kind === "threadRequest" && item.messageId,
-    ],
+    queryKey: ["thread-message", messageId],
     queryFn: () =>
-      item.kind === "threadRequest"
-        ? readThreadMessage(locationOf(item), item.threadId, item.messageId)
+      item.kind === "threadRequest" && messageId
+        ? readThreadMessage(locationOf(item), item.threadId, messageId)
         : null,
     enabled: cut,
     staleTime: Infinity,

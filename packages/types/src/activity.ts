@@ -154,6 +154,8 @@ export type PendingItem =
       messageId: string
       from: ActivityActor
       excerpt: string
+      /** The message `excerpt` begins, when it isn't the oldest. */
+      excerptMessageId?: string
       /** What that message asks, when an agent asked it with choices. */
       question?: ThreadQuestionSet
       /** Only on a request returned by Inbox history. */

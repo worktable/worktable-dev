@@ -5,11 +5,10 @@ import type {
   ThreadLocation,
   ThreadQuestionSet,
 } from "@worktable/types"
-import { activityQueryKeys } from "./activity"
+import { dropPending } from "./activity"
 import { createClientId } from "./client-id"
 import { closedHere, holdSend } from "./held-send"
 import { HttpError } from "./http"
-import { THREAD_STREAM, isSpaceLive } from "./space-observation"
 import { answerThreadQuestions } from "./threads-api"
 import { useShowPosted } from "./use-thread-mutations"
 
@@ -100,10 +99,11 @@ export function useQuestions(asked: AskedQuestions | undefined) {
           if (!(error instanceof HttpError && error.status === 409)) throw error
         }
         setDraft(messageId, undefined)
-        if (!isSpaceLive(THREAD_STREAM))
-          void queryClient.invalidateQueries({
-            queryKey: activityQueryKeys.pending,
-          })
+        await dropPending(
+          queryClient,
+          (item) =>
+            item.kind === "threadRequest" && item.messageId === messageId
+        )
       },
       ...(back ? { back } : {}),
       ...(asked.onUndone ? { undone: asked.onUndone } : {}),

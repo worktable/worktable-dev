@@ -16,6 +16,7 @@ import {
 import { ItemLink, ItemSummary } from "@/components/inbox/inbox-item"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { answeredHere } from "@/lib/inbox-words"
+import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { leave, showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName, useSpaces } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
@@ -35,9 +36,12 @@ const PENDING_ROWS = 3
  */
 function PendingRow({
   item,
+  inPlace,
   onDone,
 }: {
   item: PendingItem
+  /** Opens where it lives: the Inbox leaves out what archived Spaces hold. */
+  inPlace: boolean
   /** Lets the item go without answering it. */
   onDone: (id: string, row: HTMLElement | null) => Promise<void>
 }) {
@@ -46,20 +50,21 @@ function PendingRow({
   const className =
     "flex min-w-0 flex-1 press-row items-start gap-3 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   const children = <ItemSummary item={item} nameOf={nameOf} />
-  if (!answeredHere(item))
-    return (
-      <ItemLink item={item} className={className}>
-        {children}
-      </ItemLink>
-    )
-  const link = (
-    <Link to="/inbox" search={{ item: item.id }} className={className}>
+  const place = (
+    <ItemLink item={item} className={className}>
       {children}
-    </Link>
+    </ItemLink>
   )
+  if (!answeredHere(item)) return place
   return (
     <>
-      {link}
+      {inPlace ? (
+        place
+      ) : (
+        <Link to="/inbox" search={{ item: item.id }} className={className}>
+          {children}
+        </Link>
+      )}
       {/* Beside the row where nothing hovers; over its end, on hover, where
           a pointer can. */}
       <span className="mr-3.5 flex shrink-0 transition-opacity [@media(hover:hover)]:absolute [@media(hover:hover)]:right-3 [@media(hover:hover)]:bottom-3 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:has-[:focus-visible]:opacity-100">
@@ -146,6 +151,8 @@ export function PendingSection({
     }
   }
   const { data: spaces } = useSpaces()
+  const space = spaces?.find(({ id }) => id === spaceId)
+  const archived = space !== undefined && Boolean(getSpaceArchiveInfo(space))
   const [showAll, setShowAll] = useState(false)
   const items = pending.data?.items ?? []
   const failed = pending.isError && !pending.data
@@ -193,6 +200,7 @@ export function PendingSection({
     >
       <PendingRow
         item={item}
+        inPlace={archived}
         onDone={done}
       />
     </li>

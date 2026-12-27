@@ -335,6 +335,7 @@ describe("workspace activity", () => {
         count: 2,
         from: { kind: "agent", name: "Codex" },
         excerpt: "And should it go out today?",
+        excerptMessageId: askedAgain.messageId,
       },
     ])
     expect(pending.total).toBe(1)

@@ -43,6 +43,15 @@ export function redirectToLogin(): void {
   )
 }
 
+/** What a browser still sends once its page is gone is limited to 64 KB. */
+const LASTING_BYTES = 60_000
+
+/** A body that still goes while its page closes, unless it is too long to. */
+export function lastingBody(value: unknown): Pick<RequestInit, "body" | "keepalive"> {
+  const body = JSON.stringify(value)
+  return { body, keepalive: new Blob([body]).size < LASTING_BYTES }
+}
+
 export class UnauthorizedError extends Error {
   constructor() {
     super("Unauthorized");

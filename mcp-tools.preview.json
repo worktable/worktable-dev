@@ -13737,7 +13737,7 @@
   {
     "name": "worktable_threads_post",
     "title": "Post a Worktable message",
-    "description": "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays.",
+    "description": "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16493,7 +16493,7 @@
   {
     "name": "worktable_ask",
     "title": "Ask a person",
-    "description": "Ask a person something. It goes in their Inbox and in the thread. Use it when you can't go on well without their answer, or when you made something they should look at before you go further. Not for progress, finished work, or anything you can reasonably decide yourself. If the person is talking with you in this conversation, ask them here instead. A question written in an ordinary message can be missed. They may read it hours later on a phone without opening the thread, so each question has to make sense on its own. Afterwards finish whatever doesn't depend on the answer, then stop: the answer comes to you as a message.",
+    "description": "Ask a person something. It goes in their Inbox and in the thread. Use it whenever your reply would ask them something, when you can't go on well without their answer, and when you made something they asked to check or should check before it is used (kind review). Not for progress, finished work nobody has to check, or anything you can reasonably decide yourself. If the person is talking with you in this conversation, ask them here instead. A question written in an ordinary message can be missed. They may read it hours later on a phone without opening the thread, so each question has to make sense on its own. Afterwards finish whatever doesn't depend on the answer, then stop: the answer comes to you as a message.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16568,12 +16568,13 @@
             "type": "object",
             "properties": {
               "kind": {
+                "default": "question",
+                "description": "question: you need an answer. review: you made something for them to check.",
                 "type": "string",
                 "enum": [
                   "question",
                   "review"
-                ],
-                "description": "question: you need an answer. review: you made something and want it looked at."
+                ]
               },
               "question": {
                 "type": "string",
@@ -16588,7 +16589,7 @@
                 "description": "What they need to know to answer without opening anything else: what this is about, what you found, and what changes with the answer. A few plain sentences."
               },
               "choices": {
-                "description": "Likely answers, when there are clear ones. They can always write their own.",
+                "description": "Likely answers to a question, when there are clear ones. They can always write their own. Leave out for a review: it offers Looks Good, or writing what to change.",
                 "maxItems": 4,
                 "type": "array",
                 "items": {
@@ -16624,7 +16625,6 @@
               }
             },
             "required": [
-              "kind",
               "question",
               "context"
             ],

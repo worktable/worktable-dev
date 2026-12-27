@@ -457,7 +457,7 @@ export function renderNotices(
   ) {
     lines.push(
       "",
-      "If you need an answer, or want something looked at before you go on, ask with worktable_ask rather than in the reply."
+      "If your reply would ask them something, or give them something to check, send it with worktable_ask instead of an ordinary message."
     )
   }
   const waiting = (options.more ?? 0) + (options.older ?? 0)

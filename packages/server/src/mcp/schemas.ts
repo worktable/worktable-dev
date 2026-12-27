@@ -934,8 +934,9 @@ export const AskInThreadInput = z.object({
       z.strictObject({
         kind: z
           .enum(["question", "review"])
+          .default("question")
           .describe(
-            "question: you need an answer. review: you made something and want it looked at."
+            "question: you need an answer. review: you made something for them to check."
           ),
         question: z
           .string()
@@ -972,7 +973,7 @@ export const AskInThreadInput = z.object({
           .max(MAX_QUESTION_CHOICES)
           .optional()
           .describe(
-            "Likely answers, when there are clear ones. They can always write their own."
+            "Likely answers to a question, when there are clear ones. They can always write their own. Leave out for a review: it offers Looks Good, or writing what to change."
           ),
         recommended: z
           .string()

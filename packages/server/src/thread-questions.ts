@@ -76,12 +76,15 @@ async function storedQuestion(
       "FORBIDDEN",
       "A review needs link: the Doc or page to look at."
     )
-  const offered = choices?.length
-    ? choices
-    : kind === "review"
-      ? REVIEW_CHOICES
+  // What to change is written, so a review has one thing to press: a choice
+  // such as "Needs changes" would tell the agent nothing.
+  const review = kind === "review"
+  const offered = review
+    ? REVIEW_CHOICES
+    : choices?.length
+      ? choices
       : undefined
-  const pick = recommended?.trim().toLowerCase()
+  const pick = review ? undefined : recommended?.trim().toLowerCase()
   const index = pick
     ? (offered?.findIndex(({ label }) => label.trim().toLowerCase() === pick) ??
       -1)

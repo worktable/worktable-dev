@@ -507,7 +507,9 @@ export async function findParticipant(
   const participants = (await listParticipantBindings()).map(
     (binding) => binding.participant
   )
-  const byId = participants.find((participant) => participant.id === value)
+  // Threads name a participant's own identity beside it, and agents pass either.
+  const id = value.replace(/^idt_/, "ptc_")
+  const byId = participants.find((participant) => participant.id === id)
   if (byId) return byId
   const byName = participants.filter(
     (participant) => participant.name.toLocaleLowerCase() === needle

@@ -1491,7 +1491,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_threads_post: (tool) => ({
     ...tool,
     description:
-      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays.",
+      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       title: (tool.inputSchema.shape.title as z.ZodType).describe(
@@ -1655,7 +1655,7 @@ const PREVIEW_TOOLS: CatalogTool[] = [
     name: "worktable_ask",
     title: "Ask a person",
     description:
-      "Ask a person something. It goes in their Inbox and in the thread. Use it when you can't go on well without their answer, or when you made something they should look at before you go further. Not for progress, finished work, or anything you can reasonably decide yourself. If the person is talking with you in this conversation, ask them here instead. A question written in an ordinary message can be missed. They may read it hours later on a phone without opening the thread, so each question has to make sense on its own. Afterwards finish whatever doesn't depend on the answer, then stop: the answer comes to you as a message.",
+      "Ask a person something. It goes in their Inbox and in the thread. Use it whenever your reply would ask them something, when you can't go on well without their answer, and when you made something they asked to check or should check before it is used (kind review). Not for progress, finished work nobody has to check, or anything you can reasonably decide yourself. If the person is talking with you in this conversation, ask them here instead. A question written in an ordinary message can be missed. They may read it hours later on a phone without opening the thread, so each question has to make sense on its own. Afterwards finish whatever doesn't depend on the answer, then stop: the answer comes to you as a message.",
     annotations: writes({ openWorldHint: true }),
     inputSchema: flatInput(
       ["to", "questions", "idempotencyKey"],

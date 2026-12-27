@@ -301,7 +301,8 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
     refresh(cache, "workspace")
   } else if (type === "spaces_changed") refresh(cache, "spaces", homeFeed)
   else if (type === "navigation_changed") refresh(cache, "workspace")
-  else if (type === "visitor_comments_changed") refresh(cache, "pending")
+  else if (type === "visitor_comments_changed" || type === "pending_changed")
+    refresh(cache, "pending")
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return
   if (!threadId) {
     // Something changed for every thread, the ones read before included.

@@ -9,6 +9,8 @@ import { dropPending } from "./activity"
 import { createClientId } from "./client-id"
 import { closedHere, holdSend } from "./held-send"
 import { HttpError } from "./http"
+import { useWorkspace } from "./queries"
+import { threadDraftsStorageKey } from "./thread-draft-storage"
 import { answerThreadQuestions } from "./threads-api"
 import { useShowPosted } from "./use-thread-mutations"
 
@@ -20,8 +22,26 @@ interface Draft {
 }
 
 const EMPTY: Draft = { step: 0, answers: [], text: {} }
-// Kept while the app is open, so the Inbox and the thread show one state.
+// One state for the Inbox and the thread. Kept as a thread's own draft is, so
+// answers to some of the questions outlive a reload.
 const drafts = new Map<string, Draft>()
+let keptIn: string | undefined
+function keepIn(workspaceId: string | undefined) {
+  if (!workspaceId) return
+  const key = `${threadDraftsStorageKey(workspaceId)}:answers`
+  if (key === keptIn) return
+  keptIn = key
+  drafts.clear()
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(key) ?? "[]") as [
+      string,
+      Draft,
+    ][]
+    for (const [messageId, draft] of kept) drafts.set(messageId, draft)
+  } catch {
+    // Unreadable, or storage is blocked: they start over.
+  }
+}
 /** Answers on their way, by the message they answer. */
 const sending = new Map<string, ThreadAnswer[]>()
 const listeners = new Set<() => void>()
@@ -34,6 +54,11 @@ function subscribe(listener: () => void) {
 function setDraft(messageId: string, draft: Draft | undefined) {
   if (draft) drafts.set(messageId, draft)
   else drafts.delete(messageId)
+  try {
+    if (keptIn) sessionStorage.setItem(keptIn, JSON.stringify([...drafts]))
+  } catch {
+    // They still last while the app is open.
+  }
   for (const listener of listeners) listener()
 }
 
@@ -59,6 +84,7 @@ export interface AskedQuestions {
 export function useQuestions(asked: AskedQuestions | undefined) {
   const queryClient = useQueryClient()
   const showPosted = useShowPosted()
+  keepIn(useWorkspace().data?.id)
   const id = asked?.messageId ?? ""
   const draft = useSyncExternalStore(subscribe, () => drafts.get(id) ?? EMPTY)
   if (!asked) return undefined
@@ -96,7 +122,12 @@ export function useQuestions(asked: AskedQuestions | undefined) {
           await showPosted(posted)
         } catch (error) {
           // Answered on another device: it is closed here too.
-          if (!(error instanceof HttpError && error.status === 409)) throw error
+          if (
+            !(error instanceof HttpError) ||
+            (error.body as { code?: string } | null)?.code !==
+              "ALREADY_ANSWERED"
+          )
+            throw error
         }
         setDraft(messageId, undefined)
         await dropPending(

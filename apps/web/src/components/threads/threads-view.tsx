@@ -461,10 +461,11 @@ function ThreadDetail({
     activeDraft.recipientId ?? ""
   )
   const thread = threadQuery.data?.thread
-  const { questions: docked, messages: shownMessages } = useDockedQuestion(
-    selectedLocation,
-    threadQuery.data
-  )
+  const {
+    questions: asked,
+    messages: messagesAbove,
+    undocked,
+  } = useDockedQuestion(selectedLocation, threadQuery.data)
   const viewerMemberId = threadQuery.data?.viewerMemberId
   // The chat look (preview): mentions decide who's asked, and the thread
   // shows who read, who's working and what failed.
@@ -639,6 +640,9 @@ function ThreadDetail({
     audience && !isPrivate
       ? guests.participants.find((i) => i.id === audience.id)
       : undefined
+  // A message to a guest, or one the guest won't see, doesn't answer it.
+  const docked = guest || isPrivate ? undefined : asked
+  const shownMessages = docked ? messagesAbove : undocked
   const audienceChanged =
     !!audience &&
     (isPrivate
@@ -696,10 +700,11 @@ function ThreadDetail({
     threadQuery.data,
   ])
 
-  const setDraft = (value: string) => {
+  const setDraft = (next: string | ((current: string) => string)) => {
     setSendFailure(undefined)
     commitDrafts((current) => {
       const currentDraft = current[activeDraftKey] ?? emptyActiveDraft
+      const value = typeof next === "string" ? next : next(currentDraft.value)
       return setThreadDraft(current, {
         ...currentDraft,
         audience,
@@ -760,9 +765,8 @@ function ThreadDetail({
   // more is an ordinary reply, which answers everything that waits.
   const answersInWords =
     docked !== undefined &&
-    !guest &&
-    !isPrivate &&
     !replyTo &&
+    !activeDraft.docs?.length &&
     !activeDraft.uploads?.length &&
     !activeDraft.comments?.length &&
     !draftMentionIdentityIds.length &&
@@ -770,7 +774,9 @@ function ThreadDetail({
   const takeDraft = () => {
     const text = draft
     setDraft("")
-    return () => setDraft(text)
+    // Something written since stays, after it.
+    return () =>
+      setDraft((since) => (since.trim() ? `${text}\n\n${since}` : text))
   }
   const submit = async () => {
     const body = outgoing
@@ -1415,7 +1421,7 @@ function ThreadDetail({
               confirmLabel="Move draft"
               onConfirm={resetAudience}
             />
-            {docked && !guest && !isPrivate && (
+            {docked && (
               <DockedQuestion
                 questions={docked}
                 note={answersInWords ? draft : ""}
@@ -1460,7 +1466,7 @@ function ThreadDetail({
                       ? " and " + directAgent.name
                       : "") +
                     "…"
-                  : docked && !isPrivate
+                  : docked
                     ? answerPlaceholder(docked.question)
                     : threadPlaceholder(
                         threadMembers.length,

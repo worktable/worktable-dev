@@ -102,8 +102,8 @@ export function useAnswer() {
   return (
     { space, thread, title, message, asker, undone }: Omit<Asked, "set">,
     text: string,
-    /** The choices behind the words, or who a plain reply asks. */
-    how: { answers: ThreadAnswer[] } | { to?: string },
+    /** The choices behind the words, or what a plain reply answers and asks. */
+    how: { answers: ThreadAnswer[] } | { to?: string; read?: string },
     back?: () => void
   ) => {
     // One that couldn't be sent gives way to the one after it.
@@ -122,7 +122,10 @@ export function useAnswer() {
       closes: message,
       ...("answers" in how
         ? { answers: how.answers }
-        : { to: how.to ? { id: how.to, name: asker } : undefined }),
+        : {
+            to: how.to ? { id: how.to, name: asker } : undefined,
+            inReplyTo: how.read,
+          }),
       draft: { ...empty(), text },
     })
     notice(

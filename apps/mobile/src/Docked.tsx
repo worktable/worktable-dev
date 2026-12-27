@@ -25,8 +25,9 @@ export function takeWords(store: ReturnType<typeof useDraft>["store"]) {
   const { text } = store.snapshot().draft
   store.change({ text: "" })
   return () => {
-    // Something written since stays.
-    if (!store.snapshot().draft.text) store.change({ text })
+    // Something written since stays, after it.
+    const since = store.snapshot().draft.text
+    store.change({ text: since.trim() ? text + "\n\n" + since : text })
   }
 }
 

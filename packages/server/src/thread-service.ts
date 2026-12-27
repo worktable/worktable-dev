@@ -2145,14 +2145,19 @@ export async function reactToMessage(
 /** The reader lets go of what a thread asked them, without replying. */
 export async function dismissThreadRequests(
   identity: ThreadIdentity,
-  input: { location: ThreadLocation; threadId: string }
+  input: { location: ThreadLocation; threadId: string; through?: string }
 ): Promise<void> {
   const { actor } = await threadForManagement(
     identity,
     input.location,
     input.threadId
   )
-  await withdrawThreadRequests(input.location, input.threadId, actor.id)
+  await withdrawThreadRequests(
+    input.location,
+    input.threadId,
+    actor.id,
+    input.through
+  )
 }
 
 /**

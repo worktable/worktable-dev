@@ -1084,6 +1084,8 @@ interface ToolDispatchContext {
    * or null where links can't reach it (stdio or an older gateway/device).
    */
   fileLinkOrigin?: string | null
+  /** Where the Docs the agent is given links to open. */
+  contentOrigin?: string
   pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   onThreadProgress?: (update: ThreadProgressUpdate) => void | Promise<void>
 }
@@ -1582,12 +1584,20 @@ async function _dispatchOperationInner(
     }
     case "threads.ask": {
       if (context.surface !== "preview") throw new Error(NOT_RELEASED)
-      const { location, spaceId, ...parsed } = AskInThreadInput.parse(args)
-      return await askInThread(identity, {
-        ...parsed,
-        location: threadLocationInput(location, spaceId),
-        checkTurnRead: hasScope(identity.scopes, "threads:read"),
-      })
+      const { location, spaceId, readThrough, ...parsed } =
+        AskInThreadInput.parse(args)
+      // Checked as a post is.
+      const checked = hasScope(identity.scopes, "threads:read")
+      return await askInThread(
+        identity,
+        {
+          ...parsed,
+          location: threadLocationInput(location, spaceId),
+          ...(checked && readThrough !== undefined ? { readThrough } : {}),
+          checkTurnRead: checked,
+        },
+        context.contentOrigin
+      )
     }
     case "threads.withdraw": {
       if (context.surface !== "preview") throw new Error(NOT_RELEASED)

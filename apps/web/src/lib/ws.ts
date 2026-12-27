@@ -759,6 +759,11 @@ function applyMessage(
     )
     return
   }
+  // What waits on this person changed, in any Space or thread.
+  if (message.type === "pending_changed") {
+    refreshLive(queryClient, [{ queryKey: activityQueryKeys.pending }])
+    return
+  }
   // Private person notices reach every one of their streams, including Home.
   if (message.type === "visitor_comments_changed") {
     applySpaceEvent(queryClient, connection.stream, message)

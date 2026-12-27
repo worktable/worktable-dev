@@ -929,6 +929,7 @@ export const AskInThreadInput = z.object({
     "The assigned message you are working on, if this answers it for now."
   ),
   deliveryLeaseId: PostThreadInput.shape.deliveryLeaseId,
+  readThrough: PostThreadInputPreview.shape.readThrough,
   questions: z
     .array(
       z.strictObject({

@@ -458,6 +458,7 @@ export function registerTools(
           surface,
           legacyFileRead: call.legacyFileRead ?? false,
           fileLinkOrigin,
+          contentOrigin: urlOrigin,
           pendingWaitHold: options?.pendingWaitHold,
           onThreadProgress: async ({ activity }) => {
             const progressToken = extra._meta?.progressToken

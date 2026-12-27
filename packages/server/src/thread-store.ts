@@ -2370,9 +2370,18 @@ export async function withdrawThreadAsk(
 export async function withdrawThreadRequests(
   location: ThreadLocation | string,
   threadId: string,
-  memberId: string
+  memberId: string,
+  /** When the newest one they saw was asked: a later one still waits. */
+  through?: string
 ): Promise<Thread> {
   return persistThreadMutation(location, threadId, (thread, now) => {
+    const unseen = new Set(
+      through
+        ? thread.messages.flatMap((message) =>
+            message.createdAt > through ? [message.id] : []
+          )
+        : []
+    )
     const identityIds = new Set(
       thread.identities.flatMap((identity) =>
         identity.memberId === memberId ? [identity.id] : []
@@ -2384,7 +2393,8 @@ export async function withdrawThreadRequests(
       if (
         messageAssignment(thread, candidate)?.status !== "open" ||
         !request ||
-        !identityIds.has(request.identityId)
+        !identityIds.has(request.identityId) ||
+        unseen.has(candidate.id)
       ) {
         return candidate
       }
@@ -2392,7 +2402,12 @@ export async function withdrawThreadRequests(
       return withRequestWithdrawn(candidate, request.identityId, now)
     })
     const mentionAsks = threadMentionAsks(thread).map((ask) => {
-      if (ask.status !== "open" || !identityIds.has(ask.identityId)) return ask
+      if (
+        ask.status !== "open" ||
+        !identityIds.has(ask.identityId) ||
+        unseen.has(ask.messageId)
+      )
+        return ask
       changed = true
       return { ...ask, status: "withdrawn" as const, resolvedAt: now }
     })

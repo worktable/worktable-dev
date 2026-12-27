@@ -1,6 +1,8 @@
 import { Hono } from "hono"
 import { readActivityAgents, readActivityFeed } from "../activity-feed.ts"
 import { requireScope } from "../auth.ts"
+import { cachedParticipantForKey, participantKey } from "../participant-store.ts"
+import { onPendingChange } from "../pending-list.ts"
 import { listInboxHistory, listPending, markPendingDone } from "../pending.ts"
 import { visitorCommentReader } from "../visitor-comment-access.ts"
 import { wsManager } from "../ws.ts"
@@ -43,6 +45,17 @@ activityRouter.get("/agents", async (c) =>
   })
 )
 
+// Counts and lists stay right on every screen, whichever Space or thread it
+// follows. Only the person it waits on hears it, on the sockets they have.
+onPendingChange(({ entry }) =>
+  wsManager.sendToPeople(
+    (identity) =>
+      cachedParticipantForKey(participantKey(identity))?.id ===
+      entry.recipient.participantId,
+    { type: "pending_changed" }
+  )
+)
+
 export const pendingRouter = new Hono()
 
 pendingRouter.use("*", requireScope("documents:read"))
@@ -73,6 +86,7 @@ pendingRouter.post("/done", async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
     id?: unknown
     spaceId?: unknown
+    at?: unknown
   } | null
   if (typeof body?.id !== "string" || !body.id) {
     return c.json({ error: "id is required", code: "VALIDATION_ERROR" }, 400)
@@ -80,7 +94,8 @@ pendingRouter.post("/done", async (c) => {
   const done = await markPendingDone(
     c.get("identity"),
     body.id,
-    typeof body.spaceId === "string" && body.spaceId ? body.spaceId : undefined
+    typeof body.spaceId === "string" && body.spaceId ? body.spaceId : undefined,
+    typeof body.at === "string" && body.at ? body.at : undefined
   )
   if (done.refused === "not-found") {
     return c.json({ error: "Nothing waits under that id", code: "NOT_FOUND" }, 404)

@@ -84,7 +84,7 @@ export function outgoingRequest(job: Job) {
     body,
     to: job.to?.id,
     attachmentIds: job.draft.files.map((f) => f.file!.id),
-    inReplyTo: reply?.id,
+    inReplyTo: reply?.id ?? job.inReplyTo,
     responseTo: job.apart
       ? null
       : reply

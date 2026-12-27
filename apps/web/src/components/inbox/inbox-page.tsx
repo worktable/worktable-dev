@@ -36,6 +36,7 @@ import {
   usePending,
 } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
+import { HttpError } from "@/lib/http"
 import { prepareReply } from "@/lib/annotations-api"
 import { createClientId } from "@/lib/client-id"
 import { holdSend } from "@/lib/held-send"
@@ -443,9 +444,10 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
   const showPosted = useShowPosted()
   const box = useRef<HTMLTextAreaElement>(null)
   const key = pendingKey(item)
-  const [reply, writeReply] = useState(() => replies.get(key) ?? "")
+  const draftKey = detailKey(item)
+  const [reply, writeReply] = useState(() => replies.get(draftKey) ?? "")
   const setReply = (text: string) => {
-    replies.set(key, text)
+    replies.set(draftKey, text)
     writeReply(text)
   }
   const who = nameOf(item.from)
@@ -470,7 +472,12 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
       undone: onUndone,
       said: questions ? "Dismissed" : "Done",
       send: async () => {
-        await finishPending(item.id)
+        try {
+          await finishPending(item.id, undefined, item.at)
+        } catch (error) {
+          // Answered or taken back since: it is closed all the same.
+          if (!(error instanceof HttpError && error.status === 404)) throw error
+        }
         await drop()
       },
     })
@@ -492,6 +499,8 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
             await postThreadReply(locationOf(item), item.threadId, {
               body,
               idempotencyKey,
+              // What they read, whatever has come since.
+              inReplyTo: item.excerptMessageId ?? item.messageId,
               // A reply asks an agent to go on, and asks a person nothing.
               ...(item.from.kind === "agent"
                 ? { to: item.from.id }
@@ -499,7 +508,7 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
             })
           )
         } else if (sendComment) await sendComment()
-        replies.delete(key)
+        replies.delete(draftKey)
         await drop()
       },
     })

@@ -14,6 +14,8 @@ export type Job = {
   to?: { id: string; name: string }
   responder?: string
   answering?: string
+  /** The message it replies to, where the draft quotes none. */
+  inReplyTo?: string
   draft: Draft
   /** The message it answers, which waits on no one while this is on its way. */
   closes?: string

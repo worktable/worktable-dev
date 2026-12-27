@@ -7,7 +7,7 @@ import ArrowUp from "lucide-react-native/icons/arrow-up"
 import Check from "lucide-react-native/icons/check"
 import type { ThreadMessage } from "../../../packages/types/src/threads"
 import { answerPlaceholder, noteHint } from "../../web/src/lib/question-words"
-import { request } from "./device"
+import { request, RequestError } from "./device"
 import { holdSend } from "./held"
 import { ItemFace } from "./Inbox"
 import type { Waiting } from "./model"
@@ -43,13 +43,22 @@ export function useLetGo() {
         problem: "Couldn’t mark this done",
         undone,
         send: async () => {
-          await request(
-            origin,
-            "pending/done",
-            "POST",
-            { id: row.id },
-            workspace.contentEpoch
-          )
+          try {
+            await request(
+              origin,
+              "pending/done",
+              "POST",
+              {
+                id: row.id,
+                at: row.at && new Date(row.at).toISOString(),
+              },
+              workspace.contentEpoch
+            )
+          } catch (error) {
+            // Answered or taken back since: it is closed all the same.
+            if (!(error instanceof RequestError && error.status === 404))
+              throw error
+          }
           forgetPending(cache, row.id)
           refresh(cache, ...threadLists, "pending")
         },
@@ -134,7 +143,8 @@ function Opened({
   const follow = useFollow(nav)
   const letGo = useLetGo()
   const send = useAnswer()
-  const draft = row.id + row.at
+  // The same while others write there, as this screen is.
+  const draft = row.messageId || row.id
   const [reply, set] = useState(() => replies.get(draft) ?? "")
   const write = (text: string) => {
     replies.set(draft, text)
@@ -156,7 +166,11 @@ function Opened({
     const body = reply.trim()
     if (row.threadId)
       // A reply asks an agent to go on, and asks a person nothing.
-      return send(asked, body, { to: row.fromAgent ? row.actorId : undefined })
+      return send(asked, body, {
+        to: row.fromAgent ? row.actorId : undefined,
+        // What they read, whatever has come since.
+        read: row.wordsId ?? row.messageId,
+      })
     const { person } = workspace
     const idempotencyKey = randomUUID()
     holdSend(

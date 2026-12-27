@@ -154,7 +154,8 @@ export function usePending(spaceId?: string) {
   })
 }
 
-// The sidebar observes the same live query. Only the visible list polls.
+// The sidebar observes the same query, which the server says to read again
+// whenever something starts or stops waiting. Only the visible list polls.
 export function useInboxCount() {
   return useQuery({ ...pendingOptions(), select: useStillWaiting() }).data?.total
 }
@@ -170,11 +171,11 @@ export function useInboxHistory(spaceId?: string) {
 }
 
 /** Lets go of something that waits on the reader without answering it. */
-export function finishPending(id: string, spaceId?: string) {
+export function finishPending(id: string, spaceId?: string, at?: string) {
   return fetchJSON<{ ok: true }>("/api/pending/done", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, ...(spaceId ? { spaceId } : {}) }),
+    body: JSON.stringify({ id, spaceId, at }),
     keepalive: true,
   })
 }

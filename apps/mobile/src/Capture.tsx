@@ -57,7 +57,7 @@ export function Capture({
     if (busy) return
     if (!dirty) return close()
     Alert.alert("Discard this note?", undefined, [
-      { text: "Keep writing", style: "cancel" },
+      { text: "Keep Writing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: close },
     ])
   }
@@ -117,7 +117,7 @@ export function Capture({
   return (
     <View style={s.fill}>
       <Top
-        title={item ? "Private note" : "New note"}
+        title={item ? "Private Note" : "New Note"}
         sub="On this phone"
         back={cancel}
         right={
@@ -125,7 +125,7 @@ export function Capture({
             <Action
               icon={Trash2}
               compact
-              label="Delete note"
+              label="Delete Note"
               onPress={remove}
             />
           ) : (
@@ -177,7 +177,7 @@ export function Capture({
                 <Action
                   icon={X}
                   compact
-                  label="Remove photo"
+                  label="Remove Photo"
                   onPress={() => {
                     setPhoto(undefined)
                     setProblem("")
@@ -219,13 +219,13 @@ export function Capture({
       )}
       {!!useInThread && !dirty && (
         <View style={[s.inset, { paddingVertical: 12 }]}>
-          <Action label="Use in a thread" onPress={useInThread} primary />
+          <Action label="Use in a Thread" onPress={useInThread} primary />
         </View>
       )}
       {!item && !photo && (
         <View style={s.bar}>
           <Action
-            label="Add photo"
+            label="Add Photo"
             icon={ImagePlus}
             onPress={pick}
             disabled={busy}

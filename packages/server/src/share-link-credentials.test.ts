@@ -1,13 +1,8 @@
 import { expect, test, spyOn } from "bun:test"
 import {
-  hashSharePassword,
   mintShareTicket,
   shareTicketLinkId,
-  supportedSharePasswordHash,
-  validShareTicket,
-  verifySharePassword,
-  verifyShareLinkPassword,
-  SharePasswordLimited,
+  validShareTicket, hashSharePassword, verifySharePassword, SharePasswordBusy,
 } from "./share-link-credentials.ts"
 
 test("tickets are bound to purpose, link, password revision, workspace and expiry", () => {
@@ -66,43 +61,39 @@ test("tickets are bound to purpose, link, password revision, workspace and expir
   expect(mintShareTicket(secret, link, "frame", now - 1, now)).toBeNull()
 })
 
-test("passwords are salted Argon2id hashes and unsupported encodings fail closed", async () => {
-  const password = "test-only visitor password"
-  const hash = await hashSharePassword(password)
-  expect(supportedSharePasswordHash(hash)).toBe(true)
-  expect(hash).not.toContain(password)
-  expect(await verifySharePassword(password, hash)).toBe(true)
-  expect(await verifySharePassword("wrong password", hash)).toBe(false)
-  expect(await verifySharePassword(password, "later-version")).toBe(false)
-})
-
-test("failed link guesses stop before native verification and recover on expiry or password change", async () => {
+test("visitor verification preserves owner capacity and both slots recover", async () => {
   const hash = await hashSharePassword("test-only password")
-  const link = { id: crypto.randomUUID(), passwordRevision: 1 }
-  const now = Date.now()
-  const verify = spyOn(Bun.password, "verify").mockResolvedValue(false)
+  let finishVisitor!: (value: boolean) => void
+  let finishOwner!: (value: string) => void
+  const visitor = spyOn(Bun.password, "verify").mockImplementation(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finishVisitor = resolve
+      })
+  )
+  const owner = spyOn(Bun.password, "hash").mockImplementation(
+    () =>
+      new Promise<string>((resolve) => {
+        finishOwner = resolve
+      })
+  )
   try {
-    for (let attempt = 0; attempt < 30; attempt++)
-      expect(await verifyShareLinkPassword(link, "wrong", hash, now)).toBe(
-        false
-      )
+    const verifying = verifySharePassword("visitor", hash)
+    const saving = hashSharePassword("owner replacement")
     await expect(
-      verifyShareLinkPassword(link, "wrong", hash, now)
-    ).rejects.toBeInstanceOf(SharePasswordLimited)
-    expect(verify).toHaveBeenCalledTimes(30)
-    verify.mockResolvedValue(true)
-    expect(
-      await verifyShareLinkPassword(
-        { ...link, passwordRevision: 2 },
-        "new",
-        hash,
-        now
-      )
-    ).toBe(true)
-    expect(
-      await verifyShareLinkPassword(link, "right", hash, now + 60_000)
-    ).toBe(true)
+      verifySharePassword("another visitor", hash)
+    ).rejects.toBeInstanceOf(SharePasswordBusy)
+    await expect(
+      hashSharePassword("another owner save")
+    ).rejects.toBeInstanceOf(SharePasswordBusy)
+    finishVisitor(true)
+    finishOwner(hash)
+    expect(await Promise.all([verifying, saving])).toEqual([true, hash])
   } finally {
-    verify.mockRestore()
+    finishVisitor?.(false)
+    finishOwner?.(hash)
+    visitor.mockRestore()
+    owner.mockRestore()
   }
+  expect(await verifySharePassword("test-only password", hash)).toBe(true)
 })

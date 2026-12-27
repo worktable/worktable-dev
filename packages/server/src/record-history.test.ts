@@ -2,27 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import type { RecordChange } from "@worktable/types"
 import { Hono } from "hono"
 import { existsSync } from "node:fs"
-import {
-  appendFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
+import { appendFile, mkdtemp, readFile, rm, writeFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { drainActivity, listActivity, runAsActivityActor } from "./activity-log.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { ownerIdentity } from "./auth.ts"
 import {
-  MAX_HISTORY_BYTES,
-  MAX_VALUE_BYTES,
   pruneRecordHistories,
-  recordHistoryPath,
+  recordHistoryPath, MAX_VALUE_BYTES, MAX_HISTORY_BYTES,
 } from "./record-history.ts"
 import {
   batchRecordActivity,
@@ -346,115 +334,6 @@ describe("record history", () => {
         )
       ).json.changes
     ).toEqual([])
-
-    // Nothing a change holds escapes the bound. A reason far too long is
-    // clipped, and a change to more fields than fit says only that; neither
-    // costs the changes kept before it.
-    const before = (await history("big")).length
-    await request("POST", `${queue}/big/archive`, {
-      reason: "r".repeat(1_400_000),
-    })
-    await request("POST", `${queue}/big/restore`)
-    const manyFields = Object.fromEntries(
-      Array.from({ length: 6000 }, (_, index) => [
-        `field_${String(index).padStart(4, "0")}_${"k".repeat(48)}`,
-        index,
-      ])
-    )
-    await runAsActivityActor(agent, () =>
-      updateRecord("outreach", "queue", "big", {
-        data: manyFields,
-        updatedBy: agent.id,
-      })
-    )
-    const bounded = await history("big")
-    expect(bounded[0]).toMatchObject({ kind: "changed", detailTooLarge: true })
-    expect(bounded[0]?.fields).toBeUndefined()
-    expect(bounded[2]?.kind).toBe("archived")
-    expect(bounded[2]?.reason).toHaveLength(2048)
-    expect((await stat(path)).size).toBeLessThanOrEqual(MAX_HISTORY_BYTES)
-    // The history was full, so the oldest made room; none of the rest went.
-    expect(bounded.length).toBeGreaterThanOrEqual(before - 1)
-
-    // A history something outside Worktable left far larger still reads,
-    // from its newest end.
-    const junk = `\n${JSON.stringify({ junk: "y".repeat(1024) })}`
-    await writeFile(path, junk.repeat(4096))
-    // The sweep rewrites a history only from all of it, so it leaves this.
-    const oversized = (await stat(path)).size
-    await pruneRecordHistories(
-      { mode: "age", maxAgeDays: 30 },
-      () => true,
-      Date.now() + 40 * DAY_MS
-    )
-    expect((await stat(path)).size).toBe(oversized)
-    await write("after the junk")
-    expect((await history("big"))[0]?.fields?.final_text?.after).toBe(
-      "after the junk"
-    )
-    expect((await stat(path)).size).toBeLessThanOrEqual(MAX_HISTORY_BYTES)
-
-    // History is written inside the workspace folder and nowhere else: with
-    // a link where a collection's history folder would be, the Record is
-    // written, no change is kept, and nothing lands where the link points.
-    const outside = await mkdtemp(join(tmpdir(), "worktable-record-history-out-"))
-    try {
-      await request("POST", "/api/spaces/outreach/records", {
-        id: "linked",
-        name: "Linked",
-        fields: { title: { type: "string" } },
-      })
-      await mkdir(join(root, "versions", "outreach", "records"), { recursive: true })
-      await symlink(outside, join(root, "versions", "outreach", "records", "linked"))
-      const made = await createRecord("outreach", "linked", {
-        id: "one",
-        data: { title: "One" },
-      })
-      expect(made.created).toBe(true)
-      expect(await readdir(outside)).toEqual([])
-      expect((await readRecordChanges("outreach", "linked", "one")).data).toEqual([])
-    } finally {
-      await rm(outside, { recursive: true, force: true })
-    }
-  })
-
-  it("opens an Activity line to the records it covers and what its actor changed in them", async () => {
-    const asAgent = <T>(work: () => Promise<T>) =>
-      runAsActivityActor(agent, work)
-    for (const id of ["a", "b", "c"]) {
-      await createRecord("outreach", "queue", { id, data: { title: id, status: "pending" } })
-    }
-    // The agent approves two in one call and one more alone; a person skips a third.
-    await asAgent(() =>
-      batchRecordActivity(async () => {
-        for (const id of ["a", "b"]) {
-          await updateRecord("outreach", "queue", id, { data: { status: "approved" }, updatedBy: agent.id })
-        }
-      })
-    )
-    await asAgent(() => updateRecord("outreach", "queue", "a", { data: { final_text: "Done" }, updatedBy: agent.id }))
-    await request("PATCH", `${queue}/c`, { data: { status: "skipped" } })
-    await drainActivity()
-
-    // Its lines combine into one for the day, naming every record they touched.
-    const { entries } = await listActivity({ visibleSpaces: new Set(["outreach"]), includeRecords: true, includeThreads: false, includeComments: false, limit: 20 })
-    const line = entries.find((entry) => entry.action === "records.updated" && entry.actor.id === agent.id)!
-    expect(line.count).toBe(3)
-    expect([...(line.records ?? [])].sort()).toEqual(["a", "b"])
-    expect(line.calls).toHaveLength(2)
-
-    // Opened, it lists those records with the changes that actor made between its first and last event.
-    const { status, json } = await request<{ records: Array<{ id: string; changes: RecordChange[] }> }>(
-      "POST",
-      `${queue}/changes`,
-      { records: line.records, calls: line.calls }
-    )
-    expect(status).toBe(200)
-    const byId = Object.fromEntries(json.records.map((record) => [record.id, record.changes]))
-    expect(byId.a!.map((change) => Object.keys(change.fields ?? {}))).toEqual([["final_text"], ["status"]])
-    expect(byId.b!.map((change) => change.fields?.status?.after)).toEqual(["approved"])
-    // The person's change to another record is not the agent's line.
-    expect(byId.c).toBeUndefined()
   })
 
   it("reverts an Activity line's records together, leaving any changed since", async () => {

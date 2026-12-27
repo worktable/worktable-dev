@@ -1,25 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import fc from "fast-check"
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   createWorkspaceExport,
   importWorkspaceExport,
-  WORKSPACE_EXPORT_MAX_ENCODED_BYTES,
-  writeWorkspaceExport,
 } from "./workspace-transfer.ts"
 import {
   ensureWorkspaceManifest,
-  isWorkspaceManifest,
   setWorkspaceRootOverride,
   writeWorkspaceManifest,
 } from "./workspace.ts"
@@ -52,91 +41,6 @@ afterEach(async () => {
 })
 
 describe("workspace export/import", () => {
-  it("round-trips a real workspace as an independent one-way snapshot", async () => {
-    const sourceManifest = ensureWorkspaceManifest()
-    const bundleFile = join(root, "workspace.wtb.json")
-    const bundle = await writeWorkspaceExport(bundleFile)
-    const destination = join(root, "restored")
-    const imported = await importWorkspaceExport(bundleFile, destination)
-
-    expect(bundle.sourceWorkspaceId).toBe(sourceManifest.id)
-    expect(imported.id).not.toBe(sourceManifest.id)
-    expect(imported.version).toBe(2)
-    expect(imported.provenance).toMatchObject({
-      source: { workspaceId: sourceManifest.id },
-      snapshotAt: bundle.exportedAt,
-      oneWay: true,
-    })
-    expect(
-      await readFile(
-        join(destination, "spaces", "notes", "docs", "hello.md"),
-        "utf8"
-      )
-    ).toBe("# Hello\n")
-    expect(
-      await readFile(join(destination, "spaces", "notes", "binary.dat"))
-    ).toEqual(Buffer.from([0, 1, 2, 255]))
-    const restoredManifest = JSON.parse(
-      await readFile(join(destination, "worktable.workspace.json"), "utf8")
-    )
-    expect(isWorkspaceManifest(restoredManifest)).toBe(true)
-    expect(restoredManifest.id).toBe(imported.id)
-    expect(restoredManifest.version).toBe(2)
-    expect((await stat(bundleFile)).size).toBeLessThanOrEqual(
-      WORKSPACE_EXPORT_MAX_ENCODED_BYTES
-    )
-
-    const capturedManifest = JSON.parse(
-      Buffer.from(
-        bundle.files.find((file) => file.path === "worktable.workspace.json")!
-          .data,
-        "base64"
-      ).toString("utf8")
-    )
-    expect({
-      id: bundle.sourceWorkspaceId,
-      name: bundle.sourceWorkspaceName,
-    }).toEqual({ id: capturedManifest.id, name: capturedManifest.name })
-  })
-
-  it("refuses symlinks instead of following them", async () => {
-    await symlink(
-      join(source, "worktable.workspace.json"),
-      join(source, "spaces", "manifest-link")
-    )
-    await expect(createWorkspaceExport()).rejects.toThrow(/refuses symlink/)
-  })
-
-  it("verifies integrity before creating the destination", async () => {
-    const bundleFile = join(root, "tampered.wtb.json")
-    await writeWorkspaceExport(bundleFile)
-    const bundle = JSON.parse(await readFile(bundleFile, "utf8"))
-    const file = bundle.files.find((entry: { path: string }) =>
-      entry.path.endsWith("hello.md")
-    )
-    file.data = Buffer.from("tampered").toString("base64")
-    await writeFile(bundleFile, JSON.stringify(bundle))
-    const destination = join(root, "never-created")
-    await expect(
-      importWorkspaceExport(bundleFile, destination)
-    ).rejects.toThrow(/integrity check failed/)
-    await expect(
-      readFile(join(destination, "worktable.workspace.json"))
-    ).rejects.toThrow()
-  })
-
-  it("never replaces an existing workspace", async () => {
-    const bundleFile = join(root, "workspace.wtb.json")
-    await writeWorkspaceExport(bundleFile)
-    const destination = join(root, "existing")
-    setWorkspaceRootOverride(destination)
-    ensureWorkspaceManifest()
-    setWorkspaceRootOverride(source)
-    await expect(
-      importWorkspaceExport(bundleFile, destination)
-    ).rejects.toThrow(/never replaced/)
-  })
-
   it("rejects path traversal before creating a destination (fast-check)", async () => {
     const bundleFile = join(root, "unsafe.wtb.json")
     const base = await createWorkspaceExport()

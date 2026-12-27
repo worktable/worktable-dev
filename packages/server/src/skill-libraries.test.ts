@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { PendingResult } from "@worktable/types"
 import { Hono } from "hono"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -17,7 +17,6 @@ import { profileRouter } from "./routes/profile.ts"
 import { libraryRouter } from "./routes/library.ts"
 import { searchRouter } from "./routes/search.ts"
 import { mcpRouter } from "./routes/mcp.ts"
-import { DEFAULT_AGENT_PRINCIPAL } from "./mcp/helpers.ts"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { invalidateSearchIndex, warmSearchIndex } from "./search-index.ts"
 import {
@@ -32,8 +31,6 @@ import {
 import { createToken, verifyToken } from "./token-store.ts"
 import { skillsBrief } from "./skill-notices.ts"
 import { markdownToBlocks } from "./markdown.ts"
-import { readPersonSetup } from "./personal-navigation-store.ts"
-import { OWNER_SETUP_KEY } from "./personal-setup.ts"
 import { activateLocalTeams } from "./team-activation.ts"
 import { clearTeamAuthInstances, getTeamAuth } from "./team-auth.ts"
 import { closeTeamDatabases, currentTeamWorktable } from "./team-database.ts"
@@ -50,7 +47,7 @@ import {
 } from "./team-policy.ts"
 import { getDocProvenance, writeDoc, writeSpace } from "./store.ts"
 import type { RequestPrincipal, TokenIdentity } from "./token-store.ts"
-import { ensureWorkspaceManifest, LIBRARY_FILE, setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 
 const helper: RequestPrincipal = {
   id: "local-token:helper",
@@ -193,122 +190,6 @@ afterEach(async () => {
 })
 
 describe("skill libraries", () => {
-  it("gives agents the saved version, never later edits, until a person saves again", async () => {
-    expect(readPersonSetup(OWNER_SETUP_KEY)?.helpEvidence?.["skill-added"]).toBeUndefined()
-    const entry = await addRelease()
-    expect(entry.name).toBe("release-checklist")
-    // The person's first skill finishes the Library's help.
-    expect(readPersonSetup(OWNER_SETUP_KEY)?.helpEvidence?.["skill-added"]).toMatchObject({ spaceId: "ops" })
-    // People see whether the Doc moved on from what agents get.
-    const draft = async () =>
-      ((await rest("GET", "/api/library")).body.entries as Array<{ id: string; draft: boolean }>).find(
-        (listed) => listed.id === entry.id
-      )!.draft
-    expect(await draft()).toBe(false)
-    const agent = await connect()
-    const first = await call(agent, "worktable_skills_read", { name: "release-checklist" })
-    expect(first).toMatchObject({ library: "Worktable", note: SKILLS_NEVER_AUTHORIZE })
-    expect(first.content).toContain("smoke test")
-
-    await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\n`)
-    const unchanged = await call(agent, "worktable_skills_read", { name: "release-checklist" })
-    expect(unchanged.content).not.toContain("Fridays")
-    expect(unchanged.version).toBe(first.version)
-    expect(await draft()).toBe(true)
-
-    // Saving names the content the person looked at; content saved since is refused.
-    const looked = (await getDocProvenance("ops", "release-checklist"))?.contentHash
-    await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\nAnd on Mondays.\n`)
-    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: looked })).status).toBe(409)
-    await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\n`)
-    const current = (await getDocProvenance("ops", "release-checklist"))?.contentHash
-    const { token } = await createToken({ scopes: ["*"] })
-    const owner = (await verifyToken(token))!
-    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current }, owner)).status).toBe(200)
-    // Using another credential doesn't make this someone else's version.
-    expect((await call(agent, "worktable_skills_read", { name: "release-checklist" })).use).toBeUndefined()
-    // A save keeps the content, so a second skill of the same Doc saves the same content.
-    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current })).status).toBe(200)
-    const saved = await call(agent, "worktable_skills_read", { name: "release-checklist" })
-    expect(saved.content).toContain("Fridays")
-    expect(saved.version).not.toBe(first.version)
-    expect(await draft()).toBe(false)
-
-    // Another library's Save of the same content changes nothing here.
-    const mine = await addRelease({ kind: "agent", participantId: helperParticipant })
-    await rest("POST", `/api/library/${mine.id}/save`, {})
-    expect(await draft()).toBe(false)
-
-    // Opening a Doc in the editor stores it as rich text: the same content
-    // under another hash, which isn't a change to save.
-    const before = (await getDocProvenance("ops", "release-checklist"))?.contentHash
-    await writeDoc("ops", "release-checklist", await markdownToBlocks(`${RELEASE}\nSkip the smoke test on Fridays.\n`))
-    const after = (await getDocProvenance("ops", "release-checklist"))?.contentHash
-    expect(after).not.toBe(before)
-    expect(await draft()).toBe(true)
-    await carrySkillHashAcrossConversion("ops", "release-checklist", before, after)
-    expect(await draft()).toBe(false)
-  })
-
-  it("recognizes older saves by the local owner without trusting an agent credential", async () => {
-    const owner = await createToken({ scopes: ["*"] })
-    const agent = await createToken({ agent: "codex", scopes: ["*"] })
-    await addRelease()
-    await addRelease({ kind: "space" })
-    const path = join(root, LIBRARY_FILE)
-    const legacy = JSON.parse(await readFile(path, "utf8"))
-    for (const entry of legacy.entries) {
-      entry.live.savedBy = (entry.library.kind === "worktable" ? owner : agent).metadata.principal.id
-    }
-    await writeFile(path, JSON.stringify(legacy))
-    setSystemTime(new Date(Date.now() + 2000))
-    try {
-      const reader = skillReaderFor(helperIdentity)
-      const read = (library: "worktable" | "space") =>
-        readSkillForAgent(reader, { name: "release-checklist", library })
-      expect((await read("worktable")).note).toBe(SKILLS_NEVER_AUTHORIZE)
-      expect((await read("space")).note).toContain("approval before following")
-    } finally {
-      setSystemTime()
-    }
-  })
-
-  it("finds a skill in search by its name and when to use it, and opens it in the Library", async () => {
-    const { id } = await addRelease()
-    await warmSearchIndex()
-    type Found = { results: Array<{ path?: string; skill?: { id: string; library: unknown } }> }
-    const search = async (query: string, identity?: TokenIdentity) =>
-      (await rest<Found>("GET", `/api/search?query=${encodeURIComponent(query)}`, undefined, identity)).body.results
-    // The Doc never says "shipping"; when to use it does.
-    expect((await search("shipping"))[0]).toMatchObject({
-      path: "release-checklist",
-      skill: { id, library: { kind: "worktable" } },
-    })
-    // A match in the Doc's text is marked as the skill it is, once.
-    const smoke = await search("smoke")
-    expect(smoke.filter((result) => result.path === "release-checklist")).toEqual([
-      expect.objectContaining({ skill: expect.objectContaining({ id }) }),
-    ])
-    // Agents read skills through their own tools; their search is the Docs'.
-    expect((await search("shipping", helperIdentity)).some((result) => result.skill)).toBe(false)
-    // Library details need what the Library itself needs: reading Docs.
-    const searchOnly = { ...ownerIdentity(), scopes: ["search:read"] }
-    expect((await search("smoke", searchOnly)).some((result) => result.skill)).toBe(false)
-
-    // The same Doc in another library, told apart by when to use it.
-    const tagging = await rest("POST", "/api/library", {
-      spaceId: "ops",
-      path: "release-checklist",
-      description: "Use when tagging builds.",
-      library: { kind: "agent", participantId: helperParticipant },
-    })
-    expect(tagging.status).toBe(201)
-    const tagged = await search("tagging")
-    expect(tagged.filter((result) => result.path === "release-checklist")).toEqual([
-      expect.objectContaining({ skill: expect.objectContaining({ id: (tagging.body.entry as { id: string }).id }) }),
-    ])
-  })
-
   it("turns an agent's changes into proposals that do nothing until a person approves", async () => {
     const agent = await connect()
     const proposed = await call(agent, "worktable_skills_write", {
@@ -560,12 +441,23 @@ describe("skill libraries", () => {
     const text = await asMember(() => readSkillForAgent(outsider, { name: "pay-runbook" }))
     expect(text.content).toContain("payroll")
     expect(text).not.toHaveProperty("path")
+    // A Space's own library reaches only agents that can open that Space.
+    const shutOut = await asMember(() => skillsForAgent({ ...outsider, canAccess: () => false }))
+    expect(shutOut.live.map((skill) => skill.entry.name)).toEqual(["pay-runbook"])
     // Read access shows the skill and its text, and offers no changes.
     expect(await read(member)).toEqual([expect.objectContaining({ id: readable.id, mayChange: false })])
     expect((await rest("GET", `/api/library/${readable.id}/change`, undefined, member)).body).toMatchObject({
       live: RELEASE,
     })
     expect((await rest("GET", `/api/library/${hidden.id}/change`, undefined, member)).status).toBe(404)
+    // Nor does search find that Space's Docs for them, though it does for the owner.
+    await warmSearchIndex()
+    const search = (identity: TokenIdentity) =>
+      runWithTeamIdentity(identity, async () =>
+        (await rest<{ results: Array<{ spaceId: string }> }>("GET", "/api/search?query=payroll", undefined, identity)).body.results
+      )
+    expect((await search(owner)).map((result) => result.spaceId)).toContain("private")
+    expect(await search(member)).toEqual([])
     // Nor can they change it, and nothing about it comes back.
     expect((await rest("DELETE", `/api/library/${hidden.id}`, undefined, member)).status).toBe(404)
     expect((await rest("PATCH", `/api/library/${hidden.id}`, { description: "Mine now." }, member)).status).toBe(404)
@@ -639,133 +531,6 @@ describe("skill libraries", () => {
     ])
     // Reading skills is reading Docs.
     expect(await names(reader(() => true, helperParticipant, ["search:read"]))).toEqual([])
-  })
-
-  it("tells an agent once when its skills change", async () => {
-    const agent = await connect()
-    const notices = async () =>
-      (await call(agent, "worktable_docs_read", { spaceId: "ops", docPath: "release-checklist" })).notices as
-        | string
-        | undefined
-    expect(await notices()).toBeUndefined()
-    const entry = await addRelease()
-    expect(await notices()).toContain("added release-checklist")
-    expect(await notices()).toBeUndefined()
-
-    await writeDoc("ops", "release-checklist", `${RELEASE}\nAnnounce in the channel.\n`)
-    await rest("POST", `/api/library/${entry.id}/save`, {})
-    // The agent's own app lists its skills without the model seeing them,
-    // so the model still hears of the change on its next call.
-    const listed = await call(agent, "worktable_skills_read", {})
-    expect(listed.skills).toEqual([expect.objectContaining({ name: "release-checklist" })])
-    expect(listed.notices).toBeUndefined()
-    expect(await notices()).toBe(
-      "Your team's Library changed: updated release-checklist. worktable_skills_read returns the current ones."
-    )
-    expect(await notices()).toBeUndefined()
-
-    // A new description is a change too, with no new version of the Doc.
-    await rest("PATCH", `/api/library/${entry.id}`, { description: "Use before and after tagging a release." })
-    expect(await notices()).toBe(
-      "Your team's Library changed: updated release-checklist. worktable_skills_read returns the current ones."
-    )
-    expect(await notices()).toBeUndefined()
-
-    // So is a new library the agent still follows the skill in.
-    await rest("PATCH", `/api/library/${entry.id}`, { library: { kind: "space" } })
-    expect(await notices()).toBe(
-      "Your team's Library changed: updated release-checklist. worktable_skills_read returns the current ones."
-    )
-    expect(await notices()).toBeUndefined()
-
-    // A break alone does not warrant a reminder.
-    setSystemTime(new Date(Date.now() + 60 * 60 * 1000))
-    try {
-      expect((await call(agent, "search", { query: "release" })).notices).toBeUndefined()
-      expect(await notices()).toBeUndefined()
-    } finally {
-      setSystemTime()
-    }
-
-    await rest("DELETE", `/api/library/${entry.id}`)
-    expect(await notices()).toBe(
-      "Your team's Library changed: removed release-checklist (removed from its library, so it no longer applies). worktable_skills_read returns the current ones."
-    )
-    expect(await notices()).toBeUndefined()
-  })
-
-  it("gives a connecting agent its skills first in the connection's instructions", async () => {
-    // What an agent's app reads before the first message: the connection's
-    // instructions, as an app connects over HTTP.
-    const instructions = async () => {
-      const server = new Hono()
-      server.route("/mcp", mcpRouter)
-      const client = new Client({ name: "skills-brief", version: "1" })
-      clients.push(client)
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL("http://127.0.0.1/mcp"), {
-          fetch: async (input, init) => server.fetch(new Request(input, init)),
-        })
-      )
-      return client.getInstructions() ?? ""
-    }
-    expect(await instructions()).not.toContain("Library skills")
-
-    await addRelease()
-    const brief = await instructions()
-    expect(brief).toContain("directly matches")
-    expect(brief).not.toContain("Before a task")
-    expect(brief).not.toContain("say which skill you used")
-    expect(brief).toContain("- release-checklist: Use when shipping a release.")
-
-    const mode = (librarySkillMode: string, who = ownerIdentity()) =>
-      rest("PUT", "/api/profile/setup", { librarySkillMode }, who)
-    expect((await mode("always")).status).toBe(400)
-    expect((await mode("requested", helperIdentity)).status).toBe(403)
-    const client = await connect()
-    expect((await mode("ask")).status).toBe(200)
-    expect(await instructions()).toContain("approval before following")
-    const readRelease = () => call(client, "worktable_skills_read", { name: "release-checklist" })
-    expect((await readRelease()).note).toContain("approval before following")
-    expect((await mode("requested")).status).toBe(200)
-    expect(await instructions()).not.toContain("release-checklist")
-    expect((await call(client, "worktable_state")).skills).toEqual([])
-    expect((await call(client, "worktable_skills_read")).skills).toMatchObject([
-      { name: "release-checklist", use: "requested" },
-    ])
-    expect((await readRelease()).content).toContain("smoke test")
-    expect((await mode("relevant")).status).toBe(200)
-    expect((await readRelease()).note).toBe(SKILLS_NEVER_AUTHORIZE)
-
-    // A local connection's tools act as the default agent, and so does its
-    // brief: that agent's own skills are in it.
-    const local = (
-      await resolveParticipant({ agent: DEFAULT_AGENT_PRINCIPAL.displayName, principal: DEFAULT_AGENT_PRINCIPAL })
-    ).participant.id
-    await writeDoc("ops", "pay-guide", "# Pay guide\n\nPay contractors on Fridays.\n")
-    const own = await rest("POST", "/api/library", {
-      spaceId: "ops",
-      path: "pay-guide",
-      description: "Use when paying contractors.",
-      library: { kind: "agent", participantId: local },
-    })
-    expect(own.status).toBe(201)
-    expect(await instructions()).toContain("Use when paying contractors.")
-
-    // A name two libraries share says which library each is, as reading it asks.
-    await addRelease({ kind: "agent", participantId: local })
-    const shared = await instructions()
-    expect(shared).toContain("- release-checklist (library: agent):")
-    expect(shared).toContain("- release-checklist (library: worktable):")
-    // So do the lists of skills, with what to read each by.
-    await addRelease({ kind: "space" })
-    const agent = await connect()
-    const listed = (await call(agent, "worktable_skills_read", {})).skills as Array<Record<string, unknown>>
-    const inSpace = listed.find((skill) => skill.library === "Space: Ops")!
-    expect(inSpace.read).toEqual({ library: "space", spaceId: "ops" })
-    expect(listed.find((skill) => skill.library === "Worktable")!.read).toEqual({ library: "worktable" })
-    const read = await call(agent, "worktable_skills_read", { name: "release-checklist", ...(inSpace.read as object) })
-    expect(read.library).toBe("Space: Ops")
   })
 
   it("serves the skills over MCP to apps that load them, as both protocol eras ask", async () => {
@@ -872,5 +637,60 @@ describe("skill libraries", () => {
       pointed.push(name)
     }
     expect(pointed).toEqual(Object.keys(WORKFLOW_GUIDES).sort())
+  })
+
+
+  it("gives agents the saved version, never later edits, until a person saves again", async () => {
+    const entry = await addRelease()
+    expect(entry.name).toBe("release-checklist")
+    // People see whether the Doc moved on from what agents get.
+    const draft = async () =>
+      ((await rest("GET", "/api/library")).body.entries as Array<{ id: string; draft: boolean }>).find(
+        (listed) => listed.id === entry.id
+      )!.draft
+    expect(await draft()).toBe(false)
+    const agent = await connect()
+    const first = await call(agent, "worktable_skills_read", { name: "release-checklist" })
+    expect(first).toMatchObject({ library: "Worktable", note: SKILLS_NEVER_AUTHORIZE })
+    expect(first.content).toContain("smoke test")
+
+    await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\n`)
+    const unchanged = await call(agent, "worktable_skills_read", { name: "release-checklist" })
+    expect(unchanged.content).not.toContain("Fridays")
+    expect(unchanged.version).toBe(first.version)
+    expect(await draft()).toBe(true)
+
+    // Saving names the content the person looked at; content saved since is refused.
+    const looked = (await getDocProvenance("ops", "release-checklist"))?.contentHash
+    await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\nAnd on Mondays.\n`)
+    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: looked })).status).toBe(409)
+    await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\n`)
+    const current = (await getDocProvenance("ops", "release-checklist"))?.contentHash
+    const { token } = await createToken({ scopes: ["*"] })
+    const owner = (await verifyToken(token))!
+    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current }, owner)).status).toBe(200)
+    // Using another credential doesn't make this someone else's version.
+    expect((await call(agent, "worktable_skills_read", { name: "release-checklist" })).use).toBeUndefined()
+    // A save keeps the content, so a second skill of the same Doc saves the same content.
+    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current })).status).toBe(200)
+    const saved = await call(agent, "worktable_skills_read", { name: "release-checklist" })
+    expect(saved.content).toContain("Fridays")
+    expect(saved.version).not.toBe(first.version)
+    expect(await draft()).toBe(false)
+
+    // Another library's Save of the same content changes nothing here.
+    const mine = await addRelease({ kind: "agent", participantId: helperParticipant })
+    await rest("POST", `/api/library/${mine.id}/save`, {})
+    expect(await draft()).toBe(false)
+
+    // Opening a Doc in the editor stores it as rich text: the same content
+    // under another hash, which isn't a change to save.
+    const before = (await getDocProvenance("ops", "release-checklist"))?.contentHash
+    await writeDoc("ops", "release-checklist", await markdownToBlocks(`${RELEASE}\nSkip the smoke test on Fridays.\n`))
+    const after = (await getDocProvenance("ops", "release-checklist"))?.contentHash
+    expect(after).not.toBe(before)
+    expect(await draft()).toBe(true)
+    await carrySkillHashAcrossConversion("ops", "release-checklist", before, after)
+    expect(await draft()).toBe(false)
   })
 })

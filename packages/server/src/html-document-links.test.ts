@@ -78,6 +78,20 @@ describe("HTML Docs through file links", () => {
     rmSync(appDir, { recursive: true, force: true })
   })
 
+  it("downloads the source at the revision a read gave, sandboxed so it never runs", async () => {
+    await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", html: page("Q3") })
+    const { downloadUrl } = await read()
+    const res = await app.request(new URL(downloadUrl).pathname)
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(page("Q3"))
+    expect(res.headers.get("content-security-policy")).toContain("sandbox")
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+
+    const { revision } = await read()
+    await mcp("html.update", { widgetId: "plan", html: page("Q4"), expectedRevision: revision })
+    expect((await app.request(new URL(downloadUrl).pathname)).status).toBe(409)
+  })
+
   it("creates and replaces a page sent through a one-time link, on the revision that was read", async () => {
     const link = await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", upload: true })
     expect(link).toMatchObject({ ok: true, method: "PUT" })
@@ -108,19 +122,5 @@ describe("HTML Docs through file links", () => {
     expect(refused.status).toBe(409)
     expect(refused.json.code).toBe("REVISION_CHANGED")
     expect((await read()).html).toContain("<h1>Q4 final</h1>")
-  })
-
-  it("downloads the source at the revision a read gave, sandboxed so it never runs", async () => {
-    await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", html: page("Q3") })
-    const { downloadUrl } = await read()
-    const res = await app.request(new URL(downloadUrl).pathname)
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe(page("Q3"))
-    expect(res.headers.get("content-security-policy")).toContain("sandbox")
-    expect(res.headers.get("x-content-type-options")).toBe("nosniff")
-
-    const { revision } = await read()
-    await mcp("html.update", { widgetId: "plan", html: page("Q4"), expectedRevision: revision })
-    expect((await app.request(new URL(downloadUrl).pathname)).status).toBe(409)
   })
 })

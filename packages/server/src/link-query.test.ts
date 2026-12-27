@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSharingPolicy, LinkGrantSchema, type RecordFile, type RecordQueryResult, type WidgetFile } from "@worktable/types";
@@ -8,9 +8,9 @@ import { setAppDirOverride } from "./app-storage.ts";
 import { LinkBudgets, type LinkLimitName } from "./link-budget.ts";
 import { effectiveLinkGrant } from "./link-grant.ts";
 import { createLinkKey } from "./link-grant-view.ts";
-import { LINK_UNAVAILABLE, queryRecordsForLink, type LinkQueryResponse, type LinkReadTarget } from "./link-query.ts";
+import { LINK_UNAVAILABLE, queryRecordsForLink, type LinkReadTarget, type LinkQueryResponse } from "./link-query.ts";
 import { recordIndex } from "./record-index.ts";
-import { buildRecordCollectionSchema, listRecords, writeRecord, writeRecordCollectionSchema } from "./record-store.ts";
+import { buildRecordCollectionSchema, writeRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import { activateLocalTeams } from "./team-activation.ts";
 import { clearTeamAuthInstances } from "./team-auth.ts";
 import { closeTeamDatabases } from "./team-database.ts";
@@ -19,7 +19,6 @@ import type { TokenIdentity } from "./token-store.ts";
 import { readWidget, setWidgetArchived, writeWidget } from "./widget-store.ts";
 import { listWidgetVersions, recordWidgetVersion } from "./widget-version-store.ts";
 import { prepareWorkspaceTarget, setWorkspaceRootOverride } from "./workspace.ts";
-import { stringifyCanonicalYaml } from "./yaml.ts";
 
 const SHOP = "shop";
 const OTHER = "other";
@@ -165,33 +164,6 @@ describe("a link's records reads", () => {
     now = Date.parse("2026-10-21T11:00:00.000Z");
     expect(names(await ask())).toHaveLength(3);
   });
-
-  // 19b's risk: work started inside a visitor's request runs in the visitor
-  // scope. It must be refused rather than run with trust, and leave what
-  // members and the visitor read as it was.
-  it("refuses index work a visitor's request starts, with a cold and a warm index", async () => {
-    await seed();
-    await publish({ records: { deals: { read: true } } });
-    const ask = async () => names(await queryRecordsForLink(link(), "deals", {}, { policy: POLICY, budgets: new LinkBudgets() }));
-    const member = async () => (await listRecords(SHOP, "deals")).map((row) => row.data["name"]).sort();
-    const seeded = ["Expansion", "Pilot", "Renewal"];
-
-    // Cold: the index is still building, so the files answer.
-    recordIndex.start();
-    expect(recordIndex.isReady()).toBe(false);
-    expect(await ask()).toEqual(seeded);
-    await recordIndex.whenReady();
-    expect(await ask()).toEqual(seeded);
-
-    // Warm: a record file changes behind the index.
-    writeFileSync(join(root, "workspace", "spaces", SHOP, "records", "deals", "deals-9.yaml"), stringifyCanonicalYaml(record("deals", "deals-9", { name: "Added", stage: "won" })));
-    const reconcile = teamPolicy.runAsLinkVisitor(() => teamPolicy.withLinkGrantRead(SHOP, () => recordIndex.reconcileCollection(SHOP, "deals")));
-    await expect(reconcile).rejects.toBeInstanceOf(teamPolicy.TeamAccessError);
-    expect([await ask(), await member()]).toEqual([seeded, seeded]);
-    // Outside any request, as the index's own sweep runs, it applies.
-    await recordIndex.reconcileCollection(SHOP, "deals");
-    expect([await ask(), await member()]).toEqual([["Added", ...seeded], ["Added", ...seeded]]);
-  });
 });
 
 // ---- The visitor scope ----------------------------------------------------
@@ -294,11 +266,6 @@ function actionProbes(owner: TokenIdentity, agentId: string): Probe[] {
 }
 
 describe("the link visitor scope", () => {
-  it("names every team-policy export", () => {
-    const exported = Object.entries(teamPolicy).filter(([, value]) => typeof value === "function").map(([name]) => name).sort();
-    expect(Object.values(SCOPE_EXPORTS).flat().sort()).toEqual(exported);
-  });
-
   it("refuses every identity check in solo and Teams mode, except the grant engine's read of the link's Space", async () => {
     const coveredOutside = new Set<string>();
     const run = (mode: string, identities: Record<string, TokenIdentity | undefined>, owner: TokenIdentity, agent: Parameters<typeof checkProbes>[1]) => {

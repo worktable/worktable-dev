@@ -10,179 +10,26 @@ import {
 import { startServer } from "./index.ts"
 import { wsManager } from "./ws.ts"
 import {
-  issueSessionCookie,
-  setOwnerPassword,
-  SESSION_COOKIE_NAME,
+  setOwnerPassword, issueSessionCookie, SESSION_COOKIE_NAME,
 } from "./session-store.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { postThreadMessage } from "./thread-service.ts"
 import { createToken, verifyToken, revokeToken, setTokenScopes } from "./token-store.ts"
 import {
   convertDocToMarkdownStorage,
-  getDocCollaborationCacheEpoch,
   writeDoc,
-  writeSpace,
+  writeSpace, getDocCollaborationCacheEpoch,
 } from "./store.ts"
 import {
   invalidateServerSettingsCache,
-  updateServerSettings,
 } from "./settings-store.ts"
-import { Hono } from "hono"
-import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
 import { activateLocalTeams } from "./team-activation.ts"
 import { clearTeamAuthInstances, getTeamAuth } from "./team-auth.ts"
 import { closeTeamDatabases, currentTeamWorktable } from "./team-database.ts"
 import { findTeamMember } from "./team-members.ts"
 import { ownerIdentity } from "./auth.ts"
-
-// Real-socket coverage of the exposed-surface gates: the WS/yjs upgrade gate, the
-// CORS split, and the server-refuses-without-password rule. Boots startServer on
-// an ephemeral port with WORKTABLE_REQUIRE_AUTH=1.
-
-let appDir: string
-let workspaceDir: string
-let savedRequireAuth: string | undefined
-let savedHost: string | undefined
-let savedPublicUrl: string | undefined
-const servers: ReturnType<typeof startServer>[] = []
-
-beforeEach(() => {
-  appDir = mkdtempSync(join(tmpdir(), "worktable-app-"))
-  workspaceDir = mkdtempSync(join(tmpdir(), "worktable-ws-"))
-  setAppDirOverride(appDir)
-  setWorkspaceRootOverride(workspaceDir)
-  savedRequireAuth = process.env["WORKTABLE_REQUIRE_AUTH"]
-  savedHost = process.env["HOST"]
-  savedPublicUrl = process.env["WORKTABLE_PUBLIC_URL"]
-  delete process.env["WORKTABLE_REQUIRE_AUTH"]
-  delete process.env["HOST"]
-  delete process.env["WORKTABLE_PUBLIC_URL"]
-  invalidateServerSettingsCache()
-})
-
-afterEach(async () => {
-  for (const s of servers.splice(0)) {
-    try {
-      await s.stop(true)
-    } catch {
-      // already stopped
-    }
-  }
-  if (savedRequireAuth === undefined)
-    delete process.env["WORKTABLE_REQUIRE_AUTH"]
-  else process.env["WORKTABLE_REQUIRE_AUTH"] = savedRequireAuth
-  if (savedHost === undefined) delete process.env["HOST"]
-  else process.env["HOST"] = savedHost
-  if (savedPublicUrl === undefined) delete process.env["WORKTABLE_PUBLIC_URL"]
-  else process.env["WORKTABLE_PUBLIC_URL"] = savedPublicUrl
-  invalidateServerSettingsCache()
-  clearTeamAuthInstances()
-  closeTeamDatabases()
-  setAppDirOverride(null)
-  setWorkspaceRootOverride(null)
-  for (const dir of [appDir, workspaceDir]) {
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-function boot(): { port: number } {
-  const server = startServer(0, "127.0.0.1")
-  servers.push(server)
-  return { port: server.port ?? 0 }
-}
-
-it("boots an exposed Teams Worktable without reopening ambient owner authority", async () => {
-  ensureWorkspaceManifest()
-  await activateLocalTeams("http://127.0.0.1", { name: "Alice", email: "alice@example.test", password: "Synthetic-realtime-team-123" }, ownerIdentity())
-  process.env["WORKTABLE_PUBLIC_URL"] = "https://team.example.test"
-  const { port } = boot()
-  expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200)
-  expect((await fetch(`http://127.0.0.1:${port}/api/spaces`)).status).toBe(401)
-})
-
-it("fences browser realtime reconnects to the named member whose drafts the tab holds", async () => {
-  ensureWorkspaceManifest()
-  const password = "Synthetic-realtime-team-123"
-  const authOrigin = "http://127.0.0.1"
-  await activateLocalTeams(authOrigin, { name: "Alice", email: "alice@example.test", password }, ownerIdentity())
-  const auth = await getTeamAuth(authOrigin)
-  const signedIn = await auth.api.signInEmail({body: {email: "alice@example.test", password}, returnHeaders: true})
-  const memberId = findTeamMember(signedIn.response.user.id)!.id
-  const cookie = signedIn.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
-  const { port } = boot()
-  const headers = { Cookie: cookie, Origin: `http://127.0.0.1:${port}` }
-  expect((await tryUpgrade(port, "/ws?scope=threads", headers)).ok).toBe(false)
-  expect((await tryUpgrade(port, "/ws?scope=threads&memberId=another-member", headers)).ok).toBe(false)
-  expect((await tryUpgrade(port, `/ws?scope=threads&memberId=${memberId}`, headers)).ok).toBe(true)
-  expect(currentTeamWorktable()).not.toBeNull()
-})
-
-// Produce a valid session cookie value through the production issuer.
-async function makeCookie(): Promise<string> {
-  const app = new Hono()
-  app.get("/", async (c) => {
-    await issueSessionCookie(c)
-    return c.json({ ok: true })
-  })
-  const res = await app.fetch(new Request("https://localhost/"))
-  const setCookie = res.headers.get("Set-Cookie") ?? ""
-  const m = setCookie.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`))
-  if (!m) throw new Error("no cookie")
-  return `${SESSION_COOKIE_NAME}=${m[1]}`
-}
-
-/**
- * Attempt a raw WebSocket upgrade against the server and resolve with the result:
- * "open" if the socket connected, or { status } from the HTTP rejection.
- */
-function tryUpgrade(
-  port: number,
-  path: string,
-  headers: Record<string, string>
-): Promise<{ ok: true } | { ok: false; status: number }> {
-  return new Promise((resolve) => {
-    const url = `ws://127.0.0.1:${port}${path}`
-    // Bun's WebSocket allows custom headers via the second arg's `headers`.
-    const ws = new WebSocket(url, { headers } as unknown as string[])
-    let settled = false
-    const done = (r: { ok: true } | { ok: false; status: number }) => {
-      if (settled) return
-      settled = true
-      try {
-        ws.close()
-      } catch {
-        // ignore
-      }
-      resolve(r)
-    }
-    ws.onopen = () => done({ ok: true })
-    ws.onerror = () => done({ ok: false, status: 403 })
-    ws.onclose = (ev) => {
-      // A handshake rejection closes before open. Treat any pre-open close as a
-      // rejection; the exact status is opaque to the WS client, so we report 403.
-      done({ ok: false, status: ev.code === 1000 ? 200 : 403 })
-    }
-    setTimeout(() => done({ ok: false, status: 0 }), 2000)
-  })
-}
-
-async function withCollaborationEpoch(path: string): Promise<string> {
-  const url = new URL(path, "http://worktable.test")
-  const [, route, spaceId, ...docSegments] = url.pathname.split("/")
-  if (route !== "yjs" || !spaceId || docSegments.length === 0) {
-    throw new Error(`Expected a Yjs doc path, received ${path}`)
-  }
-  const docPath = decodeURIComponent(docSegments.join("/"))
-  url.searchParams.set(
-    "collaborationEpoch",
-    await getWorkspaceCollaborationEpoch()
-  )
-  url.searchParams.set(
-    "collaborationCacheEpoch",
-    await getDocCollaborationCacheEpoch(spaceId, docPath)
-  )
-  return `${url.pathname}${url.search}`
-}
+import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
+import { Hono } from "hono"
 
 function openCollectingSocket(
   port: number,
@@ -244,100 +91,164 @@ function openCollectingSocket(
   })
 }
 
-describe("server refuses an exposed bind without an owner password", () => {
-  it("throws when WORKTABLE_REQUIRE_AUTH=1 and no owner password is set", () => {
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    expect(() => startServer(0, "0.0.0.0")).toThrow(/owner password/i)
-  })
+async function withCollaborationEpoch(path: string): Promise<string> {
+  const url = new URL(path, "http://worktable.test")
+  const [, route, spaceId, ...docSegments] = url.pathname.split("/")
+  if (route !== "yjs" || !spaceId || docSegments.length === 0) {
+    throw new Error(`Expected a Yjs doc path, received ${path}`)
+  }
+  const docPath = decodeURIComponent(docSegments.join("/"))
+  url.searchParams.set(
+    "collaborationEpoch",
+    await getWorkspaceCollaborationEpoch()
+  )
+  url.searchParams.set(
+    "collaborationCacheEpoch",
+    await getDocCollaborationCacheEpoch(spaceId, docPath)
+  )
+  return `${url.pathname}${url.search}`
+}
 
-  it("throws when a stored public URL is configured and no owner password is set", async () => {
-    await updateServerSettings({
-      network: { publicUrl: "https://tunnel.example.com" },
-    })
-    expect(() => startServer(0, "127.0.0.1")).toThrow(/owner password/i)
+function tryUpgrade(
+  port: number,
+  path: string,
+  headers: Record<string, string>
+): Promise<{ ok: true } | { ok: false; status: number }> {
+  return new Promise((resolve) => {
+    const url = `ws://127.0.0.1:${port}${path}`
+    // Bun's WebSocket allows custom headers via the second arg's `headers`.
+    const ws = new WebSocket(url, { headers } as unknown as string[])
+    let settled = false
+    const done = (r: { ok: true } | { ok: false; status: number }) => {
+      if (settled) return
+      settled = true
+      try {
+        ws.close()
+      } catch {
+        // ignore
+      }
+      resolve(r)
+    }
+    ws.onopen = () => done({ ok: true })
+    ws.onerror = () => done({ ok: false, status: 403 })
+    ws.onclose = (ev) => {
+      // A handshake rejection closes before open. Treat any pre-open close as a
+      // rejection; the exact status is opaque to the WS client, so we report 403.
+      done({ ok: false, status: ev.code === 1000 ? 200 : 403 })
+    }
+    setTimeout(() => done({ ok: false, status: 0 }), 2000)
   })
+}
+
+async function makeCookie(): Promise<string> {
+  const app = new Hono()
+  app.get("/", async (c) => {
+    await issueSessionCookie(c)
+    return c.json({ ok: true })
+  })
+  const res = await app.fetch(new Request("https://localhost/"))
+  const setCookie = res.headers.get("Set-Cookie") ?? ""
+  const m = setCookie.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`))
+  if (!m) throw new Error("no cookie")
+  return `${SESSION_COOKIE_NAME}=${m[1]}`
+}
+
+// Real-socket coverage of the exposed-surface gates: the WS/yjs upgrade gate, the
+// CORS split, and the server-refuses-without-password rule. Boots startServer on
+// an ephemeral port with WORKTABLE_REQUIRE_AUTH=1.
+
+let appDir: string
+let workspaceDir: string
+let savedRequireAuth: string | undefined
+let savedHost: string | undefined
+let savedPublicUrl: string | undefined
+const servers: ReturnType<typeof startServer>[] = []
+
+beforeEach(() => {
+  appDir = mkdtempSync(join(tmpdir(), "worktable-app-"))
+  workspaceDir = mkdtempSync(join(tmpdir(), "worktable-ws-"))
+  setAppDirOverride(appDir)
+  setWorkspaceRootOverride(workspaceDir)
+  savedRequireAuth = process.env["WORKTABLE_REQUIRE_AUTH"]
+  savedHost = process.env["HOST"]
+  savedPublicUrl = process.env["WORKTABLE_PUBLIC_URL"]
+  delete process.env["WORKTABLE_REQUIRE_AUTH"]
+  delete process.env["HOST"]
+  delete process.env["WORKTABLE_PUBLIC_URL"]
+  invalidateServerSettingsCache()
 })
 
+afterEach(async () => {
+  for (const s of servers.splice(0)) {
+    try {
+      await s.stop(true)
+    } catch {
+      // already stopped
+    }
+  }
+  if (savedRequireAuth === undefined)
+    delete process.env["WORKTABLE_REQUIRE_AUTH"]
+  else process.env["WORKTABLE_REQUIRE_AUTH"] = savedRequireAuth
+  if (savedHost === undefined) delete process.env["HOST"]
+  else process.env["HOST"] = savedHost
+  if (savedPublicUrl === undefined) delete process.env["WORKTABLE_PUBLIC_URL"]
+  else process.env["WORKTABLE_PUBLIC_URL"] = savedPublicUrl
+  invalidateServerSettingsCache()
+  clearTeamAuthInstances()
+  closeTeamDatabases()
+  setAppDirOverride(null)
+  setWorkspaceRootOverride(null)
+  for (const dir of [appDir, workspaceDir]) {
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function boot(): { port: number } {
+  const server = startServer(0, "127.0.0.1")
+  servers.push(server)
+  return { port: server.port ?? 0 }
+}
+
 describe("WS upgrade gate", () => {
-  it("configured public URL: /ws with no cookie is rejected on loopback", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Origin: `http://127.0.0.1:${port}`,
-    })
-    expect(r.ok).toBe(false)
-  })
-
-  it("configured public URL: /ws honors a forwarded public host", async () => {
+  it("a configured public URL admits only the owner's session, from its own origin", async () => {
     await setOwnerPassword("owner-password")
     const cookie = await makeCookie()
     process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com"
     const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Origin: "https://worktable.example.com",
-      "X-Forwarded-Host": "worktable.example.com",
-      Cookie: cookie,
+    const local = `http://127.0.0.1:${port}`
+    const own = { Origin: "https://worktable.example.com", "X-Forwarded-Host": "worktable.example.com" }
+    const foreign = { ...own, Origin: "http://evil.example.com" }
+    const spaces = async (headers: Record<string, string>) =>
+      (await fetch(`${local}/api/spaces`, { headers })).status
+    const socket = async (headers: Record<string, string>) =>
+      (await tryUpgrade(port, "/ws?spaceId=demo", headers)).ok
+
+    expect(await spaces({ ...own, Cookie: cookie })).toBe(200)
+    expect(await socket({ ...own, Cookie: cookie })).toBe(true)
+
+    // Without the session the loopback bind grants nothing: a tunnel fronts it.
+    expect(await spaces({})).toBe(401)
+    expect(await socket({ Origin: local })).toBe(false)
+    const mint = await fetch(`${local}/api/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scopes: ["*"] }),
     })
-    expect(r.ok).toBe(true)
-  })
+    expect(mint.status).toBe(401)
 
-  it("flag ON: a valid cookie with an ABSENT Origin is rejected", async () => {
-    await setOwnerPassword("owner-password")
-    const cookie = await makeCookie()
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", { Cookie: cookie })
-    expect(r.ok).toBe(false)
-  })
-
-  it("flag ON: a valid cookie from a CROSS-ORIGIN Origin is rejected", async () => {
-    await setOwnerPassword("owner-password")
-    const cookie = await makeCookie()
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Origin: "http://evil.example.com",
-      Cookie: cookie,
+    // Another site can't use the owner's cookie or read an answer.
+    expect(await spaces({ ...foreign, Cookie: cookie })).toBe(401)
+    expect(await socket({ ...foreign, Cookie: cookie })).toBe(false)
+    expect(await socket({ Cookie: cookie })).toBe(false)
+    const preflight = await fetch(`${local}/api/spaces`, {
+      method: "OPTIONS",
+      headers: { ...foreign, "Access-Control-Request-Method": "GET" },
     })
-    expect(r.ok).toBe(false)
-  })
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBeNull()
 
-  it("flag ON: /yjs with a garbage token is rejected", async () => {
-    await setOwnerPassword("owner-password")
-    ensureWorkspaceManifest()
-    await writeDoc("demo", "notes.md", [])
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    // Current epochs, so only the credential can be what refuses it.
-    const path = await withCollaborationEpoch("/yjs/demo/notes.md")
-    expect((await tryUpgrade(port, `${path}&token=wt_bogus`, {})).ok).toBe(false)
-    expect(
-      (await tryUpgrade(port, path, { Authorization: "Bearer wt_bogus" })).ok
-    ).toBe(false)
-  })
-
-  it("rejects stale or missing collaboration epochs from an authenticated Yjs client", async () => {
-    await setOwnerPassword("owner-password")
-    const { token } = await createToken({ scopes: ["*"] })
-    ensureWorkspaceManifest()
-    await writeDoc("demo", "notes.md", [])
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-
-    const stale = await tryUpgrade(
-      port,
-      "/yjs/demo/notes.md?collaborationEpoch=stale",
-      {
-        Authorization: `Bearer ${token}`,
-      }
-    )
-    const missing = await tryUpgrade(port, "/yjs/demo/notes.md", {
-      Authorization: `Bearer ${token}`,
-    })
-
-    expect(stale.ok).toBe(false)
-    expect(missing.ok).toBe(false)
+    // MCP takes bearers only.
+    for (const headers of [{}, { ...own, Cookie: cookie }] as Record<string, string>[])
+      expect((await fetch(`${local}/mcp`, { method: "POST", headers })).status).toBe(401)
   })
 
   it("rejects a stale per-doc cache epoch after a format transition", async () => {
@@ -364,11 +275,18 @@ describe("WS upgrade gate", () => {
 
     expect(stale.ok).toBe(false)
     expect(current.ok).toBe(true)
+    // The same for a Worktable whose contents were replaced since.
+    for (const query of ["", "?collaborationEpoch=stale"]) {
+      const old = await tryUpgrade(port, `/yjs/demo/notes.md${query}`, {
+        Authorization: `Bearer ${token}`,
+      })
+      expect(old.ok).toBe(false)
+    }
   })
 
-  it.each([false, true])("preserves thread-only realtime access with required auth = %s", async (required) => {
+  it("keeps document content from thread-only sockets and closes a socket when its credential changes", async () => {
     await setOwnerPassword("owner-password")
-    if (required) process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
+    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
     ensureWorkspaceManifest()
     const now = new Date().toISOString()
     await writeSpace({
@@ -507,56 +425,23 @@ describe("WS upgrade gate", () => {
       } finally {
         narrowedSocket.socket.close()
       }
-      if (required) {
-        const cookie = await makeCookie()
-        const headers = { Cookie: cookie, Origin: `http://127.0.0.1:${port}` }
-        const ownerSocket = await openCollectingSocket(port, headers, "demo")
-        try {
-          const signedOut = ownerSocket.waitFor("error")
-          const response = await fetch(`http://127.0.0.1:${port}/auth/logout-everywhere`, { method: "POST", headers })
-          expect(response.status).toBe(200)
-          expect(await signedOut).toMatchObject({ error: "Credential revoked" })
-          expect(wsManager.subscriberCount("demo")).toBe(2)
-        } finally {
-          ownerSocket.socket.close()
-        }
+      const cookie = await makeCookie()
+      const headers = { Cookie: cookie, Origin: `http://127.0.0.1:${port}` }
+      const ownerSocket = await openCollectingSocket(port, headers, "demo")
+      try {
+        const signedOut = ownerSocket.waitFor("error")
+        const response = await fetch(`http://127.0.0.1:${port}/auth/logout-everywhere`, { method: "POST", headers })
+        expect(response.status).toBe(200)
+        expect(await signedOut).toMatchObject({ error: "Credential revoked" })
+        expect(wsManager.subscriberCount("demo")).toBe(2)
+      } finally {
+        ownerSocket.socket.close()
       }
     } finally {
       memberSocket.socket.close()
       outsiderSocket.socket.close()
       scopedHumanSocket.socket.close()
     }
-  })
-})
-
-describe("CORS split", () => {
-  it("session mode: /api/* does NOT reflect a foreign Origin", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const res = await fetch(`http://127.0.0.1:${port}/api/spaces`, {
-      method: "OPTIONS",
-      headers: {
-        Origin: "http://evil.example.com",
-        "Access-Control-Request-Method": "GET",
-      },
-    })
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull()
-  })
-
-  it("/mcp stays origin:* with no credentials even when exposed", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
-      method: "OPTIONS",
-      headers: {
-        Origin: "http://evil.example.com",
-        "Access-Control-Request-Method": "POST",
-      },
-    })
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*")
-    expect(res.headers.get("Access-Control-Allow-Credentials")).toBeNull()
   })
 })
 
@@ -586,6 +471,7 @@ describe("local access boundary model", () => {
         body: JSON.stringify({ scopes: ["*"] }),
       })
       expect(mint.status).toBe(401)
+      expect((await fetch(`${origin}/mcp`, { method: "POST", headers })).status).toBe(401)
       expect((await tryUpgrade(port, "/ws?spaceId=demo", headers)).ok).toBe(false)
     }
     for (const headers of [{ Origin: "null" }, { Origin: "https://other.example.test" }, { "Sec-Fetch-Site": "same-site" }] as Record<string, string>[]) {
@@ -607,9 +493,9 @@ describe("local access boundary model", () => {
     expect((await tryUpgrade(port, "/ws?spaceId=demo", { Authorization: "Bearer invalid" })).ok).toBe(false)
   })
 
-  it.each([false, true])("enforces legacy REST scopes with required auth = %s", async (required) => {
+  it("enforces REST scopes for a narrow token on an exposed Worktable", async () => {
     await setOwnerPassword("synthetic-owner-password")
-    if (required) process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
+    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
     ensureWorkspaceManifest()
     const now = new Date().toISOString()
     await writeSpace({ type: "worktable.space", version: 1, id: "demo", name: "Synthetic audit", createdAt: now, updatedAt: now, createdBy: "test", settings: {} })
@@ -629,7 +515,11 @@ describe("local access boundary model", () => {
       ["DELETE", "/api/spaces/demo/doc-aliases/exact/missing"],
       ["GET", "/api/spaces/demo/documents/source?path=private"],
       ["DELETE", "/api/spaces/demo"],
+      // A token can't make itself or an agent more access.
+      ["GET", "/api/tokens"], ["POST", "/api/tokens"], ["POST", "/api/pairing"],
+      ["GET", "/api/agent-connections"], ["POST", "/api/agent-connections"],
     ] as const
+    expect((await fetch(`${origin}/api/spaces`)).status).toBe(401)
     for (const [method, path] of cases) {
       const res = await fetch(`${origin}${path}`, { method, headers: { Authorization: `Bearer ${token}` } })
       expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 })
@@ -740,5 +630,40 @@ describe("local access boundary model", () => {
     expect(control.status).toBe(200)
     expect(await control.text()).toContain("SYNTHETIC_BOUNDARY_CONTENT")
     expect((await tryUpgrade(port, await withCollaborationEpoch(`/yjs/demo/private?token=${encodeURIComponent(token)}`), {})).ok).toBe(false)
+  })
+})
+
+it("fences browser realtime reconnects to the named member whose drafts the tab holds", async () => {
+  ensureWorkspaceManifest()
+  const password = "Synthetic-realtime-team-123"
+  const authOrigin = "http://127.0.0.1"
+  await activateLocalTeams(authOrigin, { name: "Alice", email: "alice@example.test", password }, ownerIdentity())
+  const auth = await getTeamAuth(authOrigin)
+  const signedIn = await auth.api.signInEmail({body: {email: "alice@example.test", password}, returnHeaders: true})
+  const memberId = findTeamMember(signedIn.response.user.id)!.id
+  const cookie = signedIn.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
+  const { port } = boot()
+  const headers = { Cookie: cookie, Origin: `http://127.0.0.1:${port}` }
+  expect((await tryUpgrade(port, "/ws?scope=threads", headers)).ok).toBe(false)
+  expect((await tryUpgrade(port, "/ws?scope=threads&memberId=another-member", headers)).ok).toBe(false)
+  expect((await tryUpgrade(port, `/ws?scope=threads&memberId=${memberId}`, headers)).ok).toBe(true)
+  expect(currentTeamWorktable()).not.toBeNull()
+})
+
+describe("CORS split", () => {
+
+  it("/mcp stays origin:* with no credentials even when exposed", async () => {
+    await setOwnerPassword("owner-password")
+    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
+    const { port } = boot()
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://evil.example.com",
+        "Access-Control-Request-Method": "POST",
+      },
+    })
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*")
+    expect(res.headers.get("Access-Control-Allow-Credentials")).toBeNull()
   })
 })

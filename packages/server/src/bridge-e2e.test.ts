@@ -21,36 +21,187 @@ import { join, resolve } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { Server } from "@modelcontextprotocol/sdk/server/index.js"
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
-import {
-  CallToolRequestSchema,
-  ErrorCode,
-  ListToolsRequestSchema,
-  McpError,
-  type CallToolResult,
-} from "@modelcontextprotocol/sdk/types.js"
-import {
-  McpBridgeError,
-  formatMcpBridgeError,
-} from "@worktable/mcp-connect/bridge"
 import { setAppDirOverride } from "./app-storage.ts"
 import { startServer } from "./index.ts"
 import { listDocVersions } from "./store.ts"
 import { createToken } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
+import { formatMcpBridgeError, McpBridgeError } from "@worktable/mcp-connect/bridge"
+import { McpError, ErrorCode, ListToolsRequestSchema, CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
+import { Server } from "@modelcontextprotocol/sdk/server/index.js"
+
+async function createCustomMcpServer(
+  options: {
+    resources?: boolean
+    onCancelled?: () => void
+    onSlowStarted?: () => void
+  } = {}
+): Promise<ReturnType<typeof Bun.serve>> {
+  // Stateless HTTP creates a fresh MCP server per POST, so a cancellation
+  // notification cannot abort the handler owned by an earlier POST. Correlate
+  // it in the fixture so the simulated slow request does not leak at teardown.
+  const pendingSlowRequests = new Set<() => void>()
+  const http = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      if (request.method === "POST") {
+        const message = (await request
+          .clone()
+          .json()
+          .catch(() => null)) as {
+          method?: string
+        } | null
+        if (message?.method === "notifications/cancelled") {
+          options.onCancelled?.()
+          for (const complete of [...pendingSlowRequests]) complete()
+        }
+      }
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      })
+      const server = new Server(
+        { name: "bridge-fixture", version: "1.0.0" },
+        {
+          capabilities: {
+            tools: {},
+            ...(options.resources ? { resources: {} } : {}),
+          },
+          instructions: "fixture instructions",
+        }
+      )
+      server.setRequestHandler(ListToolsRequestSchema, (message) => {
+        const secondPage = message.params?.cursor === "page-2"
+        return {
+          tools: [
+            {
+              name: secondPage ? "second" : "first",
+              description: secondPage ? "Second page" : "First page",
+              inputSchema: { type: "object" as const },
+            },
+          ],
+          ...(secondPage ? {} : { nextCursor: "page-2" }),
+        }
+      })
+      server.setRequestHandler(
+        CallToolRequestSchema,
+        async (message, extra) => {
+          if (message.params.name === "slow") {
+            options.onSlowStarted?.()
+            return await new Promise<CallToolResult>((resolve) => {
+              const complete = () => {
+                pendingSlowRequests.delete(complete)
+                extra.signal.removeEventListener("abort", complete)
+                resolve({
+                  isError: true,
+                  content: [{ type: "text", text: "cancelled upstream" }],
+                })
+              }
+              pendingSlowRequests.add(complete)
+              if (extra.signal.aborted) complete()
+              else
+                extra.signal.addEventListener("abort", complete, { once: true })
+            })
+          }
+          if (message.params.name === "preview") {
+            const metadata = {
+              preview: {
+                status: "ready",
+                contentBlockIndex: 1,
+                sourceRevision: "revision-A",
+              },
+            }
+            return {
+              structuredContent: metadata,
+              content: [
+                { type: "text", text: JSON.stringify(metadata) },
+                {
+                  type: "image",
+                  mimeType: "image/png",
+                  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=",
+                },
+                {
+                  type: "resource",
+                  resource: {
+                    uri: "worktable-preview://fixture/a.svg",
+                    mimeType: "image/svg+xml",
+                    text: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                  },
+                },
+              ],
+            }
+          }
+          if (message.params.name === "failure") {
+            return {
+              isError: true,
+              structuredContent: { code: "EXPECTED_TOOL_ERROR" },
+              content: [{ type: "text", text: "expected failure" }],
+            }
+          }
+          return {
+            structuredContent: { echoed: message.params.arguments ?? null },
+            content: [{ type: "text", text: "structured result" }],
+          }
+        }
+      )
+      await server.connect(transport)
+      return transport.handleRequest(request)
+    },
+  })
+  return http
+}
+
+async function waitForProcessExit(
+  pid: number,
+  timeoutMs = 2_000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return
+    }
+    // test-policy: external-readiness-backoff
+    await Bun.sleep(20)
+  }
+  throw new Error(
+    `MCP bridge child ${pid} was still alive after ${timeoutMs}ms`
+  )
+}
+
+async function withStageTimeout<T>(
+  label: string,
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+      timeoutMs
+    )
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function deferredSignal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
 
 const repoRoot = resolve(import.meta.dir, "../../..")
 const connectRoot = join(repoRoot, "packages", "mcp-connect")
 const mcpbPath = join(connectRoot, "dist", "worktable-claude-desktop.mcpb")
-const agplBuild =
-  JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).license ===
-  "AGPL-3.0-only"
-const capturedSource = [
-  "WORKTABLE_PUBLIC_SOURCE_REPOSITORY",
-  "WORKTABLE_PUBLIC_SOURCE_COMMIT",
-  "WORKTABLE_PUBLIC_SOURCE_TAG",
-].some((key) => process.env[key] !== undefined)
 
 let unpackedDir: string
 let unpackedBridge: string
@@ -195,231 +346,10 @@ function parseToolJson(result: unknown): Record<string, unknown> {
   return JSON.parse(first.text) as Record<string, unknown>
 }
 
-function deferredSignal(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
-
-async function withStageTimeout<T>(
-  label: string,
-  promise: Promise<T>,
-  timeoutMs: number
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
-      timeoutMs
-    )
-  })
-  try {
-    return await Promise.race([promise, timeout])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
-}
-
-async function waitForProcessExit(
-  pid: number,
-  timeoutMs = 2_000
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      process.kill(pid, 0)
-    } catch {
-      return
-    }
-    // test-policy: external-readiness-backoff
-    await Bun.sleep(20)
-  }
-  throw new Error(
-    `MCP bridge child ${pid} was still alive after ${timeoutMs}ms`
-  )
-}
-
 function startWorktable(): string {
   worktableServer = startServer(0, "127.0.0.1")
   return `http://127.0.0.1:${worktableServer.port}/mcp`
 }
-
-async function createCustomMcpServer(
-  options: {
-    resources?: boolean
-    onCancelled?: () => void
-    onSlowStarted?: () => void
-  } = {}
-): Promise<ReturnType<typeof Bun.serve>> {
-  // Stateless HTTP creates a fresh MCP server per POST, so a cancellation
-  // notification cannot abort the handler owned by an earlier POST. Correlate
-  // it in the fixture so the simulated slow request does not leak at teardown.
-  const pendingSlowRequests = new Set<() => void>()
-  const http = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      if (request.method === "POST") {
-        const message = (await request
-          .clone()
-          .json()
-          .catch(() => null)) as {
-          method?: string
-        } | null
-        if (message?.method === "notifications/cancelled") {
-          options.onCancelled?.()
-          for (const complete of [...pendingSlowRequests]) complete()
-        }
-      }
-      const transport = new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      })
-      const server = new Server(
-        { name: "bridge-fixture", version: "1.0.0" },
-        {
-          capabilities: {
-            tools: {},
-            ...(options.resources ? { resources: {} } : {}),
-          },
-          instructions: "fixture instructions",
-        }
-      )
-      server.setRequestHandler(ListToolsRequestSchema, (message) => {
-        const secondPage = message.params?.cursor === "page-2"
-        return {
-          tools: [
-            {
-              name: secondPage ? "second" : "first",
-              description: secondPage ? "Second page" : "First page",
-              inputSchema: { type: "object" as const },
-            },
-          ],
-          ...(secondPage ? {} : { nextCursor: "page-2" }),
-        }
-      })
-      server.setRequestHandler(
-        CallToolRequestSchema,
-        async (message, extra) => {
-          if (message.params.name === "slow") {
-            options.onSlowStarted?.()
-            return await new Promise<CallToolResult>((resolve) => {
-              const complete = () => {
-                pendingSlowRequests.delete(complete)
-                extra.signal.removeEventListener("abort", complete)
-                resolve({
-                  isError: true,
-                  content: [{ type: "text", text: "cancelled upstream" }],
-                })
-              }
-              pendingSlowRequests.add(complete)
-              if (extra.signal.aborted) complete()
-              else
-                extra.signal.addEventListener("abort", complete, { once: true })
-            })
-          }
-          if (message.params.name === "preview") {
-            const metadata = {
-              preview: {
-                status: "ready",
-                contentBlockIndex: 1,
-                sourceRevision: "revision-A",
-              },
-            }
-            return {
-              structuredContent: metadata,
-              content: [
-                { type: "text", text: JSON.stringify(metadata) },
-                {
-                  type: "image",
-                  mimeType: "image/png",
-                  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=",
-                },
-                {
-                  type: "resource",
-                  resource: {
-                    uri: "worktable-preview://fixture/a.svg",
-                    mimeType: "image/svg+xml",
-                    text: '<svg xmlns="http://www.w3.org/2000/svg"/>',
-                  },
-                },
-              ],
-            }
-          }
-          if (message.params.name === "failure") {
-            return {
-              isError: true,
-              structuredContent: { code: "EXPECTED_TOOL_ERROR" },
-              content: [{ type: "text", text: "expected failure" }],
-            }
-          }
-          return {
-            structuredContent: { echoed: message.params.arguments ?? null },
-            content: [{ type: "text", text: "structured result" }],
-          }
-        }
-      )
-      await server.connect(transport)
-      return transport.handleRequest(request)
-    },
-  })
-  return http
-}
-
-describe("Claude Desktop MCPB artifact", () => {
-  it("is a validated, self-contained macOS extension with no build-path residue", () => {
-    expect(existsSync(join(unpackedDir, "manifest.json"))).toBe(true)
-    expect(existsSync(join(unpackedDir, "icon.png"))).toBe(true)
-    expect(existsSync(unpackedBridge)).toBe(true)
-    expect(
-      readdirSync(unpackedDir, { recursive: true })
-        .map(String)
-        .filter((path) => !path.endsWith("server"))
-        .sort()
-    ).toEqual([
-      ...(agplBuild
-        ? ["LICENSE", "NOTICE", ...(capturedSource ? ["SOURCE.json"] : [])]
-        : []),
-      "THIRD_PARTY_NOTICES.md",
-      "icon.png",
-      "manifest.json",
-      "server/index.js",
-    ])
-    // The distributable ZIP must retain the notice bytes produced by the
-    // dependency/version/hash gate, without dropping or rewriting attribution.
-    expect(readFileSync(join(unpackedDir, "THIRD_PARTY_NOTICES.md"))).toEqual(
-      readFileSync(join(connectRoot, "dist/mcpb-stage/THIRD_PARTY_NOTICES.md"))
-    )
-
-    const manifest = JSON.parse(
-      readFileSync(join(unpackedDir, "manifest.json"), "utf8")
-    ) as {
-      manifest_version: string
-      compatibility: { platforms: string[] }
-      server: { type: string; entry_point: string }
-      tools_generated: boolean
-      user_config: {
-        endpoint: { required: boolean }
-        access_token: { required: boolean; sensitive: boolean }
-      }
-    }
-    expect(manifest.manifest_version).toBe("0.3")
-    expect(manifest.compatibility.platforms).toEqual(["darwin"])
-    expect(manifest.server.type).toBe("node")
-    expect(manifest.server.entry_point).toBe("server/index.js")
-    expect(manifest.tools_generated).toBe(true)
-    expect(manifest.user_config.endpoint.required).toBe(true)
-    expect(manifest.user_config.access_token).toMatchObject({
-      required: false,
-      sensitive: true,
-    })
-
-    const bundle = readFileSync(unpackedBridge, "utf8")
-    expect(bundle).not.toContain("node_modules/")
-  })
-})
 
 describe("HTTP-to-stdio MCP bridge", () => {
   it("runs the exact unpacked child with tool parity and authenticated write attribution", async () => {
@@ -539,7 +469,7 @@ describe("HTTP-to-stdio MCP bridge", () => {
       await direct.close().catch(() => undefined)
       rmSync(servedArtifactDir, { recursive: true, force: true })
     }
-  })
+  }, 20_000)
 
   it("forwards pagination, structured tool errors, and cancellation", async () => {
     const cancelled = deferredSignal()

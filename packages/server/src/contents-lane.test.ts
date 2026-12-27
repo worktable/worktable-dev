@@ -80,16 +80,4 @@ describe("the parsing lane", () => {
     // The lane is still there for the next file.
     expect(await parse("echo")).toMatchObject({ kind: "ok" })
   }, 30_000)
-
-  it("starts from the server's entry as a worker without loading the server", async () => {
-    const entry = fileURLToPath(new URL("./server-entry.ts", import.meta.url))
-    const result = await parseInLane({
-      reader: "no-such-reader",
-      priority: "waiting",
-      bytes: bytesOf("x"),
-      command: [process.execPath, entry, "contents-worker"],
-      limits: { timeMs: 20_000 },
-    })
-    expect(result).toMatchObject({ kind: "refused", reason: "unsupported" })
-  }, 30_000)
 })

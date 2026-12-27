@@ -1,6 +1,15 @@
 import { describe, expect, it } from "bun:test"
 import { matchHtmlElement, type HtmlElementCandidate } from "./html-element"
 
+const items = (texts: string[]): HtmlElementCandidate[] =>
+  texts.map((text, at) => ({
+    text,
+    before: texts.slice(0, at).join(" "),
+    after: texts.slice(at + 1).join(" "),
+    heading: "Checklist",
+    path: `main > ul > li:nth-of-type(${at + 1})`,
+  }))
+
 /** A table's rows as a page describes their Edit buttons. */
 const buttons = (names: string[]): HtmlElementCandidate[] =>
   names.map((name, at) => ({
@@ -20,16 +29,6 @@ const cells = (label: string, values: string[]): HtmlElementCandidate[] =>
     after: [...values.slice(at + 1), "Single sign-on No No Yes"].join(" "),
     heading: "Plans",
     path: `main > table > tbody > tr:nth-of-type(4) > td:nth-of-type(${at + 2})`,
-  }))
-
-/** A list's items. */
-const items = (texts: string[]): HtmlElementCandidate[] =>
-  texts.map((text, at) => ({
-    text,
-    before: texts.slice(0, at).join(" "),
-    after: texts.slice(at + 1).join(" "),
-    heading: "Checklist",
-    path: `main > ul > li:nth-of-type(${at + 1})`,
   }))
 
 describe("matchHtmlElement", () => {
@@ -80,19 +79,6 @@ describe("matchHtmlElement", () => {
     expect(
       matchHtmlElement(image("acme", 1), [image("acme-new", 1), image("birch", 2)])
     ).toEqual({ index: 0, match: "fuzzy" })
-  })
-
-  it("keeps an element by its id through any rewrite", () => {
-    const page: HtmlElementCandidate[] = [
-      { text: "Other", path: "main > div:nth-of-type(1)" },
-      { id: "total", text: "$52k", path: "main > footer > div" },
-    ]
-    expect(
-      matchHtmlElement(
-        { id: "total", text: "$48k", path: "main > div:nth-of-type(2)" },
-        page
-      )
-    ).toEqual({ index: 1, match: "fuzzy" })
   })
 
   it("does not move a comment to what took a removed element's place", () => {

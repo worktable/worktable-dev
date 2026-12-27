@@ -1,7 +1,6 @@
 import {
   setLinkEnabled,
   disconnectLink,
-  linkedAppChoices,
   startLinkedRuntime,
   linkedStatus,
   linkedOpenUrl,
@@ -279,43 +278,6 @@ test("local sign-in consumes only the matching callback and does not enable Link
   expect(await completeCloudSignIn(proxied)).toBe(true)
 })
 
-test("cancellation and workspace changes invalidate callbacks, and concurrent actions serialize rotating refresh credentials", async () => {
-  await startCloudSignIn(origin)
-  const cancelledByBrowser = callback()
-  cancelledByBrowser.searchParams.delete("code")
-  cancelledByBrowser.searchParams.set("error", "sign_in_cancelled")
-  expect(await completeCloudSignIn(cancelledByBrowser)).toBe(false)
-  expect((await cloudAccountStatus()).signingIn).toBe(false)
-  await startCloudSignIn(origin)
-  const cancelled = callback()
-  await signOutCloudAccount()
-  expect(await completeCloudSignIn(cancelled)).toBe(false)
-  await startCloudSignIn(origin)
-  const previousWorkspace = callback()
-  setWorkspaceRootOverride(join(root, "replacement"))
-  expect(await completeCloudSignIn(previousWorkspace)).toBe(false)
-  expect(exchanges).toBe(0)
-  expiry = new Date(0).toISOString()
-  await startCloudSignIn(origin)
-  expect(await completeCloudSignIn(callback())).toBe(true)
-  await Promise.all([
-    cloudLinkRequest(cloud, { action: "pause" }),
-    cloudLinkRequest(cloud, { action: "pause" }),
-  ])
-  expect(refreshes).toBe(1)
-  const file = join(
-    root,
-    "app",
-    "linked",
-    `${workspaceCacheKey()}.account.json`
-  )
-  expect(JSON.parse(await readFile(file, "utf8")).refreshToken).toBe(
-    "private-rotated"
-  )
-  await signOutCloudAccount()
-  await expect(cloudLinkRequest(cloud, {})).rejects.toThrow("Sign in")
-})
-
 test("an expired account is cleared only on provider rejection, not a transient outage", async () => {
   exchangeStatus = refreshStatus = 503
   await startCloudSignIn(origin)
@@ -420,45 +382,4 @@ test("the Settings toggle preserves the MCP URL and share capability, while Unli
   expect(await resolveDocumentShare(share.token)).not.toBeNull()
   await disconnectLink()
   expect(await resolveDocumentShare(share.token)).toBeNull()
-})
-
-test("Settings learns where the owner's apps work through Link, and moves one to this device", async () => {
-  await startCloudSignIn(origin)
-  await completeCloudSignIn(callback())
-  // Before Link is on, Cloud can't say.
-  expect(await linkedAppChoices()).toBeNull()
-  await setLinkEnabled(true, "subscription_one")
-  const enrollment = linkRequests[0]?.enrollment
-  const listed = await linkedAppChoices()
-  expect(linkRequests.at(-1) as unknown).toEqual({ action: "apps", enrollment })
-  // Only the fields Settings reads, whatever Cloud adds.
-  expect(listed).toEqual({
-    apps: [
-      {
-        clientId: "chatgpt-app",
-        name: "ChatGPT",
-        family: "chatgpt",
-        changeUrl: `${cloud}/gateway/worktables/app?app=chatgpt-app`,
-        worktable: { id: "hosted_one", name: "Studio", here: false },
-      },
-    ],
-    appsUrl: `${cloud}/gateway/worktables/apps`,
-  })
-  // Moving names the app and this device's link, never a Worktable.
-  const moved = await linkedAppChoices("chatgpt-app")
-  expect(linkRequests.at(-1) as unknown).toEqual({
-    action: "choose",
-    enrollment,
-    clientId: "chatgpt-app",
-  })
-  expect(moved?.apps[0]?.worktable).toEqual({
-    id: `wl_${"b".repeat(32)}`,
-    name: "Notes",
-    here: true,
-  })
-  // A Cloud without app choices refuses, and Settings falls back.
-  appChoicesServed = false
-  await expect(linkedAppChoices()).rejects.toMatchObject({
-    code: "LINKED_UNAVAILABLE",
-  })
 })

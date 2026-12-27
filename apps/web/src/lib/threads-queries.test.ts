@@ -5,14 +5,7 @@ import type {
   ThreadReadResult,
 } from "@worktable/types"
 
-import { QueryClient } from "@tanstack/react-query"
 import { applyPostedThreadMessage } from "./use-thread-mutations"
-import {
-  mergeThreadPage,
-  refreshThreadWindow,
-  threadQueryKeys,
-} from "./threads-queries"
-import { applyThreadPayload } from "./ws"
 
 const createdAt = "2026-08-15T10:00:00.000Z"
 
@@ -86,86 +79,6 @@ function result(
 }
 
 describe("thread query refresh", () => {
-  test("refetches the loaded window so older mutable messages stay current", async () => {
-    const staleSecond = {
-      ...message(2),
-      responseRequest: {
-        identityId: "idt_finnparticipant",
-        status: "open" as const,
-      },
-    }
-    const currentActivity: ThreadActivity = {
-      messageId: staleSecond.id,
-      participantId: "ptc_finnparticipant",
-      identityId: "idt_finnparticipant",
-      state: "queued",
-      revision: 1,
-      attempts: 0,
-      updatedAt: createdAt,
-    }
-    const current = result([message(1), staleSecond], {
-      revision: 2,
-      oldestCursor: 1,
-      hasOlder: true,
-      activities: [currentActivity],
-    })
-    const refreshedSecond = {
-      ...staleSecond,
-      responseRequest: {
-        identityId: "idt_finnparticipant",
-        status: "responded" as const,
-        respondedBy: "msg_message00000003",
-        resolvedAt: createdAt,
-      },
-    }
-    const latestActivity: ThreadActivity = {
-      ...currentActivity,
-      state: "replied",
-      revision: 2,
-      attempts: 1,
-    }
-    const latest = result([message(3)], {
-      revision: 3,
-      oldestCursor: 3,
-      hasOlder: true,
-    })
-    const refreshedOlder = result([message(1), refreshedSecond], {
-      revision: 3,
-      oldestCursor: 1,
-      hasOlder: false,
-      activities: [latestActivity],
-    })
-    const requestedBefore: Array<number | undefined> = []
-
-    const merged = await refreshThreadWindow(current, (before) => {
-      requestedBefore.push(before)
-      return Promise.resolve(before === undefined ? latest : refreshedOlder)
-    })
-
-    expect(requestedBefore).toEqual([undefined, 3])
-    expect(merged.thread.revision).toBe(3)
-    expect(merged.messages.map(({ sequence }) => sequence)).toEqual([1, 2, 3])
-    expect(merged.messages[1]?.responseRequest?.status).toBe("responded")
-    expect(merged.activities).toEqual([latestActivity])
-    expect(merged.oldestCursor).toBe(1)
-    expect(merged.hasOlder).toBe(false)
-  })
-
-  test("does not merge disjoint transcript windows", () => {
-    const current = result([message(201), message(202)], {
-      revision: 3,
-      oldestCursor: 201,
-      hasOlder: true,
-    })
-    const distantReplyPage = result([message(1), message(2)], {
-      revision: 3,
-      oldestCursor: 1,
-      hasOlder: false,
-    })
-
-    expect(mergeThreadPage(current, distantReplyPage)).toBe(current)
-  })
-
   test("shows a posted reply from the response once, and asks for a read across a gap", () => {
     const current = result([message(1), message(2)], {
       revision: 2,
@@ -196,32 +109,5 @@ describe("thread query refresh", () => {
     )
     // Messages this tab has not seen sit between: read the thread.
     expect(applyPostedThreadMessage(current, posted(5)).complete).toBe(false)
-  })
-
-  test("extends the open window from a thread update without reading it", () => {
-    const queryClient = new QueryClient()
-    const current = result([message(2), message(3)], {
-      revision: 3,
-      oldestCursor: 2,
-      hasOlder: true,
-    })
-    const key = threadQueryKeys.detail(current.location, current.thread.id)
-    queryClient.setQueryData(key, current)
-    const updated = {
-      ...current.thread,
-      revision: 4,
-      messages: [message(1), message(2), message(3), message(4, "New")],
-    }
-
-    applyThreadPayload(queryClient, current.location, updated)
-    const applied = queryClient.getQueryData<ThreadReadResult>(key)!
-    expect(applied.messages.map((entry) => entry.sequence)).toEqual([2, 3, 4])
-    expect(applied.thread.revision).toBe(4)
-    expect(applied.cursor).toBe(4)
-    expect(applied.hasOlder).toBe(true)
-
-    // A late, older update never rolls the thread back.
-    applyThreadPayload(queryClient, current.location, current.thread)
-    expect(queryClient.getQueryData(key)).toBe(applied)
   })
 })

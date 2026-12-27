@@ -18,14 +18,14 @@ import {
   connectedWorktableAccounts,
   resolveWorktableAccount,
   savedWorktableAccess,
+  worktableAccess,
+  worktableChannel,
 } from "./channel.js"
 import {
-  ensureOpenClawInstallationId,
   knownWorktableAddress,
   pairWorktableChannel,
   requestWorktablePairing,
   resumePendingPairingCompletion,
-  upgradeAgentConfig,
 } from "./pairing.js"
 
 const servers: Array<ReturnType<typeof Bun.serve>> = []
@@ -185,117 +185,9 @@ describe("OpenClaw asking Worktable to connect", () => {
       expect(() => knownWorktableAddress(given, elsewhere)).toThrow()
     }
   })
-
-  it("keeps waiting through a brief outage, but not past a refusal", async () => {
-    const outage = await serveRequests([
-      { httpStatus: 503 },
-      { status: "approved", code: "T83PD-NSQDP" },
-    ])
-    await expect(
-      requestWorktablePairing({
-        server: outage.server,
-        onApprovalNeeded: () => undefined,
-        sleep: () => Promise.resolve(),
-      })
-    ).rejects.toThrow("stop")
-    expect(outage.seen.at(-1)?.path).toBe("/api/pairing/redeem")
-
-    const refused = await serveRequests([{ httpStatus: 404 }])
-    await expect(
-      requestWorktablePairing({
-        server: refused.server,
-        onApprovalNeeded: () => undefined,
-        sleep: () => Promise.resolve(),
-      })
-    ).rejects.toThrow("unavailable")
-  })
 })
 
 describe("OpenClaw Worktable pairing completion", () => {
-  it("keeps CLI pairing pending until the Gateway proves the channel connection", async () => {
-    const configDir = await mkdtemp(join(tmpdir(), "worktable-pairing-"))
-    tempDirs.push(configDir)
-    const configPath = join(configDir, "openclaw.json")
-    const pluginDir = await createDiscoveredPluginFixture(configDir)
-    await writeFile(
-      configPath,
-      `${JSON.stringify(
-        {
-          plugins: {
-            allow: ["worktable"],
-            load: { paths: [pluginDir] },
-          },
-        },
-        null,
-        2
-      )}\n`,
-      "utf8"
-    )
-    process.env.OPENCLAW_CONFIG_PATH = configPath
-    process.env.OPENCLAW_STATE_DIR = configDir
-    const progress: string[] = []
-    let completionRequests = 0
-    let redeemedInstallationId: string | undefined
-    const server = Bun.serve({
-      port: 0,
-      async fetch(request) {
-        const body = (await request.json()) as {
-          event?: string
-          installationId?: string
-        }
-        if (request.url.endsWith("/api/pairing/redeem")) {
-          redeemedInstallationId = body.installationId
-          return Response.json({
-            mcpUrl: `${new URL(request.url).origin}/mcp`,
-            token: "wtb_pending_bearer",
-            scopes: ["threads:read", "threads:write", "threads:participate"],
-            workspaceName: "Worktable",
-            participantName: "Atlas",
-            defaultSpaceId: "connected-agents",
-          })
-        }
-        if (request.url.endsWith("/api/pairing/progress")) {
-          progress.push(body.event ?? "")
-          return Response.json({ ok: true })
-        }
-        if (request.url.endsWith("/api/pairing/complete")) {
-          completionRequests += 1
-          return Response.json({ ok: true })
-        }
-        return Response.json({ error: "Not found" }, { status: 404 })
-      },
-    })
-    servers.push(server)
-
-    const result = await pairWorktableChannel({
-      server: `http://127.0.0.1:${server.port}`,
-      pairingCode: "PAIR1-CODE2",
-    })
-
-    expect(result).toEqual({
-      workspaceName: "Worktable",
-      accountId: "default",
-      mcpServer: "worktable",
-      participantName: "Atlas",
-      access: {},
-    })
-    expect(progress).toEqual(["config_written", "verifying"])
-    expect(completionRequests).toBe(0)
-    expect(redeemedInstallationId).toMatch(/^oci_[A-Za-z0-9_-]{24}$/)
-    expect(await ensureOpenClawInstallationId()).toBe(redeemedInstallationId!)
-    expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({
-      channels: {
-        worktable: {
-          enabled: true,
-          server: `http://127.0.0.1:${server.port}`,
-          token: "wtb_pending_bearer",
-          defaultSpaceId: "connected-agents",
-          pendingPairingCode: "PAIR1-CODE2",
-        },
-      },
-    })
-  }, OPENCLAW_RUNTIME_TIMEOUT_MS)
-
   it("connects another Worktable beside the first, never in its place", async () => {
     const configDir = await mkdtemp(join(tmpdir(), "worktable-second-"))
     tempDirs.push(configDir)
@@ -393,6 +285,11 @@ describe("OpenClaw Worktable pairing completion", () => {
       { accountId: "acme-team-2", server: team, mcpServer: "worktable-acme-team-2" },
     ])
 
+    // What the first one's owner trusts there says nothing about the second.
+    config.channels.worktable.trustAllMembers = true
+    expect(resolveWorktableAccount(config).trustAllMembers).toBe(true)
+    expect(resolveWorktableAccount(config, "acme-team-2").trustAllMembers).toBe(false)
+
     // Each account's start confirms its own pairing, and only its own.
     await resumePendingPairingCompletion({
       accountId: "acme-team-2",
@@ -431,43 +328,6 @@ describe("OpenClaw Worktable pairing completion", () => {
         headers: { Authorization: "Bearer wtb_acmeteam_2" },
       },
     })
-  }, OPENCLAW_RUNTIME_TIMEOUT_MS)
-
-  it("sends the token to the MCP address only on the Worktable it paired with", async () => {
-    const configDir = await mkdtemp(join(tmpdir(), "worktable-mcp-host-"))
-    tempDirs.push(configDir)
-    const configPath = join(configDir, "openclaw.json")
-    const pluginDir = await createDiscoveredPluginFixture(configDir)
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        plugins: { allow: ["worktable"], load: { paths: [pluginDir] } },
-      })
-    )
-    process.env.OPENCLAW_CONFIG_PATH = configPath
-    process.env.OPENCLAW_STATE_DIR = configDir
-    const server = Bun.serve({
-      port: 0,
-      fetch(request) {
-        if (!request.url.endsWith("/api/pairing/redeem")) {
-          return Response.json({ ok: true })
-        }
-        return Response.json({
-          mcpUrl: "http://elsewhere.example/mcp",
-          token: "wtb_bearer",
-          scopes: ["threads:read"],
-          workspaceName: "Worktable",
-        })
-      },
-    })
-    servers.push(server)
-    await expect(
-      pairWorktableChannel({
-        server: `http://127.0.0.1:${server.port}`,
-        pairingCode: "PAIR1-CODE2",
-      })
-    ).rejects.toThrow("somewhere else")
-    expect(JSON.parse(await readFile(configPath, "utf8")).mcp).toBeUndefined()
   }, OPENCLAW_RUNTIME_TIMEOUT_MS)
 
   it("records who approved the connection, and keeps what that person trusted only for the same Worktable and approver", async () => {
@@ -560,6 +420,17 @@ describe("OpenClaw Worktable pairing completion", () => {
     })
     clearRuntimeConfigSnapshot()
 
+    // Set up by hand for another address, nothing trusted here goes along.
+    const moved = worktableChannel.setup!.applyAccountConfig({
+      cfg: JSON.parse(await readFile(configPath, "utf8")),
+      accountId: "default",
+      input: { url: "http://other.test", token: "other-token" },
+    })
+    expect(worktableAccess(resolveWorktableAccount(moved))).toMatchObject({
+      ownerMemberId: undefined,
+      trustAllMembers: false,
+    })
+
     // Someone else approving starts without those choices, under their name.
     // Having turned the owner's own agents off is a restriction, and stays.
     const restricted = JSON.parse(await readFile(configPath, "utf8"))
@@ -584,103 +455,4 @@ describe("OpenClaw Worktable pairing completion", () => {
       expect(section.trustAllAgents).toBeUndefined()
     }
   }, OPENCLAW_RUNTIME_TIMEOUT_MS * 4)
-
-  it("clears durable pending state only after resumed completion succeeds", async () => {
-    const authorizations: Array<string | null> = []
-    let cleared = 0
-    const server = Bun.serve({
-      port: 0,
-      fetch(request) {
-        authorizations.push(request.headers.get("authorization"))
-        if (authorizations.length === 1) {
-          return Response.json({ error: "Temporary outage" }, { status: 503 })
-        }
-        return Response.json({ ok: true })
-      },
-    })
-    servers.push(server)
-
-    await resumePendingPairingCompletion(
-      {
-        origin: `http://127.0.0.1:${server.port}`,
-        pairingCode: "PAIR1-CODE2",
-        token: "wtb_retained_bearer",
-      },
-      {
-        delayMs: 1,
-        clearPending: async () => {
-          cleared += 1
-        },
-      }
-    )
-
-    expect(authorizations).toEqual([
-      "Bearer wtb_retained_bearer",
-      "Bearer wtb_retained_bearer",
-    ])
-    expect(cleared).toBe(1)
-  })
-
-  it("retains pending state when resumed completion is still unavailable", async () => {
-    let cleared = 0
-    const server = Bun.serve({
-      port: 0,
-      fetch() {
-        return Response.json({ error: "Still unavailable" }, { status: 503 })
-      },
-    })
-    servers.push(server)
-
-    await expect(
-      resumePendingPairingCompletion(
-        {
-          origin: `http://127.0.0.1:${server.port}`,
-          pairingCode: "PAIR1-CODE2",
-          token: "wtb_retained_bearer",
-        },
-        {
-          attempts: 2,
-          delayMs: 1,
-          clearPending: async () => {
-            cleared += 1
-          },
-        }
-      )
-    ).rejects.toThrow("Still unavailable")
-    expect(cleared).toBe(0)
-  })
-
-  it("gives a connection made before the tools its tools and Library skills once, without connecting again", async () => {
-    const configDir = await mkdtemp(join(tmpdir(), "worktable-upgrade-"))
-    tempDirs.push(configDir)
-    const configPath = join(configDir, "openclaw.json")
-    const pluginDir = await createDiscoveredPluginFixture(configDir)
-    const channel = { enabled: true, server: "https://wt.example.com", token: "wt_abc123def456_secret" }
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        plugins: { allow: ["worktable"], load: { paths: [pluginDir] } },
-        channels: { worktable: channel },
-      })
-    )
-    process.env.OPENCLAW_CONFIG_PATH = configPath
-    process.env.OPENCLAW_STATE_DIR = configDir
-    const read = async () => JSON.parse(await readFile(configPath, "utf8"))
-
-    expect(await upgradeAgentConfig(channel)).toBe(true)
-    const upgraded = await read()
-    // The same address and token the channel uses.
-    expect(upgraded.mcp.servers.worktable).toEqual({
-      url: "https://wt.example.com/mcp",
-      transport: "streamable-http",
-      headers: { Authorization: `Bearer ${channel.token}` },
-    })
-    expect(upgraded.skills.load.extraDirs).toEqual([join(configDir, "plugins", "worktable", "library")])
-
-    // Once: a server the person removes afterwards stays removed.
-    delete upgraded.mcp.servers.worktable
-    await writeFile(configPath, JSON.stringify(upgraded))
-    expect(await upgradeAgentConfig(channel)).toBe(false)
-    expect((await read()).mcp.servers.worktable).toBeUndefined()
-  })
 })

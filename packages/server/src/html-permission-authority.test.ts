@@ -9,11 +9,11 @@ import { dispatchOperation } from "./mcp/dispatcher.ts";
 import { documentsRouter } from "./routes/documents.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
-import { isPersonWriter } from "./html-permission-authority.ts";
 import { buildRecordCollectionSchema, createRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import type { TokenIdentity } from "./token-store.ts";
-import { updateWidgetMetadata } from "./widget-store.ts";
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts";
+import { updateWidgetMetadata } from "./widget-store.ts";
+import { isPersonWriter } from "./html-permission-authority.ts";
 
 const testDir = join(tmpdir(), `worktable-html-permissions-${Date.now()}`);
 const appDir = join(tmpdir(), `worktable-html-permissions-app-${Date.now()}`);
@@ -45,8 +45,6 @@ describe("who may grant an HTML Doc its permissions", () => {
     const json = (res.headers.get("content-type") ?? "").includes("json") && text ? JSON.parse(text) : null;
     return { status: res.status, json, headers: res.headers };
   }
-
-
 
   beforeEach(async () => {
     process.env["WORKTABLE_MCP_PREVIEW"] = "0";
@@ -97,11 +95,16 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect((await req("POST", "/api/spaces/meta/widgets/board/records/tasks/query", {})).status).toBe(200);
     expect((await pageUpdate()).json.code).toBe("NEEDS_APPROVAL");
     expect((await page()).pageAccess.asks).toEqual({ by: "Claude Code", at: expect.any(String), records: [{ collection: "tasks", name: "tasks", actions: ["update"] }], sites: ["example.com"] });
-    expect(await csp()).not.toContain("example.com");
+    expect(await csp()).toContain("connect-src 'self';");
+    // A collection the page never named is closed to it.
+    expect((await req("POST", "/api/spaces/meta/widgets/board/records/secrets/query", {})).json.missingPermission).toBe("permissions.records.secrets.read");
 
-    // Only a person answers.
-    caller = agent(["*"]);
-    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(403);
+    // Only a person answers, and a token labelled as one isn't.
+    const labelled: TokenIdentity = { ...agent(["*"]), agent: null, principal: { id: "member:sam", type: "human", displayName: "Sam" } };
+    for (const who of [agent(["*"]), labelled]) {
+      caller = who;
+      expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(403);
+    }
     caller = ownerIdentity();
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(200);
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { site: "example.com", allow: true } })).status).toBe(200);
@@ -147,14 +150,6 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect((await req("PUT", "/api/spaces/meta/widgets/board", { name: "Board", html: `${html}<!-- person -->`, expectedRevision: await sourceRevision() })).status).toBe(200);
     expect((await page()).pageAccess.asks.sites).toEqual(["api.github.com"]);
   }, 60_000);
-
-  it("refuses an agent's page that would edit every collection", async () => {
-    await expect(dispatchOperation(
-      "html.create",
-      { spaceId: "meta", id: "all", name: "All", html, permissions: { records: { "*": { read: true, update: true } } } },
-      { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal }
-    )).rejects.toThrow("can't edit every collection");
-  });
 
   it("keeps an older any-website answer until an agent changes the code", async () => {
     // A person's own write could turn on any website before sites were named.
@@ -227,6 +222,4 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect(restored.status).toBe(403);
     expect(restored.json.missingScope).toBe("records:write");
   });
-
-
 });

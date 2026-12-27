@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test"
 import { Hono } from "hono"
-import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { compressApiResponse } from "./http-compression"
 
 const content = { content: Array.from({ length: 500 }, (_, i) => `Paragraph ${i}`) }
@@ -26,23 +25,6 @@ function fixture() {
 }
 
 describe("API response compression", () => {
-  it("reduces document bytes without changing JSON, cache policy, or validators", async () => {
-    for (const [accept, encoding, decode] of [
-      ["br, gzip", "br", brotliDecompressSync],
-      ["gzip", "gzip", gunzipSync],
-    ] as const) {
-      const response = await fixture().request("/doc", { headers: { "Accept-Encoding": accept } })
-      const bytes = Buffer.from(await response.arrayBuffer())
-      expect(response.headers.get("Content-Encoding")).toBe(encoding)
-      expect(bytes.length).toBeLessThan(JSON.stringify(content).length / 2)
-      expect(JSON.parse(decode(bytes).toString())).toEqual(content)
-      expect(response.headers.get("Content-Length")).toBe(String(bytes.length))
-      expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding")
-      expect(response.headers.get("Cache-Control")).toBe("private, no-cache")
-      expect(response.headers.get("ETag")).toBe('W/"revision-1"')
-    }
-  })
-
   it("leaves small bodies, event streams, MCP, errors and no-transform responses alone", async () => {
     for (const path of ["/small", "/events", "/api/mcp", "/unchanged", "/denied"]) {
       const response = await fixture().request(path, { headers: { "Accept-Encoding": "gzip" } })

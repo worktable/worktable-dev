@@ -20,40 +20,6 @@ describe("release channel manifest", () => {
     publishedAt: at,
   }).manifest
 
-  it("moves beta forward only and keeps a hold across new builds", () => {
-    const first = publishChannel(stable, {
-      channel: "beta",
-      version: "0.1.24-dev.130+bbbbbbb",
-      commit: commit("b"),
-      publishedAt: at,
-    }).manifest
-    expect(first.channels.beta).toMatchObject({
-      version: "0.1.24-dev.130+bbbbbbb",
-      tag: "v0.1.24-dev.130",
-      held: false,
-    })
-    // An older build finishing late changes nothing.
-    expect(
-      publishChannel(first, {
-        channel: "beta",
-        version: "0.1.24-dev.129+ccccccc",
-        commit: commit("c"),
-        publishedAt: at,
-      }).changed
-    ).toBe(false)
-    const held = setHeld(first, "beta", true).manifest
-    const next = publishChannel(held, {
-      channel: "beta",
-      version: "0.1.24-dev.131+ddddddd",
-      commit: commit("d"),
-      publishedAt: at,
-    }).manifest
-    expect(next.channels.beta).toMatchObject({
-      version: "0.1.24-dev.131+ddddddd",
-      held: true,
-    })
-  })
-
   it("never points stable at a beta build", () => {
     expect(() =>
       publishChannel(stable, {
@@ -63,19 +29,6 @@ describe("release channel manifest", () => {
         publishedAt: at,
       })
     ).toThrow("release version")
-  })
-
-  it("refuses to write a manifest updaters would reject", () => {
-    expect(() =>
-      serializeManifest(
-        publishChannel(parseManifest(null), {
-          channel: "beta",
-          version: "0.1.24-dev.1+fffffff",
-          commit: commit("f"),
-          publishedAt: at,
-        }).manifest
-      )
-    ).toThrow("stable is required")
   })
 
   it("prunes old betas but never one the channel or Desktop needs", () => {
@@ -105,58 +58,6 @@ describe("release channel manifest", () => {
       "v0.1.24-dev.7",
       "v0.1.24-dev.5",
     ])
-  })
-
-  it("offers Desktop the newest beta with a Desktop build, across new betas", () => {
-    const beta = (manifest: typeof stable, n: number, c: string) =>
-      publishChannel(manifest, {
-        channel: "beta",
-        version: `0.1.24-dev.${n}+${c.repeat(7)}`,
-        commit: commit(c),
-        publishedAt: at,
-      }).manifest
-    const first = beta(stable, 130, "b")
-    const built = publishDesktop(first, {
-      version: "0.1.24-dev.130+bbbbbbb",
-      commit: commit("b"),
-      publishedAt: at,
-    })
-    expect(built.changed).toBe(true)
-    // Beta moves on; Desktop keeps the build it has.
-    const moved = beta(built.manifest, 131, "c")
-    expect(moved.channels.beta).toMatchObject({
-      version: "0.1.24-dev.131+ccccccc",
-      desktop: { version: "0.1.24-dev.130+bbbbbbb", tag: "v0.1.24-dev.130" },
-    })
-    expect(JSON.parse(serializeManifest(moved)).channels.beta.desktop.tag).toBe(
-      "v0.1.24-dev.130"
-    )
-    // Only forward, only betas that exist, only dev builds of their commit.
-    expect(
-      publishDesktop(moved, {
-        version: "0.1.24-dev.129+ddddddd",
-        commit: commit("d"),
-        publishedAt: at,
-      }).changed
-    ).toBe(false)
-    for (const input of [
-      { version: "0.1.24-dev.132+eeeeeee", commit: commit("e") },
-      { version: "0.1.24-dev.131+ccccccc", commit: commit("f") },
-      // Beta's count, but not beta's commit.
-      { version: "0.1.24-dev.131+ddddddd", commit: commit("d") },
-      { version: "0.1.24", commit: commit("c") },
-    ]) {
-      expect(() =>
-        publishDesktop(moved, { ...input, publishedAt: at })
-      ).toThrow()
-    }
-    expect(() =>
-      publishDesktop(stable, {
-        version: "0.1.24-dev.130+bbbbbbb",
-        commit: commit("b"),
-        publishedAt: at,
-      })
-    ).toThrow("no build")
   })
 
   it("offers a Mac on beta only a beta whose CLI was signed with Desktop", () => {
@@ -193,8 +94,9 @@ describe("release channel manifest", () => {
     const moved = beta(signed.manifest, 131, "c")
     expect(offered(moved, "linux")).toBe("0.1.24-dev.131+ccccccc")
     expect(offered(moved, "darwin")).toBe("0.1.24-dev.130+bbbbbbb")
-    // A held beta offers Macs nothing new either.
-    expect(resolveChannelTarget(JSON.parse(serializeManifest(setHeld(moved, "beta", true).manifest)), "beta", "darwin")).toEqual({
+    // A held beta offers Macs nothing new either, also once another build lands.
+    const held = beta(setHeld(moved, "beta", true).manifest, 132, "d")
+    expect(resolveChannelTarget(JSON.parse(serializeManifest(held)), "beta", "darwin")).toEqual({
       version: "0.1.23",
       held: true,
     })

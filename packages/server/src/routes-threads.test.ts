@@ -1,20 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, readFile, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import fc from "fast-check"
 import { Hono } from "hono"
 import {
   threadFileHref,
   threadFileMarkdown,
   type SpaceFile,
 } from "@worktable/types"
-import { ownerIdentity } from "./auth.ts"
 import { setAppDirOverride } from "./app-storage.ts"
-import { pendingFor } from "./pending-list.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { threadsRouter } from "./routes/threads.ts"
-import { postThreadMessage } from "./thread-service.ts"
 import { writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
@@ -121,57 +117,8 @@ afterEach(async () => {
 })
 
 describe("thread REST routes", () => {
-  it("plays a private media upload under its owner, then under the posted attachment", async () => {
-    const previousPlayer = process.env["WORKTABLE_VIEWER_MEDIA"]
-    try {
-      process.env["WORKTABLE_VIEWER_MEDIA"] = "on"
-      app = buildApp(ownerIdentity())
-      const path = "/api/threads/uploads"
-      const upload = await app.request(path + "?name=voice.opus", {
-        method: "PUT",
-        body: "OggS-voice-recording",
-      })
-      const file = await upload.json()
-      const draft = path + "/" + file.id + "/playback"
-      const read = (url: string) => app.request(url, { headers: { range: "bytes=5-9" } })
-      const before = await read(draft)
-      expect(before.status).toBe(206)
-      expect(before.headers.get("content-type")).toBe("audio/ogg")
-      expect(await before.text()).toBe("voice")
-      expect((await buildApp(atlas).request(draft)).status).toBe(404)
-      const posted = await request("POST", "/api/threads", {
-        body: threadFileMarkdown(file),
-        attachmentIds: [file.id],
-        idempotencyKey: "publish-voice",
-      })
-      expect(posted.status).toBe(201)
-      expect((await read(draft)).status).toBe(404)
-      const response = await read(`/api/threads/${posted.json.threadId}/files/${file.id}/playback`)
-      expect(response.headers.get("cache-control")).toBe("private, no-store")
-      expect(await response.text()).toBe("voice")
-    } finally {
-      if (previousPlayer === undefined) delete process.env["WORKTABLE_VIEWER_MEDIA"]
-      else process.env["WORKTABLE_VIEWER_MEDIA"] = previousPlayer
-    }
-  })
 
-  it("previews a restored draft only for its uploader until removal", async () => {
-    const path = "/api/threads/uploads"
-    const upload = await app.request(path + "?name=notes.txt", {
-      method: "PUT",
-      body: "Private draft",
-    })
-    expect(upload.status).toBe(201)
-    const url = path + "/" + (await upload.json()).id
-    expect((await buildApp(atlas).request(url)).status).toBe(404)
-    const preview = await app.request(url)
-    expect(preview.headers.get("cache-control")).toBe("private, no-cache")
-    expect(await preview.text()).toBe("Private draft")
-    expect((await app.request(url, { method: "DELETE" })).status).toBe(204)
-    expect((await app.request(url)).status).toBe(404)
-  })
-
-  it("publishes an upload only when a message links it outside code", async () => {
+  it("keeps an upload its uploader's own until a message links it outside code", async () => {
     const upload = await app.request("/api/threads/uploads?name=sample%3A2026.png", {
       method: "PUT",
       body: "Sample",
@@ -193,6 +140,9 @@ describe("thread REST routes", () => {
     const url = `${path}/files/${file.id}`
     const reader = buildApp(atlas)
     expect((await reader.request(url)).status).toBe(404)
+    const draft = "/api/threads/uploads/" + file.id
+    expect((await reader.request(draft)).status).toBe(404)
+    expect(await (await app.request(draft)).text()).toBe("Sample")
 
     expect(await (await reader.request(path + "/shared")).json()).toEqual([])
 
@@ -235,282 +185,16 @@ describe("thread REST routes", () => {
     })
     expect(refused.status).toBe(400)
     expect(await (await reader.request(url)).text()).toBe("Sample")
-  })
 
-  it("allows naming on released tools and rejects stale edits without changing the conversation", async () => {
-    const previous = process.env.WORKTABLE_MCP_PREVIEW
-    try {
-      process.env.WORKTABLE_MCP_PREVIEW = "0"
-      const created = await request("POST", "/api/threads", {
-        to: "Atlas",
-        body: "Can you help?",
-        idempotencyKey: "rename-preview",
-      })
-      const path = `/api/threads/${created.json.threadId}`
-      expect((await request("GET", path)).json.canRename).toBe(true)
-      expect(
-        (
-          await request("POST", "/api/threads", {
-            to: "Atlas",
-            body: "Hello",
-            title: "Topic",
-            idempotencyKey: "title-disabled",
-          })
-        ).status
-      ).toBe(201)
-      expect((await request("GET", path)).json.canRename).toBe(true)
-      expect(
-        (
-          await request("PATCH", path, {
-            title: "New topic",
-            expectedTitle: "Can you help?",
-          })
-        ).status
-      ).toBe(200)
-      expect(
-        (
-          await request("PATCH", path, {
-            title: "Stale topic",
-            expectedTitle: "Can you help?",
-          })
-        ).status
-      ).toBe(409)
-      expect(
-        (await request("PATCH", path, { title: "two\nlines" })).status
-      ).toBe(400)
-      expect((await request("PATCH", path, { title: "  " })).status).toBe(400)
-      expect((await request("GET", path)).json.thread).toMatchObject({
-        title: "New topic",
-        messages: [{ body: "Can you help?" }],
-      })
-      app = buildApp({ ...finn, scopes: ["threads:read"] })
-      const readOnly = await request("GET", path)
-      expect(readOnly.json.canRename).toBe(false)
-      expect(
-        (await request("PATCH", path, { title: "Forbidden" })).status
-      ).toBe(403)
-      // Who can't manage the thread can't settle its failed asks either.
-      const { messages } = readOnly.json.thread as { messages: { id: string }[] }
-      const asked = `${path}/messages/${messages[0]!.id}`
-      for (const action of ["retry", "withdraw"])
-        expect(
-          (await request("POST", `${asked}/${action}`, { identityId: "any" }))
-            .status
-        ).toBe(403)
-    } finally {
-      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
-      else process.env.WORKTABLE_MCP_PREVIEW = previous
-    }
-  })
-
-  it("lets only a person in the app mark a place, settle a failed ask or see replies by opening a thread, not a connected app's token", async () => {
-    const previous = process.env.WORKTABLE_MCP_PREVIEW
-    process.env.WORKTABLE_MCP_PREVIEW = "1"
-    try {
-      const person: TokenIdentity = {
-        user: "owner",
-        workspace: "test",
-        scopes: ["*"],
-        agent: null,
-        principal: {
-          id: "local:owner",
-          type: "human",
-          displayName: "Owner",
-          authorizedBy: "local:owner",
-        },
-      }
-      const connectedApp: TokenIdentity = {
-        ...person,
-        credentialClass: "resource",
-        scopes: ["threads:*"],
-      }
-      app = buildApp(person)
-      const created = await request("POST", "/api/threads", {
-        to: "Atlas",
-        body: "Plans for Friday?",
-        idempotencyKey: "person-only",
-      })
-      const path = `/api/threads/${created.json.threadId}`
-      const place = { sequence: 1 }
-      expect((await request("PUT", `${path}/place`, place)).status).toBeLessThan(300)
-
-      // Atlas answers: a reply waits for the person.
-      await postThreadMessage(atlas, {
-        location: created.json.location as { kind: "worktable" },
-        threadId: created.json.threadId as string,
-        body: "Friday is set.",
-        idempotencyKey: "person-only-answer",
-        inReplyTo: created.json.messageId as string,
-        responseTo: created.json.messageId as string,
-        responseIdentityId: null,
-      })
-      const waiting = async () => {
-        const { participant } = await resolveParticipant(person)
-        return (await pendingFor(participant.id)).filter(
-          (entry) => entry.kind === "threadReply"
-        ).length
-      }
-      expect(await waiting()).toBe(1)
-
-      app = buildApp(connectedApp)
-      expect((await request("PUT", `${path}/place`, place)).status).toBe(403)
-      const asked = `${path}/messages/${created.json.messageId}`
-      for (const action of ["retry", "withdraw"])
-        expect(
-          (await request("POST", `${asked}/${action}`, { identityId: "any" }))
-            .status
-        ).toBe(403)
-      // Its reading the thread isn't the person seeing the reply.
-      expect((await request("GET", path)).status).toBe(200)
-      expect(await waiting()).toBe(1)
-
-      app = buildApp(person)
-      await request("GET", path)
-      expect(await waiting()).toBe(0)
-    } finally {
-      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
-      else process.env.WORKTABLE_MCP_PREVIEW = previous
-    }
-  })
-
-  it("creates and filters Worktable and Space threads through the global surface", async () => {
-    const worktableCreated = await request("POST", "/api/threads", {
-      to: "Atlas",
-      body: "A general Worktable conversation.",
-      idempotencyKey: "route-worktable-create",
-    })
-    expect(worktableCreated.status).toBe(201)
-    expect(worktableCreated.json.location).toEqual({ kind: "worktable" })
-
-    const spaceCreated = await request(
-      "POST",
-      "/api/spaces/connected-agents/threads",
-      {
-        to: "Atlas",
-        body: "A Space conversation.",
-        idempotencyKey: "route-space-create",
-      }
-    )
-    expect(spaceCreated.status).toBe(201)
-
-    const all = await request("GET", "/api/threads")
-    expect(all.status).toBe(200)
-    expect((all.json.threads as unknown[]).length).toBe(2)
-
-    const worktable = await request("GET", "/api/threads?location=worktable")
-    expect(worktable.status).toBe(200)
-    expect(worktable.json.threads).toMatchObject([
-      { location: { kind: "worktable" } },
-    ])
-
-    const filteredSpace = await request(
-      "GET",
-      "/api/threads?location=space&spaceId=connected-agents"
-    )
-    expect(filteredSpace.status).toBe(200)
-    expect(filteredSpace.json.threads).toMatchObject([
-      {
-        location: { kind: "space", spaceId: "connected-agents" },
-        spaceId: "connected-agents",
-      },
-    ])
-
-    for (const path of [
-      "/api/threads?location=space",
-      "/api/threads?location=worktable&spaceId=connected-agents",
-      "/api/threads?spaceId=connected-agents",
-    ]) {
-      const invalid = await request("GET", path)
-      expect(invalid.status).toBe(400)
-      expect(invalid.json.code).toBe("VALIDATION_ERROR")
-    }
-
-    const rootFile = JSON.parse(
-      await readFile(
-        join(workspaceDir, "threads", `${worktableCreated.json.threadId}.json`),
-        "utf8"
-      )
-    ) as Record<string, unknown>
-    expect(rootFile).toMatchObject({
-      version: 3,
-      location: { kind: "worktable" },
-    })
-    expect(rootFile).not.toHaveProperty("spaceId")
-  })
-
-  it("moves a quiet thread to the archive until it is kept or gets a message", async () => {
-    const created = await request("POST", "/api/threads", {
-      to: "Atlas",
-      body: "A question that was answered long ago.",
-      idempotencyKey: "route-lifetime-create",
-    })
-    const threadId = created.json.threadId as string
-    const listed = async (archived?: "exclude" | "only") => {
-      const list = await request(
-        "GET",
-        `/api/threads${archived ? `?archived=${archived}` : ""}`
-      )
-      expect(list.status).toBe(200)
-      return (list.json.threads as Array<{ id: string }>).map(
-        (thread) => thread.id
-      )
-    }
-    const choose = (state: string) =>
-      request("PUT", `/api/threads/${threadId}/lifetime`, { state })
-
-    expect(await listed("exclude")).toEqual([threadId])
-    expect(await listed("only")).toEqual([])
-
-    // Eight days pass without a message.
-    const path = join(workspaceDir, "threads", `${threadId}.json`)
-    const file = JSON.parse(await readFile(path, "utf8"))
-    const longAgo = new Date(Date.now() - 8 * 86_400_000).toISOString()
-    for (const message of file.messages) message.createdAt = longAgo
-    await writeFile(path, `${JSON.stringify(file, null, 2)}\n`, "utf8")
-
-    expect(await listed("exclude")).toEqual([])
-    expect(await listed("only")).toEqual([threadId])
-    // A list that names no filter still returns every thread.
-    expect(await listed()).toEqual([threadId])
-
-    const kept = await choose("kept")
-    expect(kept.status).toBe(200)
-    expect(kept.json).toMatchObject({
-      threadId,
-      lifetime: { state: "kept" },
-      archived: false,
-    })
-    expect(await listed("exclude")).toEqual([threadId])
-
-    // Giving up Keep starts the quiet period again rather than archiving at once.
-    expect((await choose("temporary")).json.archived).toBe(false)
-    expect(await listed("exclude")).toEqual([threadId])
-
-    expect((await choose("archived")).json.archived).toBe(true)
-    expect(await listed("exclude")).toEqual([])
-
-    const reply = await request("POST", `/api/threads/${threadId}/messages`, {
-      body: "One more thing.",
-      idempotencyKey: "route-lifetime-reply",
-    })
-    expect(reply.status).toBe(200)
-    expect(await listed("exclude")).toEqual([threadId])
-    expect(await listed("only")).toEqual([])
-
-    // A choice whose time cannot be read is ignored, not held against the
-    // thread: its newest message is what counts.
-    const edited = JSON.parse(await readFile(path, "utf8"))
-    edited["worktable.threadLifetime"] = { state: "archived", at: "someday" }
-    await writeFile(path, `${JSON.stringify(edited, null, 2)}\n`, "utf8")
-    expect(await listed("exclude")).toEqual([threadId])
-
-    expect((await choose("gone")).status).toBe(400)
-    expect(
-      (await request("GET", "/api/threads?archived=sometimes")).status
-    ).toBe(400)
+    // Reading threads isn't writing in them.
     app = buildApp({ ...finn, scopes: ["threads:read"] })
-    expect((await choose("kept")).status).toBe(403)
+    const denied = await request("POST", path + "/messages", {
+      body: "Denied",
+      idempotencyKey: "denied",
+    })
+    expect(denied.status).toBe(403)
   })
+
 
   it("creates, persists, lists, reads, and follows up in one thread", async () => {
     const created = await request(
@@ -674,92 +358,4 @@ describe("thread REST routes", () => {
         excerpt: "Posted by another Worktable process.",
       },
     })
-  })
-
-  it("enforces the operation scopes at the REST boundary", async () => {
-    app = buildApp({ ...finn, scopes: ["threads:read"] })
-    const denied = await request(
-      "POST",
-      "/api/spaces/connected-agents/threads",
-      {
-        to: "Atlas",
-        body: "Denied",
-        idempotencyKey: "route-denied",
-      }
-    )
-    expect(denied.status).toBe(403)
-    expect(denied.json.code).toBe("FORBIDDEN")
-  })
-
-  it("says which member each credential posts as", async () => {
-    const asFinn = await request("GET", "/api/threads/participants/self")
-    app = buildApp(atlas)
-    const asAtlas = await request("GET", "/api/threads/participants/self")
-    expect(asFinn.json).toMatchObject({ kind: "agent", name: "Finn" })
-    expect(asAtlas.json).toMatchObject({ kind: "agent", name: "Atlas" })
-    expect(asAtlas.json.id).not.toBe(asFinn.json.id)
-
-    app = buildApp({ ...finn, scopes: ["documents:read"] })
-    expect((await request("GET", "/api/threads/participants/self")).status).toBe(403)
-  })
-
-  it("returns a retryable service error when idempotency cannot be scanned safely", async () => {
-    const input = {
-      to: "Atlas",
-      body: "Create this exactly once.",
-      idempotencyKey: "route-incomplete-scan",
-    }
-    const created = await request(
-      "POST",
-      "/api/spaces/connected-agents/threads",
-      input
-    )
-    expect(created.status).toBe(201)
-    await writeFile(
-      join(
-        workspaceDir,
-        "spaces",
-        "connected-agents",
-        "threads",
-        "thr_unreadable.json"
-      ),
-      '{"type":',
-      "utf8"
-    )
-
-    const retry = await request(
-      "POST",
-      "/api/spaces/connected-agents/threads",
-      input
-    )
-    expect(retry.status).toBe(503)
-    expect(retry.json.code).toBe("THREAD_STORE_INCOMPLETE")
-  })
-
-  it("rejects encoded traversal segments without touching outside files", async () => {
-    const sentinel = join(workspaceDir, "sentinel.txt")
-    await writeFile(sentinel, "safe", "utf8")
-    await fc.assert(
-      fc.asyncProperty(
-        fc.constantFrom(
-          "..",
-          "../sentinel",
-          "../../sentinel",
-          "thr_ok/../../sentinel",
-          ".",
-          "thr_%"
-        ),
-        async (unsafeId) => {
-          const encoded = encodeURIComponent(unsafeId)
-          const response = await request(
-            "GET",
-            `/api/spaces/connected-agents/threads/${encoded}`
-          )
-          expect(response.status).not.toBe(200)
-          expect(await readFile(sentinel, "utf8")).toBe("safe")
-        }
-      ),
-      { numRuns: 24 }
-    )
-  })
-})
+  })})

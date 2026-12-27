@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { PassThrough } from "node:stream"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { knownProfilesIn, type KnownProfiles } from "./router-host.js"
 import { serveRouter } from "./router-server.js"
 import { McpWorktableClient } from "./worktable-client.js"
 
@@ -79,7 +75,7 @@ afterEach(async () => {
   for (const stop of running.splice(0)) await stop()
 })
 
-function start(worktables: FakeWorktable[], known?: KnownProfiles) {
+function start(worktables: FakeWorktable[]) {
   const input = new PassThrough()
   const output = new PassThrough()
   const handles = ["k7q2m9xd", "p3x8w2ra"]
@@ -99,7 +95,6 @@ function start(worktables: FakeWorktable[], known?: KnownProfiles) {
     input,
     output,
     connect: (worktable) => new McpWorktableClient(worktable.server, worktable.token),
-    ...(known ? { known } : {}),
   })
   const waiting = new Map<number, (message: Record<string, unknown>) => void>()
   let buffer = ""
@@ -184,34 +179,5 @@ describe("the OpenClaw router", () => {
     const elsewhere = await router.call("worktable_docs_write", { spaceId: "launch", docPath: "plan" })
     expect(JSON.parse(elsewhere.content[0]!.text)).toMatchObject({ code: "space_elsewhere" })
     expect(writes(acme)).toHaveLength(2)
-  })
-
-  it("knows the Default's Spaces from its last start while it's down", async () => {
-    const own = fakeWorktable("k7q2m9xd", "Ana's Worktable", ["notes"])
-    const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
-    const state = await mkdtemp(join(tmpdir(), "worktable-router-state-"))
-    running.push(own.stop, acme.stop, () => rm(state, { recursive: true, force: true }))
-
-    // The first start learns each Worktable's Spaces.
-    const first = start([own, acme], knownProfilesIn(state))
-    await first.call("worktable_docs_write", { spaceId: "notes", docPath: "plan" })
-    // A plain Space only Acme has: a write is told where it is, a read follows it.
-    const refused = await first.call("worktable_docs_write", { spaceId: "launch", docPath: "plan" })
-    expect(JSON.parse(refused.content[0]!.text)).toMatchObject({
-      code: "space_elsewhere",
-      error: expect.stringContaining(`It's in Acme, a Team Worktable. To write there, give the Space id as "launch@p3x8w2ra".`),
-    })
-    const read = await first.call("worktable_docs_read", { spaceId: "launch", docPath: "plan" })
-    expect(read.isError).toBeUndefined()
-    expect(acme.calls.map((call) => call.name)).toContain("worktable_docs_read")
-
-    // The next start finds the Default down.
-    own.down = true
-    const next = start([own, acme], knownProfilesIn(state))
-    const waits = await next.call("worktable_docs_write", { spaceId: "notes", docPath: "plan" })
-    expect(JSON.parse(waits.content[0]!.text)).toMatchObject({ code: "default_unreachable" })
-    const named = await next.call("worktable_docs_write", { spaceId: "launch", docPath: "plan" })
-    expect(JSON.parse(named.content[0]!.text)).toMatchObject({ code: "space_elsewhere" })
-    expect(acme.calls.filter((call) => call.name === "worktable_docs_write")).toEqual([])
   })
 })

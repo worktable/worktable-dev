@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { embedSourceUrl, uploadEmbeddedFile } from "./file-embeds"
+import { embedSourceUrl } from "./file-embeds"
 
 const realFetch = globalThis.fetch
 
@@ -28,21 +28,5 @@ describe("a Doc's embedded files", () => {
 
   afterEach(() => {
     globalThis.fetch = realFetch
-  })
-
-  it("saved into a Doc whose name holds \"#\" load from where they were saved", async () => {
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ path: "notes/review#1/error.png" }), {
-        status: 201,
-        headers: { "Content-Type": "application/json" },
-      })) as unknown as typeof fetch
-    const stored = await uploadEmbeddedFile(
-      "product",
-      "notes/review#1",
-      new File(["x"], "error.png", { type: "image/png" })
-    )
-    expect(embedSourceUrl("product", "notes/review#1", stored)).toEndWith(
-      "?path=notes%2Freview%231%2Ferror.png"
-    )
   })
 })

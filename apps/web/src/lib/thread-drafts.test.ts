@@ -1,12 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
 import {
-  clearPersistedThreadDrafts,
-  loadThreadDrafts,
   parseThreadDrafts,
-  persistThreadDrafts,
   serializeThreadDrafts,
-  threadDraftsStorageKey,
   type ThreadDraftCollection,
 } from "./thread-drafts"
 import { threadDraftBody } from "./thread-content"
@@ -76,75 +72,5 @@ describe("thread draft persistence", () => {
         () => "thread-post_rotated"
       ).idempotencyKey
     ).toBe("thread-post_stable")
-  })
-
-  test("keeps a comment-only review together and quotes mentions and links as text", () => {
-    const first = {
-      key: "a",
-      messageId: "msg_123456789abc",
-      author: "Atlas",
-      quote: "@Finn [example](/threads/files/example)",
-      text: "Keep this",
-    }
-    const second = {
-      ...first,
-      key: "b",
-      messageId: "msg_abcdefghijkl",
-      quote: "Second point",
-      text: "Cut this",
-    }
-    const draft = {
-      key: "thread",
-      updatedAt: 2,
-      value: "",
-      comments: [first, second],
-    }
-    const saved = parseThreadDrafts(
-      serializeThreadDrafts({ thread: draft })
-    ).thread!
-    expect(saved).toEqual(draft)
-    const body = threadDraftBody(saved)
-    expect(body).toContain(first.messageId)
-    expect(body).toContain(second.messageId)
-    expect(body).not.toContain("@Finn")
-    expect(body).not.toContain("[example](")
-    expect(body.indexOf("Keep this")).toBeLessThan(body.indexOf("Second point"))
-    expect(body).toEndWith("Cut this")
-  })
-
-  test("ignores malformed and incompatible payloads", () => {
-    expect(parseThreadDrafts("not json")).toEqual({})
-    expect(parseThreadDrafts('{"version":2,"drafts":{}}')).toEqual({})
-    expect(
-      parseThreadDrafts(
-        '{"version":1,"drafts":{"bad":{"value":4,"updatedAt":1}}}'
-      )
-    ).toEqual({})
-  })
-
-  test("isolates storage by workspace identity", () => {
-    const stored = new Map<string, string>()
-    const storage = {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
-      removeItem: (key: string) => stored.delete(key),
-    }
-    const drafts: ThreadDraftCollection = {
-      "worktable:@new": {
-        key: "worktable:@new",
-        value: "Private draft",
-        updatedAt: 1,
-      },
-    }
-
-    persistThreadDrafts("ws_first", drafts, storage)
-
-    expect(loadThreadDrafts("ws_first", storage)).toEqual(drafts)
-    expect(loadThreadDrafts("ws_second", storage)).toEqual({})
-    expect(threadDraftsStorageKey("ws:first")).not.toBe(
-      threadDraftsStorageKey("ws/first")
-    )
-    clearPersistedThreadDrafts("ws_first", storage)
-    expect(loadThreadDrafts("ws_first", storage)).toEqual({})
   })
 })

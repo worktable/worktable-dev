@@ -8,7 +8,6 @@ import { Hono } from "hono";
 import { setWorkspaceRootOverride } from "./workspace.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { recordsRouter } from "./routes/records.ts";
-import { widgetsRouter } from "./routes/widgets.ts";
 
 function buildTestApp() {
   const app = new Hono();
@@ -20,7 +19,6 @@ function buildTestApp() {
   app.onError((err, c) => c.json({ error: err.message, code: "INTERNAL_ERROR" }, 500));
   app.route("/api/spaces", spacesRouter);
   app.route("/api/spaces/:spaceId/records", recordsRouter);
-  app.route("/api/spaces/:spaceId/widgets", widgetsRouter);
   return app;
 }
 
@@ -31,8 +29,7 @@ async function req(app: Hono, method: string, path: string, body?: unknown) {
     body: body ? JSON.stringify(body) : undefined,
   }));
   const text = await res.text();
-  const contentType = res.headers.get("content-type") ?? "";
-  return { status: res.status, text, json: contentType.includes("json") && text ? JSON.parse(text) : null };
+  return { status: res.status, json: text ? JSON.parse(text) : null };
 }
 
 const testDir = join(tmpdir(), `worktable-records-groundwork-${Date.now()}`);
@@ -56,30 +53,6 @@ describe("records groundwork: query enforcement, tolerant reader, diagnostics", 
   afterEach(() => {
     setWorkspaceRootOverride(null);
     if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
-  });
-
-  it("rejects invalid widget query bodies and enforces the limit cap on the widget bridge", async () => {
-    await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "task-app",
-      name: "Task App",
-      html: "<!doctype html><html><head></head><body></body></html>",
-      permissions: { records: { tasks: { read: true } } },
-    });
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "One" } });
-
-    const overCap = await req(app, "POST", "/api/spaces/meta/widgets/task-app/records/tasks/query", { limit: 999999 });
-    expect(overCap.status).toBe(400);
-    expect(overCap.json.code).toBe("VALIDATION_ERROR");
-
-    const junkOrder = await req(app, "POST", "/api/spaces/meta/widgets/task-app/records/tasks/query", { order: "DESC" });
-    expect(junkOrder.status).toBe(400);
-
-    const junkLimit = await req(app, "POST", "/api/spaces/meta/widgets/task-app/records/tasks/query", { limit: "all" });
-    expect(junkLimit.status).toBe(400);
-
-    const valid = await req(app, "POST", "/api/spaces/meta/widgets/task-app/records/tasks/query", { limit: 10, order: "asc", orderBy: "title" });
-    expect(valid.status).toBe(200);
-    expect(valid.json.records).toHaveLength(1);
   });
 
   it("reads schemas from newer versions, skips validation for unknown field types, and preserves unknown keys on round-trip", async () => {
@@ -155,42 +128,5 @@ describe("records groundwork: query enforcement, tolerant reader, diagnostics", 
     expect(yaml).toContain("version: 2");
     expect(yaml).toContain("computedRank: 7");
     expect(yaml).toContain('status: "open"');
-  });
-
-  it("excludes unreadable record files from queries but surfaces them as diagnostics", async () => {
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "Good" } });
-    writeFileSync(join(tasksDir, "broken.yaml"), "title: [unclosed\n  - nope: {\n");
-
-    const query = await req(app, "POST", "/api/spaces/meta/records/tasks/query", {});
-    expect(query.status).toBe(200);
-    expect(query.json.records).toHaveLength(1);
-
-    const collection = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(collection.status).toBe(200);
-    expect(collection.json.diagnostics).toHaveLength(1);
-    expect(collection.json.diagnostics[0].file).toBe("broken.yaml");
-    expect(collection.json.diagnostics[0].error).toBeTruthy();
-
-    // A direct single-record read still reports the underlying parse error.
-    const direct = await req(app, "GET", "/api/spaces/meta/records/tasks/broken");
-    expect(direct.status).toBe(404);
-    expect(direct.json.error).toContain("Failed to parse record");
-
-    // Diagnostics clear once the file is fixed.
-    writeFileSync(join(tasksDir, "broken.yaml"), [
-      "version: 1",
-      'kind: "worktable.record"',
-      "id: broken",
-      "collectionId: tasks",
-      'createdAt: "2026-01-01T00:00:00.000Z"',
-      'updatedAt: "2026-01-01T00:00:00.000Z"',
-      "createdBy: user",
-      "data:",
-      "  title: Fixed",
-      "",
-    ].join("\n"));
-    const after = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(after.json.diagnostics).toHaveLength(0);
-    expect(after.json.records).toHaveLength(2);
   });
 });

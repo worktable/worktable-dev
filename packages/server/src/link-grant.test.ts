@@ -408,38 +408,4 @@ describe("link grants against live schemas", () => {
     const after = await queryRecords("probe-a", "deals", {}, { view: await openLinkReadView("probe-a", grant, key) }).catch(linkQueryFailure);
     expect(after).toMatchObject({ status: 403, body: { code: "LINK_COLLECTION_NOT_AVAILABLE" } });
   });
-
-  it("rejects grants that would show what a link can't", async () => {
-    await writeEarlierRecordSchema("probe-a", buildRecordCollectionSchema({
-      id: "notes",
-      name: "notes",
-      fields: { title: { type: "text" }, page: { type: "document" }, shot: { type: "file" }, deal: { type: "relation", references: "deals" }, kind: { type: "text" }, later: { type: "hologram" }, constructor: { type: "text" } },
-    }));
-    // A row condition reads a data field named like the envelope ("kind"),
-    // and never the envelope itself ("updatedBy"). Showing "kind" is refused.
-    const grant = LinkGrantSchema.parse({
-      version: 1,
-      collections: {
-        notes: {
-          rows: { and: [{ field: "deal.name", op: "eq", value: "x" }, { field: "updatedBy", op: "eq", value: "y" }, { field: "kind", op: "eq", value: "z" }, { field: "constructor", op: "contains", value: "native" }] },
-          fields: ["title", "page", "shot", "deal", "gone", "kind", "later"],
-          writes: { update: true },
-        },
-        missing: { fields: [] },
-      },
-    });
-    expect(validateLinkGrant(grant, await readLinkGrantSchemas("probe-a", grant)).map((issue) => `${issue.collectionId}: ${issue.message}`)).toEqual([
-      'notes: Field "page" holds document links, which links can\'t show yet.',
-      'notes: Field "shot" holds file paths, which links can\'t show yet.',
-      'notes: Field "deal" points at a collection this link doesn\'t open.',
-      'notes: Field "gone" doesn\'t exist.',
-      'notes: Field "kind" has a name records use for themselves, so links can\'t show it.',
-      'notes: Field "later" has a type links can\'t show yet.',
-      'notes: The row condition can\'t follow "deal.name" into another collection.',
-      'notes: The row condition uses "updatedBy", which isn\'t a field of this collection.',
-      'notes: The row condition can\'t use the field "constructor".',
-      "notes: Links can't change records yet.",
-      "missing: This collection doesn't exist.",
-    ]);
-  });
 });

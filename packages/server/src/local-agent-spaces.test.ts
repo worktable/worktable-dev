@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { scopesForLevel } from "@worktable/types"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -16,7 +16,7 @@ import { dispatchOperation } from "./mcp/dispatcher.ts"
 import type { OperationId } from "./mcp/operations.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
-import { deleteSpace, writeDoc, writeSpace } from "./store.ts"
+import { writeDoc, writeSpace, deleteSpace } from "./store.ts"
 import { activateLocalTeams } from "./team-activation.ts"
 import { clearTeamAuthInstances } from "./team-auth.ts"
 import { closeTeamDatabases } from "./team-database.ts"
@@ -239,53 +239,6 @@ describe("an agent limited to some Spaces on a Worktable without Teams", () => {
     expect(canAccessSpace("work", "manage", ownerIdentity())).toBe(true)
   })
 
-  it("works in no Space when its own limit is damaged", async () => {
-    const codex = await pairCodex()
-    await updateAgentConnection(codex.id, { spaceIds: ["home"] })
-    const path = join(appDir, "agent-connections.json")
-    const file = JSON.parse(await readFile(path, "utf8")) as {
-      connections: Array<{ id: string; spaceIds?: unknown }>
-    }
-    file.connections.find((connection) => connection.id === codex.id)!.spaceIds = "home"
-    await writeFile(path, JSON.stringify(file))
-    // A file written elsewhere is read again within a second.
-    setSystemTime(new Date(Date.now() + 2_000))
-    try {
-      expect(canAccessSpace("home", "read", codex.identity)).toBe(false)
-      expect(canAccessSpace("work", "read", codex.identity)).toBe(false)
-    } finally {
-      setSystemTime()
-    }
-  })
-
-  it("keeps its limit when it pairs again or its credential rotates", async () => {
-    const codex = await pairCodex()
-    await updateAgentConnection(codex.id, { spaceIds: ["home"] })
-    const again = await pairCodex()
-    expect(again.id).toBe(codex.id)
-    await expect(
-      as(again.identity, "documents.read", { spaceId: "work", path: "plan" })
-    ).rejects.toThrow()
-
-    // An agent set up outside pairing is its label.
-    await createToken({ agent: "managed:claude-code", scopes: SCOPES })
-    const claude = (await listAgentConnections()).find(
-      (entry) =>
-        entry.target.kind === "mcp-client" &&
-        entry.target.clientId === "claude-code"
-    )!
-    await updateAgentConnection(claude.id, { spaceIds: ["home"] })
-    const rotated = await rotateAgentCredential({
-      agent: "managed:claude-code",
-      scopes: SCOPES,
-    })
-    const identity = (await verifyToken(rotated.token))!
-    await expect(
-      as(identity, "documents.read", { spaceId: "work", path: "plan" })
-    ).rejects.toThrow()
-    expect(await spaceIdsOf(claude.id)).toEqual(["home"])
-  })
-
   it("gains a Space it makes, and loses a Space that is deleted", async () => {
     const codex = await pairCodex()
     await createToken({ agent: "managed:claude-code", scopes: SCOPES })
@@ -320,9 +273,33 @@ describe("an agent limited to some Spaces on a Worktable without Teams", () => {
     ).rejects.toThrow()
   })
 
-  it("stays limited when its owner turns on Teams", async () => {
+  it("keeps its limit when it pairs again, its credential rotates or its owner turns on Teams", async () => {
     const codex = await pairCodex()
     await updateAgentConnection(codex.id, { spaceIds: ["home"] })
+    const again = await pairCodex()
+    expect(again.id).toBe(codex.id)
+    await expect(
+      as(again.identity, "documents.read", { spaceId: "work", path: "plan" })
+    ).rejects.toThrow()
+
+    // An agent set up outside pairing is its label.
+    await createToken({ agent: "managed:claude-code", scopes: SCOPES })
+    const claude = (await listAgentConnections()).find(
+      (entry) =>
+        entry.target.kind === "mcp-client" &&
+        entry.target.clientId === "claude-code"
+    )!
+    await updateAgentConnection(claude.id, { spaceIds: ["home"] })
+    const rotated = await rotateAgentCredential({
+      agent: "managed:claude-code",
+      scopes: SCOPES,
+    })
+    const identity = (await verifyToken(rotated.token))!
+    await expect(
+      as(identity, "documents.read", { spaceId: "work", path: "plan" })
+    ).rejects.toThrow()
+    expect(await spaceIdsOf(claude.id)).toEqual(["home"])
+
     await activateLocalTeams(
       "http://localhost:7481",
       {
@@ -332,8 +309,8 @@ describe("an agent limited to some Spaces on a Worktable without Teams", () => {
       },
       ownerIdentity()
     )
-    const agent = resolveTeamAgentCredential(codex.identity)!
-    expect(canAccessSpace("home", "edit", agent)).toBe(true)
-    expect(canAccessSpace("work", "read", agent)).toBe(false)
+    const onTeam = resolveTeamAgentCredential(again.identity)!
+    expect(canAccessSpace("home", "edit", onTeam)).toBe(true)
+    expect(canAccessSpace("work", "read", onTeam)).toBe(false)
   })
 })

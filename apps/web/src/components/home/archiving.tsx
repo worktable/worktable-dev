@@ -15,7 +15,7 @@ import {
 } from "@/lib/archiving"
 import { documentQueryKeys } from "@/lib/documents-queries"
 import { setDocumentLifetime } from "@/lib/lifetime"
-import { leave } from "@/lib/motion"
+import { leave } from "@worktable/ui/lib/motion"
 
 const ArchivingSheet = lazy(() => import("./archiving-sheet"))
 

@@ -643,7 +643,10 @@ export function installInstrumentation(): void {
       // Its tab is pressed: the label is the tab's text as setup read it.
       const selected =
         hasMarkers()
-          ? all('[data-perf="settings-tab"][aria-pressed="true"]', dialog).some(
+          ? all(
+              '[data-perf="settings-tab"]:is([aria-pressed="true"], [aria-selected="true"])',
+              dialog
+            ).some(
               (tab) =>
                 (tab as HTMLElement).innerText.replace(/\s+/g, " ").trim() ===
                 label
@@ -652,9 +655,12 @@ export function installInstrumentation(): void {
             all('button[aria-pressed="true"]', dialog).some(
               (button) => text(button) === label
             )
-      const panel = dialog.querySelector(
-        `${marked("settings-section", "[data-settings-section]")}:not([hidden])`
-      )
+      // A phone keeps the other sections beside the one shown, inert.
+      const panel =
+        all(
+          `${marked("settings-section", "[data-settings-section]")}:not([hidden])`,
+          dialog
+        ).find((section) => !section.closest("[inert]")) ?? null
       return (
         selected &&
         seen(panel) &&

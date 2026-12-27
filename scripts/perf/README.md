@@ -336,7 +336,7 @@ it:
 | `search-results`      | Search's results, with matches in `mark`                   |
 | `settings-open`       | Settings in the sidebar                                    |
 | `settings-dialog`     | The Settings dialog                                        |
-| `settings-tab`        | A section's button in Settings, `aria-pressed` when shown  |
+| `settings-tab`        | A section's button in Settings, pressed or selected if shown |
 | `settings-section`    | A section's panel in Settings                              |
 | `thread-row`          | A row in the Threads list, holding its link                |
 | `thread-conversation` | A thread's messages                                        |

@@ -33,10 +33,10 @@ import { recognitionColor } from "@worktable/types/recognition"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
-import { EmptyPlace } from "@/components/empty-place"
-import { FadeRow } from "@/components/fade-row"
+import { EmptyPlace } from "@worktable/ui/components/empty-place"
+import { FadeRow } from "@worktable/ui/components/fade-row"
 import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
-import { SwipeTabs } from "@/components/swipe-tabs"
+import { SwipeTabs } from "@worktable/ui/components/swipe-tabs"
 import {
   CardByline,
   DocCard,
@@ -619,7 +619,7 @@ function PhoneTabs({
           resetScroll: false,
         })
       }
-      className="space-y-8"
+      pageClassName="space-y-8"
       tabs={[
         { value: "latest", label: "Latest", content: latest },
         { value: "files", label: "Files", content: files },

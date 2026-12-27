@@ -1,7 +1,8 @@
 import { Suspense, lazy, useCallback, useId, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { MoreVertical } from "lucide-react"
+import { MessageSquareText, MoreVertical } from "lucide-react"
+import { EmptyPlace } from "@worktable/ui/components/empty-place"
 import type {
   Annotation,
   SendVisitorCommentsInput,
@@ -360,13 +361,11 @@ export function VisitorCommentsPanel({
           </div>
         ))}
         {comments.length === 0 ? (
-          <div className="py-8 text-center">
-            <p className="text-sm font-medium">No visitor comments</p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Comments from people with a link appear here. Agents can’t see
-              them until you send them.
-            </p>
-          </div>
+          <EmptyPlace
+            icon={MessageSquareText}
+            title="No visitor comments"
+            description="Comments from people with a link appear here. Agents can’t see them until you send them."
+          />
         ) : (
           <>
             {(fresh.length > 0 || canSendEarlier) && (

@@ -264,6 +264,56 @@ function MyTable() {
 - **Do not stack a border and fade on the same edge.** The shared header owns the main viewport's top boundary with a quiet bottom border, so `<main>` disables its top fade and keeps only the bottom fade. Nested scroll regions retain both fades unless they have their own explicit edge treatment.
 - **Scroll fade CSS lives outside `@layer`** (same Tailwind v4 issue as glass).
 
+## Tabs
+
+Views of one thing, side by side: a Space's Latest, Files and Threads, a Doc's Comments and Visitors, and the sections of Settings on a phone. They all use `SwipeTabs` (`packages/ui/src/components/swipe-tabs.tsx`), so they look and move the same: a swipe changes the tab, the names and the line under them follow the finger, and a tap slides to the tab.
+
+```tsx
+<SwipeTabs
+  label="Space"
+  value={tab}
+  onValueChange={setTab}
+  tabs={[
+    { value: "latest", label: "Latest", content: <Latest /> },
+    { value: "files", label: "Files", content: <Files /> },
+  ]}
+/>
+```
+
+| Where the tabs are             | Use                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| A page that scrolls as a whole | As above. The names stay at the top, and each tab keeps its place         |
+| A panel, sheet or dialog       | `panes`, in a parent of a set height. Each tab brings its own scroll area |
+
+Rules:
+
+- **If it looks like tabs, it swipes.** Do not build a tab row from buttons, or use the plain `Tabs` for a view people reach on a phone. `Tabs` with its pill is for a small choice inside a page or form.
+- **A filter is not a tab.** All or Saved in Version History narrows one list, so it stays a pair of toggle buttons with `aria-pressed`.
+- **Tabs are for few enough names to remember.** Settings, with a dozen, is the exception: its names scroll sideways. On a wider screen a long set becomes a list at the side.
+- A tab's content mounts when it first comes into view, and stays. Work with a cost beyond reading (a check with another server) waits until the tab is the one shown.
+- A sheet keeps one height for all its tabs, so the names stay put.
+- Buttons for the tab shown go beside the names, in `actions`.
+- A scroll area inside a tab holds its scrolling with `overscroll-y-contain`, never `overscroll-contain`, which also stops the swipe.
+- When one item takes over a tab, such as a comment opened in full, set `locked`: the names hide and the swipe stops until the person goes back.
+- Do not put a `:has()` rule on anything around the tabs. It makes the browser restyle the whole panel on every frame of a swipe.
+
+## Touch and motion
+
+| Piece                                   | Use                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `press-row`                             | A row people tap: it tints under the finger                                                   |
+| `press-tile`                            | A card or tile people tap: it gives a little                                                  |
+| `FadeRow` (`components/fade-row`)       | Cards or chips in one sideways row: the edges fade, and a mouse gets arrows                   |
+| `EmptyPlace` (`components/empty-place`) | A page or tab with nothing in it: an icon, what is missing, and the next step if there is one |
+| `leave()` (`lib/motion`)                | An item leaving a list: the gap closes before the list changes                                |
+| `showTopOf()` (`lib/motion`)            | After folding a long list: brings its top back into view                                      |
+
+Rules:
+
+- Everything people tap answers the press at once. Do not leave the browser's grey flash or a hover style as the only answer.
+- A sideways row never shows a scroll bar. Its fading edge says there is more.
+- Every movement respects reduced motion. In script, ask `reducedMotion()` from `lib/motion`.
+
 ## Context Panels
 
 Record details, annotations, and version history use the shared `DesktopContextPanel` shell at `xl` and wider. The shell is inset 12px on every side and uses the card surface with `.overlay-floating` for its quiet perimeter and floating shadow, with full rounding. It consumes layout width rather than covering the artifact.

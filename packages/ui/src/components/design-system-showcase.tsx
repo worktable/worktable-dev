@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { BarChart2, Users, Zap, Globe, Star, ArrowRight } from "lucide-react"
 
 import { Button } from "./button"
@@ -15,6 +16,7 @@ import { Progress } from "./progress"
 import { Avatar, AvatarFallback, AvatarImage } from "./avatar"
 import { Input } from "./input"
 import { Textarea } from "./textarea"
+import { SwipeTabs } from "./swipe-tabs"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs"
 import { Switch } from "./switch"
 import { SettingRow } from "./setting-row"
@@ -713,6 +715,20 @@ function DesignSystemShowcase() {
 
             <Separator />
 
+            {/* Swipe tabs */}
+            <section>
+              <SectionHeader
+                title="Swipe tabs"
+                subtitle="Views side by side: swipe or tap between them"
+                level={2}
+                action={<Badge variant="secondary">swipe-tabs</Badge>}
+                className="mb-3"
+              />
+              <SwipeTabsPreview />
+            </section>
+
+            <Separator />
+
             {/* Copy & secrets */}
             <section>
               <SectionHeader
@@ -751,6 +767,26 @@ function DesignSystemShowcase() {
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+function SwipeTabsPreview() {
+  const [tab, setTab] = useState("latest")
+  return (
+    <div className="h-48 overflow-hidden rounded-xl card-surface">
+      <SwipeTabs
+        label="Preview"
+        panes
+        value={tab}
+        onValueChange={setTab}
+        pageClassName="p-4 text-muted-foreground"
+        tabs={["Latest", "Files", "Threads"].map((name) => ({
+          value: name.toLowerCase(),
+          label: name,
+          content: `${name} go here.`,
+        }))}
+      />
     </div>
   )
 }

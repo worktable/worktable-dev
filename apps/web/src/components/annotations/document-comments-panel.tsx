@@ -2,19 +2,13 @@ import { useState } from "react"
 import { useLocation } from "@tanstack/react-router"
 import { X } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@worktable/ui/components/tabs"
+import { SwipeTabs } from "@worktable/ui/components/swipe-tabs"
 import type { AnnotationPanelProps } from "./annotation-panel"
 import {
   AnnotationPanelContent,
   CommentComposeButton,
 } from "./annotation-panel-content"
 import { VisitorCommentsPanel } from "./visitor-comments-panel"
-import { contextPanelDrawerHeader } from "@/components/desktop-context-panel"
 
 export function DocumentCommentsPanel(props: AnnotationPanelProps) {
   const hash = useLocation({ select: (location) => location.hash })
@@ -32,33 +26,24 @@ export function DocumentCommentsPanel(props: AnnotationPanelProps) {
         : "comments"
   if (selection.key !== key) setSelection({ key, tab })
   const setTab = (tab: string) => setSelection({ key, tab })
+  const [threadOpen, setThreadOpen] = useState(false)
   const openCount = props.annotations.filter(
     (annotation) => annotation.status !== "resolved"
   ).length
   return (
-    <Tabs
+    <SwipeTabs
+      // Another Doc starts over, so its visitors' comments wait for their tab.
+      key={context.documentId}
+      label="Document comments"
+      panes
       value={tab}
-      onValueChange={(value) => setTab(String(value))}
-      className={`h-full min-h-0 gap-0 ${tab === "comments" ? "[&:has([data-annotation-thread])>[data-comments-header]]:hidden" : ""}`}
-    >
-      {/* Preserve the tab list and its keyboard state when a thread replaces the heading. */}
-      <div
-        data-comments-header
-        className={`flex shrink-0 items-center justify-between gap-2 p-4 pb-2 ${contextPanelDrawerHeader}`}
-      >
-        <TabsList aria-label="Document comments">
-          <TabsTrigger value="comments">
-            Comments{" "}
-            <span className="text-xs text-muted-foreground">{openCount}</span>
-          </TabsTrigger>
-          <TabsTrigger value="visitors">
-            Visitors{" "}
-            <span className="text-xs text-muted-foreground">
-              {context.newCount}
-            </span>
-          </TabsTrigger>
-        </TabsList>
-        <div className="flex shrink-0 items-center gap-1">
+      onValueChange={setTab}
+      // A comment opened in full has a heading of its own.
+      locked={tab === "comments" && threadOpen}
+      // A sheet keeps one height, so the names stay put from tab to tab.
+      className="pt-2.5 in-data-[slot=drawer-content]:h-[86dvh] in-data-[slot=drawer-content]:flex-initial in-data-[slot=drawer-content]:pt-3"
+      actions={
+        <>
           {tab === "comments" && props.onCompose && !props.readOnly && (
             <CommentComposeButton
               iconOnly
@@ -76,23 +61,46 @@ export function DocumentCommentsPanel(props: AnnotationPanelProps) {
               <X className="size-4" />
             </Button>
           )}
-        </div>
-      </div>
-      <TabsContent value="comments" className="min-h-0">
-        <AnnotationPanelContent {...props} header={false} />
-      </TabsContent>
-      <TabsContent value="visitors" className="min-h-0">
-        {tab === "visitors" && (
-          <VisitorCommentsPanel
-            context={context}
-            onViewComment={(annotation) => {
-              setTab("comments")
-              props.onSelectAnnotation(annotation)
-            }}
-            annotations={props.annotations}
-          />
-        )}
-      </TabsContent>
-    </Tabs>
+        </>
+      }
+      tabs={[
+        {
+          value: "comments",
+          label: <TabName name="Comments" count={openCount} />,
+          content: (
+            <AnnotationPanelContent
+              {...props}
+              header={false}
+              onThreadOpenChange={setThreadOpen}
+            />
+          ),
+        },
+        {
+          value: "visitors",
+          label: <TabName name="Visitors" count={context.newCount} />,
+          content: (
+            <VisitorCommentsPanel
+              context={context}
+              onViewComment={(annotation) => {
+                setTab("comments")
+                props.onSelectAnnotation(annotation)
+              }}
+              annotations={props.annotations}
+            />
+          ),
+        },
+      ]}
+    />
+  )
+}
+
+function TabName({ name, count }: { name: string; count: number }) {
+  return (
+    <>
+      {name}{" "}
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {count}
+      </span>
+    </>
   )
 }

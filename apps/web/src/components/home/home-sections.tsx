@@ -21,7 +21,7 @@ import {
 import { ActorAvatar } from "@/components/home/home-latest"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
-import { leave, showTopOf } from "@/lib/motion"
+import { leave, showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName, useSpaces, useWorkspace } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"

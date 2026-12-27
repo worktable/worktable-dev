@@ -7,7 +7,7 @@ import { MoreButton, Reveal } from "@/components/home/home-cards"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { shortWhen } from "@/lib/activity-format"
 import { leadDoc } from "@/lib/home"
-import { showTopOf } from "@/lib/motion"
+import { showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName } from "@/lib/queries"
 
 /** A person's or agent's picture, at the size its place needs. */

@@ -55,6 +55,7 @@ repository; without one, the app uses fallback fonts. See the
 | `apps/web`                                                                | Browser interface                                              |
 | `apps/cli`                                                                | Installed CLI, setup, service lifecycle, and agent connections |
 | `apps/desktop`                                                            | Native macOS application                                       |
+| `apps/mobile`                                                             | Android and iOS app (trial), with its own lockfile             |
 | `apps/docs`                                                               | Product documentation site                                     |
 | `packages/server`                                                         | File storage, HTTP routes, authentication, and MCP tools       |
 | `packages/mcp`, `packages/mcp-connect`                                    | MCP transport and remote-agent connector                       |

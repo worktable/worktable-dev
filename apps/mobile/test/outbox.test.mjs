@@ -1,0 +1,139 @@
+import { test } from "bun:test"
+import assert from "node:assert/strict"
+import { Outbox } from "../src/outbox.ts"
+
+const settle = () => new Promise((done) => setTimeout(done, 0))
+const lost = Error("connection")
+const refused = Object.assign(Error("refused"), { refused: true })
+function harness({ jobs, check = async () => "go", send } = {}) {
+  const posted = []
+  const log = { posted, saved: [], sent: [] }
+  const outbox = new Outbox(
+    {
+      send:
+        send ??
+        (async (job) => {
+          posted.push(job.key)
+          return {
+            threadId: job.thread ?? "thr_new",
+            message: { id: "msg_" + job.key },
+          }
+        }),
+      check,
+      save: (jobs) => (log.saved = JSON.parse(JSON.stringify(jobs))),
+      passing: (error) => !error.refused,
+      explain: () => "Couldn’t send this message.",
+      sent: ({ job, result }) => log.sent.push([job.key, result.threadId]),
+    },
+    jobs
+  )
+  return { outbox, log }
+}
+const job = (key, more) => ({
+  key,
+  at: 1,
+  root: "threads",
+  thread: "thr_a",
+  draft: { text: key, files: [], docs: [], comments: [] },
+  ...more,
+})
+
+test("messages leave in the order they were written, and one lost on the way is sent again under its own key", async () => {
+  const attempts = []
+  let online = false
+  const { outbox, log } = harness({
+    send: async (job) => {
+      attempts.push(job.key)
+      if (!online) throw lost
+      return { threadId: job.thread, message: { id: "msg_" + job.key } }
+    },
+  })
+  outbox.add(job("one"))
+  outbox.add(job("two"))
+  await settle()
+  assert.deepEqual(attempts, ["one"])
+  assert.deepEqual(
+    log.saved.map((item) => [item.key, item.state, !!item.tried]),
+    [
+      ["one", "waiting", true],
+      ["two", "waiting", false],
+    ]
+  )
+  online = true
+  outbox.wake()
+  await settle()
+  await settle()
+  assert.deepEqual(attempts, ["one", "one", "two"])
+  assert.deepEqual(outbox.snapshot(), [])
+  assert.deepEqual(log.saved, [])
+  outbox.close()
+})
+
+test("what was unsent when the app closed is sent when it opens, once the thread is still the same", async () => {
+  const left = [{ ...job("one"), state: "sending", tried: true }]
+  const again = harness({ jobs: left })
+  again.outbox.wake()
+  await settle()
+  assert.deepEqual(again.log.posted, ["one"])
+
+  const guests = harness({
+    jobs: left,
+    check: async () => ({ stop: "Guests can now see this thread." }),
+  })
+  guests.outbox.wake()
+  await settle()
+  assert.deepEqual(guests.log.posted, [])
+  assert.equal(guests.outbox.snapshot()[0].state, "failed")
+})
+
+test("a queued message waits for its reply while others go ahead, and the next one waits for its own", async () => {
+  let answered = false
+  const asked = []
+  const { outbox, log } = harness({
+    check: async (job) => {
+      asked.push(job.after)
+      return answered ? "go" : "wait"
+    },
+  })
+  outbox.add(job("later", { after: "msg_question" }))
+  outbox.add(job("last", { behind: "later" }))
+  await settle()
+  outbox.add(job("now"))
+  await settle()
+  assert.deepEqual(log.posted, ["now"])
+  answered = true
+  outbox.changed("thr_other")
+  await settle()
+  assert.deepEqual(log.posted, ["now"])
+  outbox.changed("thr_a")
+  await settle()
+  await settle()
+  assert.deepEqual(log.posted, ["now", "later", "last"])
+  assert.deepEqual(asked, ["msg_question", "msg_question", "msg_later"])
+})
+
+test("a refused message stays to be changed or tried again and holds nothing else up", async () => {
+  let refuse = true
+  const posted = []
+  const { outbox, log } = harness({
+    send: async (job) => {
+      if (job.key === "bad" && refuse) throw refused
+      posted.push(job.key)
+      return { threadId: "thr_new", message: { id: "msg_" + job.key } }
+    },
+  })
+  outbox.add(job("bad", { thread: undefined }))
+  outbox.add(job("good"))
+  await settle()
+  await settle()
+  assert.deepEqual(posted, ["good"])
+  const [failed] = outbox.snapshot()
+  assert.deepEqual([failed.state, failed.tried], ["failed", false])
+  refuse = false
+  outbox.retry("bad")
+  await settle()
+  assert.deepEqual(log.sent, [
+    ["good", "thr_new"],
+    ["bad", "thr_new"],
+  ])
+})

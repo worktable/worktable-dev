@@ -1,0 +1,8 @@
+<resources>
+  <color name="canvas">#0c0f11</color>
+  <color name="card">#15171a</color>
+  <color name="ink">#cdd1d6</color>
+  <color name="reading">#81878d</color>
+  <color name="action">#6fb1ff</color>
+  <bool name="light">false</bool>
+</resources>

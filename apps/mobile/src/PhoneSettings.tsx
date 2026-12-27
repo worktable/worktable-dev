@@ -1,0 +1,185 @@
+import { useEffect, useState } from "react"
+import {
+  ActivityIndicator,
+  AppState,
+  PermissionsAndroid,
+  Platform,
+  Text,
+  View,
+} from "react-native"
+import { Alert } from "./alert"
+import Bell from "lucide-react-native/icons/bell"
+import BellOff from "lucide-react-native/icons/bell-off"
+import Settings from "lucide-react-native/icons/settings"
+import { device } from "./device"
+import { cloudOrigin } from "./model"
+import { scopeOf, useSession } from "./session"
+import { Choice, Sheet, layout as s, useColors } from "./ui"
+
+export const hasNotifications =
+  Platform.OS === "android" && Number(Platform.Version) >= 26
+
+export function Notifications({ close }: { close: () => void }) {
+  const { origin, workspace } = useSession()
+  const scope = scopeOf(workspace)
+  const c = useColors()
+  const [status, set] = useState<"on" | "off" | "blocked">()
+  const [busy, setBusy] = useState(false)
+  const [problem, report] = useState("")
+  useEffect(() => {
+    const check = async () => {
+      try {
+        const current = await device.alerts(origin, scope, "status")
+        if (
+          current === "blocked" &&
+          Number(Platform.Version) >= 33 &&
+          !(await PermissionsAndroid.check(
+            PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+          ))
+        ) {
+          set("off")
+        } else set(current)
+      } catch {
+        report("Couldn’t check notifications.")
+      }
+    }
+    check()
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") void check()
+    })
+    return () => listener.remove()
+  }, [origin, scope])
+
+  async function run(action: "on" | "off" | "test" | "settings") {
+    if (busy) return
+    report("")
+    setBusy(true)
+    try {
+      if (
+        action === "on" &&
+        Number(Platform.Version) >= 33 &&
+        (await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+        )) !== "granted"
+      ) {
+        set("blocked")
+        return
+      }
+      if (action !== "settings") set(await device.alerts(origin, scope, action))
+      else await device.alerts(origin, scope, action)
+    } catch {
+      report("Couldn’t change notifications. Try again.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  const on = status === "on"
+  return (
+    <Sheet title="Notifications" close={close}>
+      <Text style={[s.detail, s.inset, { color: c.muted, marginBottom: 8 }]}>
+        {problem ||
+          (on
+            ? "On. Names and messages stay hidden on the lock screen."
+            : status === "blocked"
+              ? "Android is blocking notifications from Worktable."
+              : "Hear about replies and questions when the app is closed. Android keeps a quiet notification up while it’s on.")}
+      </Text>
+      {busy || (!status && !problem) ? (
+        <ActivityIndicator style={s.item} color={c.focus} />
+      ) : (
+        <>
+          {on && (
+            <Choice
+              icon={Bell}
+              label="Send a Test"
+              onPress={() => void run("test")}
+            />
+          )}
+          {!on && status !== "blocked" && (
+            <Choice
+              icon={Bell}
+              label="Turn On"
+              onPress={() => void run("on")}
+            />
+          )}
+          {(on || status === "blocked") && (
+            <Choice
+              icon={Settings}
+              label="Android Settings"
+              onPress={() => void run("settings")}
+            />
+          )}
+          {on && (
+            <Choice
+              icon={BellOff}
+              label="Turn Off"
+              onPress={() => void run("off")}
+            />
+          )}
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+export function LinkSettings({ close }: { close: () => void }) {
+  const { origin } = useSession()
+  const c = useColors()
+  const [hosts, setHosts] = useState<Record<string, boolean>>()
+  const direct = new URL(origin).hostname
+  useEffect(() => {
+    const check = () =>
+      void device.linkHosts().then(setHosts, () => setHosts({}))
+    check()
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") check()
+    })
+    return () => listener.remove()
+  }, [])
+  const rows = Object.entries(hosts ?? {}).filter(
+    ([host]) => host === direct || host === new URL(cloudOrigin).hostname
+  )
+  return (
+    <Sheet title="Open Links in Worktable" close={close}>
+      {!hosts ? (
+        <ActivityIndicator color={c.focus} />
+      ) : (
+        <>
+          {rows.some(([, on]) => !on) && (
+            <Text style={[s.detail, s.inset, { color: c.muted }]}>
+              In Android settings, turn on “Open supported links” and add the
+              addresses below.
+            </Text>
+          )}
+          {rows.map(([host, on]) => (
+            <View key={host} style={[s.item, s.row, s.inset]}>
+              <Text
+                numberOfLines={1}
+                style={[s.fill, s.label, { color: c.ink }]}
+              >
+                {host}
+              </Text>
+              <Text style={[s.detail, { color: on ? c.focus : c.muted }]}>
+                {on ? "On" : "Off"}
+              </Text>
+            </View>
+          ))}
+          {!(direct in hosts) && (
+            <Text style={[s.detail, s.inset, { color: c.muted }]}>
+              For a link to {direct}, choose Share → Worktable → Open.
+            </Text>
+          )}
+          <Choice
+            icon={Settings}
+            label="Android Settings"
+            onPress={() =>
+              void device
+                .linkSettings()
+                .catch(() => Alert.alert("Couldn’t open Android Settings"))
+            }
+          />
+        </>
+      )}
+    </Sheet>
+  )
+}

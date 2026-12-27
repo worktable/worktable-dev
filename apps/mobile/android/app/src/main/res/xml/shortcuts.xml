@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="new_note" android:shortcutShortLabel="@string/new_note"
+      android:icon="@drawable/new_note">
+    <intent android:action="android.intent.action.CREATE_NOTE"
+        android:targetPackage="dev.worktable.mobile.trial"
+        android:targetClass="dev.worktable.device.SaveShareActivity"/>
+  </shortcut>
+</shortcuts>

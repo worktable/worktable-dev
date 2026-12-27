@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {"modules": ["WorktableDeviceModule"]},
+  "android": {"modules": ["dev.worktable.device.WorktableDeviceModule"]}
+}

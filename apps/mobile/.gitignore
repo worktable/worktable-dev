@@ -1,0 +1,15 @@
+.expo/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.p8
+*.key
+*.pem
+build/
+*.apk
+*.aab
+*.ipa
+
+.kotlin/
+fonts/

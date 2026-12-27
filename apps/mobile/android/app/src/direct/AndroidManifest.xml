@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name=".MainActivity">
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="https" android:host="${worktableLinkHost}"/>
+        <data android:path="/"/>
+        <data android:path="/threads"/>
+        <data android:pathPrefix="/threads/worktable/"/>
+        <data android:pathPrefix="/threads/spaces/"/>
+        <data android:pathPrefix="/spaces/"/>
+        <data android:path="/library"/>
+        <data android:pathPrefix="/library/"/>
+        <data android:path="/recent"/>
+        <data android:path="/activity"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -13,12 +13,9 @@ import {
   sectionHeading,
   Tip,
 } from "@/components/home/home-cards"
-import {
-  ItemLink,
-  ItemSummary,
-  answeredHere,
-} from "@/components/inbox/inbox-item"
+import { ItemLink, ItemSummary } from "@/components/inbox/inbox-item"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
+import { answeredHere } from "@/lib/inbox-words"
 import { leave, showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName, useSpaces } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"

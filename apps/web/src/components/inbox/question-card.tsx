@@ -9,14 +9,6 @@ import type { Questions } from "@/lib/questions"
 /** How long a chosen answer shows as chosen before the card moves on. */
 const CHOSEN_MS = 130
 
-/** What the box to write in says beside a question. */
-export function answerPlaceholder({ question }: Questions): string {
-  if (question.kind === "review") return "Or say what to change"
-  return question.choices?.length
-    ? "Or write your own answer"
-    : "Write your answer"
-}
-
 /**
  * One question with its choices, the same above a thread's message box and in
  * the Inbox. The box to write in belongs to the screen around it; `note` is

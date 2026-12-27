@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router"
+import { getRouteApi } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowDown,
@@ -24,14 +24,8 @@ import {
   ItemAvatar,
   ItemLink,
   ItemSummary,
-  answeredHere,
-  itemWords,
 } from "@/components/inbox/inbox-item"
-import {
-  NoteHint,
-  QuestionCard,
-  answerPlaceholder,
-} from "@/components/inbox/question-card"
+import { NoteHint, QuestionCard } from "@/components/inbox/question-card"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import {
@@ -45,10 +39,13 @@ import { shortWhen } from "@/lib/activity-format"
 import { replyAnnotation } from "@/lib/annotations-api"
 import { createClientId } from "@/lib/client-id"
 import { holdSend } from "@/lib/held-send"
+import { answeredHere, itemWords } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
-import { useQuestions } from "@/lib/questions"
+import { answerPlaceholder, useQuestions } from "@/lib/questions"
 import { postThreadReply, readThreadMessage } from "@/lib/threads-api"
 import { useShowPosted } from "@/lib/use-thread-mutations"
+
+const route = getRouteApi("/inbox")
 
 type Asked = Extract<PendingItem, { kind: "threadRequest" | "commentRequest" }>
 
@@ -59,27 +56,23 @@ const rowClass =
  * What waits on the reader. On a wide screen the list stays beside the one
  * that is open; on a phone they take turns, one after another.
  */
-export function InboxPage({
-  history,
-  itemId,
-}: {
-  history: boolean
-  itemId?: string
-}) {
-  const navigate = useNavigate()
+export function InboxPage() {
+  const { view, item: itemId } = route.useSearch()
+  const history = view === "history"
+  const navigate = route.useNavigate()
   const narrow = useIsMobile()
   const pending = usePending()
   const items = pending.data?.items
   // Where the open one sits, so that once it is closed the next takes over.
-  const place = useRef(0)
+  const [place, setPlace] = useState(0)
   const found = items?.findIndex((item) => item.id === itemId) ?? -1
-  if (found >= 0) place.current = found
+  if (found >= 0 && found !== place) setPlace(found)
   const at =
     found >= 0
       ? found
       : narrow && !itemId
         ? -1
-        : Math.min(place.current, (items?.length ?? 0) - 1)
+        : Math.min(place, (items?.length ?? 0) - 1)
   // Beside History too, what is open stays open.
   const current = history && narrow ? undefined : items?.[at]
 

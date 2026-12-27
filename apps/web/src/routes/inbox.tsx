@@ -14,10 +14,5 @@ export const Route = createFileRoute("/inbox")({
       ? { item: search.item }
       : {}),
   }),
-  component: InboxRoute,
+  component: InboxPage,
 })
-
-function InboxRoute() {
-  const { view, item } = Route.useSearch()
-  return <InboxPage history={view === "history"} itemId={item} />
-}

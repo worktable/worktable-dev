@@ -126,3 +126,11 @@ export function useQuestions(asked: AskedQuestions | undefined) {
 }
 
 export type Questions = NonNullable<ReturnType<typeof useQuestions>>
+
+/** What the box to write in says beside a question. */
+export function answerPlaceholder({ question }: Questions): string {
+  if (question.kind === "review") return "Or say what to change"
+  return question.choices?.length
+    ? "Or write your own answer"
+    : "Write your answer"
+}

@@ -123,11 +123,11 @@ function controlsChunk(id: string) {
     /\/apps\/web\/src\/components\/home\/(?:archiving|doc-card|home-cards|home-latest|home-sections|space-groups)\.tsx$/.test(
       id
     ) ||
-    id.endsWith("/apps/web/src/components/empty-place.tsx") ||
-    id.endsWith("/apps/web/src/components/fade-row.tsx") ||
+    id.endsWith("/packages/ui/src/components/empty-place.tsx") ||
+    id.endsWith("/packages/ui/src/components/fade-row.tsx") ||
     id.endsWith("/apps/web/src/lib/archiving.ts") ||
     id.endsWith("/apps/web/src/lib/home-visit.ts") ||
-    id.endsWith("/apps/web/src/lib/motion.ts")
+    id.endsWith("/packages/ui/src/lib/motion.ts")
   )
     return "home-parts"
   // Fields and the small pieces most pages share, already with every sidebar.
@@ -141,7 +141,7 @@ function controlsChunk(id: string) {
     /\/@base-ui\/(?:react\/utils\/(?:scrollEdges|styles)|utils\/(?:clamp|isElementDisabled))\.mjs$/.test(
       id
     ) ||
-    id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts") ||
+    id.endsWith("/packages/ui/src/hooks/use-scroll-fade-x.ts") ||
     id.endsWith("/apps/web/src/lib/activity-format.ts")
   )
     return "fields"

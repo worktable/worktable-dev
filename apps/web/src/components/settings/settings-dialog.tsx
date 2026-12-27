@@ -2,7 +2,6 @@ import { markSettingsSectionVisible, settingsAgent } from "@/lib/settings-open"
 import {
   Suspense,
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -19,13 +18,13 @@ import {
   useResponsiveDialog,
 } from "@worktable/ui/components/responsive-dialog"
 import { Button } from "@worktable/ui/components/button"
+import { SwipeTabs } from "@worktable/ui/components/swipe-tabs"
 import { Skeleton } from "@worktable/ui/components/skeleton"
 import { Badge } from "@worktable/ui/components/badge"
 import { cn } from "@worktable/ui/lib/utils"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useWorkspace } from "@/lib/queries"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
-import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { useServerSettings } from "@/hooks/use-server-settings"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -83,7 +82,7 @@ export function SettingsDialog({
   }
 
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} keyboardFriendly>
       {/* Pin the height on BOTH form factors so switching sections never
           resizes the surface: h-[85dvh] holds the mobile drawer steady
           (sections range from one card to a full connect flow), and the sm:
@@ -221,6 +220,46 @@ function SettingsBody({
   // unresolved state handled above.
   if (!active) return null
 
+  if (isMobile) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {page ? null : (
+          <ResponsiveDialogHeader className="pb-1">
+            <ResponsiveDialogTitle>Settings</ResponsiveDialogTitle>
+            <ResponsiveDialogDescription className="sr-only">
+              Manage this Worktable.
+            </ResponsiveDialogDescription>
+          </ResponsiveDialogHeader>
+        )}
+        <SwipeTabs
+          label="Settings"
+          panes
+          className="-mx-5"
+          value={active.id}
+          onValueChange={(id) => onSelect(id as SettingsSectionId)}
+          tabs={sections.map((section) => ({
+            value: section.id,
+            perf: "settings-tab",
+            label: (
+              <>
+                {section.label}
+                {updateAvailable && section.id === "system" ? (
+                  <Badge variant="info">Update</Badge>
+                ) : null}
+              </>
+            ),
+            content: (
+              <PhoneSettingsPage
+                section={section}
+                active={section.id === active.id}
+              />
+            ),
+          }))}
+        />
+      </div>
+    )
+  }
+
   // The only scroll container. Native scroll keeps overscroll-contain + a stable
   // gutter (base-ui's ScrollArea can't carry either), with scroll-fade masking
   // the edges in place of hard borders. On desktop it spans the full content
@@ -230,7 +269,7 @@ function SettingsBody({
   // note at the mount site.
   // A section that fills the pane on desktop scrolls its own parts, so the
   // pane around it doesn't.
-  const fills = !isMobile && active.fills === true
+  const fills = active.fills === true
   const content = (
     <div
       ref={fills ? undefined : scrollRef}
@@ -238,10 +277,7 @@ function SettingsBody({
         "min-h-0 min-w-0 flex-1",
         fills
           ? "flex flex-col pt-4 pr-6 pb-6 pl-6"
-          : "scroll-fade [scrollbar-gutter:stable] overflow-y-auto overscroll-contain",
-        // Mobile: full-bleed past the drawer inset so the scrollbar rides the
-        // screen edge instead of floating beside the cards.
-        fills ? null : isMobile ? "-mx-5 px-5 pt-4 pb-6" : "pt-4 pr-5 pb-6 pl-6"
+          : "scroll-fade [scrollbar-gutter:stable] overflow-y-auto overscroll-contain pt-4 pr-5 pb-6 pl-6"
       )}
     >
       {sections.map((section) => (
@@ -254,30 +290,6 @@ function SettingsBody({
       ))}
     </div>
   )
-
-  if (isMobile) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        {page ? null : (
-          <ResponsiveDialogHeader>
-            <ResponsiveDialogTitle>Settings</ResponsiveDialogTitle>
-            <ResponsiveDialogDescription
-              className={active.description ? undefined : "sr-only"}
-            >
-              {active.description ?? active.label}
-            </ResponsiveDialogDescription>
-          </ResponsiveDialogHeader>
-        )}
-        <SettingsTabsMobile
-          sections={sections}
-          activeId={active.id}
-          onSelect={onSelect}
-          updateAvailable={updateAvailable}
-        />
-        {content}
-      </div>
-    )
-  }
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[224px_1fr]">
@@ -348,7 +360,6 @@ function SettingsPanel({
   const [visited, setVisited] = useState(active)
   if (active && !visited) setVisited(true)
   if (!active && !visited) return null
-  const Section = section.component
   return (
     <div
       data-settings-section={section.id}
@@ -364,20 +375,62 @@ function SettingsPanel({
             : "mx-auto max-w-3xl"
       }
     >
-      <SectionActiveContext.Provider value={active}>
-        <Suspense
-          fallback={
-            <div role="status" className="space-y-3">
-              <span className="sr-only">Loading {section.label}…</span>
-              <Skeleton className="h-5 w-32" />
-              <Skeleton className="h-24 w-full rounded-xl" />
-            </div>
-          }
-        >
-          <Section />
-        </Suspense>
-      </SectionActiveContext.Provider>
+      <SectionBody section={section} active={active} />
     </div>
+  )
+}
+
+/** A phone's section: it scrolls by itself, so a swipe leaves its place. */
+function PhoneSettingsPage({
+  section,
+  active,
+}: {
+  section: SettingsSection
+  active: boolean
+}) {
+  const scrollRef = useScrollFade<HTMLDivElement>()
+  return (
+    <div
+      ref={scrollRef}
+      data-settings-section={section.id}
+      data-perf="settings-section"
+      className="scroll-fade h-full overflow-y-auto overscroll-y-contain px-5 pt-4 pb-6"
+    >
+      {/* One element, so the fade follows what loads into it. */}
+      <div>
+        {section.description ? (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {section.description}
+          </p>
+        ) : null}
+        <SectionBody section={section} active={active} />
+      </div>
+    </div>
+  )
+}
+
+function SectionBody({
+  section,
+  active,
+}: {
+  section: SettingsSection
+  active: boolean
+}) {
+  const Section = section.component
+  return (
+    <SectionActiveContext.Provider value={active}>
+      <Suspense
+        fallback={
+          <div role="status" className="space-y-3">
+            <span className="sr-only">Loading {section.label}…</span>
+            <Skeleton className="h-5 w-32" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+          </div>
+        }
+      >
+        <Section />
+      </Suspense>
+    </SectionActiveContext.Provider>
   )
 }
 
@@ -481,7 +534,10 @@ function SettingsNavRail({
               {groupSections.map((section) => {
                 const Icon = section.icon
                 const isActive = section.id === activeId
-                const warm = section.id === "agents" && !isActive ? onAgentsIntent : undefined
+                const warm =
+                  section.id === "agents" && !isActive
+                    ? onAgentsIntent
+                    : undefined
                 return (
                   <button
                     key={section.id}
@@ -515,102 +571,5 @@ function SettingsNavRail({
         })}
       </div>
     </nav>
-  )
-}
-
-// Mobile: a horizontally scrollable row of chips, bled to the screen edges so
-// they scroll to the true edge. The active chip speaks the same language as
-// the desktop rail pill (cobalt tint + cobalt text). The edge fade is the
-// overflow signal, so the strip's own scrollbar stays hidden, and the active
-// chip is kept centered — one tapped half-clipped at the edge must not stay
-// there. Plain buttons (not role=tab): the section panels live elsewhere, so
-// tablist semantics were never truly wired; aria-pressed is the honest state.
-function SettingsTabsMobile({
-  sections,
-  activeId,
-  onSelect,
-  updateAvailable,
-}: {
-  sections: SettingsSection[]
-  activeId: SettingsSectionId
-  onSelect: (id: SettingsSectionId) => void
-  updateAvailable: boolean
-}) {
-  const fadeRef = useScrollFadeX<HTMLDivElement>()
-  const stripRef = useRef<HTMLDivElement | null>(null)
-  // One ref for the life of the strip: a new callback each render would
-  // detach and attach the fade on every render.
-  const setStrip = useCallback(
-    (el: HTMLDivElement | null) => {
-      stripRef.current = el
-      fadeRef(el)
-    },
-    [fadeRef]
-  )
-  const itemRefs = useRef(new Map<SettingsSectionId, HTMLButtonElement>())
-  // The horizontal twin of the desktop rail's sliding pill (measured, not
-  // index math — chip widths vary with their labels).
-  const [pill, setPill] = useState<{ left: number; width: number } | null>(null)
-
-  useLayoutEffect(() => {
-    const el = itemRefs.current.get(activeId)
-    if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth })
-  }, [activeId])
-
-  useEffect(() => {
-    stripRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({
-      inline: "center",
-      block: "nearest",
-      behavior: "smooth",
-    })
-  }, [activeId])
-
-  return (
-    <div
-      ref={setStrip}
-      className="scroll-fade-x -mx-5 shrink-0 scrollbar-none overflow-x-auto px-5 pb-3"
-    >
-      <div className="relative flex w-max items-center gap-1.5">
-        {pill && (
-          <div
-            aria-hidden
-            className="absolute inset-y-0 left-0 rounded-full bg-sidebar-accent transition-[transform,width] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            style={{
-              transform: `translateX(${pill.left}px)`,
-              width: pill.width,
-            }}
-          />
-        )}
-        {sections.map((section) => {
-          const Icon = section.icon
-          const isActive = section.id === activeId
-          return (
-            <button
-              key={section.id}
-              ref={(el) => {
-                if (el) itemRefs.current.set(section.id, el)
-                else itemRefs.current.delete(section.id)
-              }}
-              type="button"
-              aria-pressed={isActive}
-              data-perf="settings-tab"
-              onClick={() => onSelect(section.id)}
-              className={cn(
-                "relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-sm whitespace-nowrap transition-colors duration-180",
-                isActive
-                  ? "font-medium text-primary-text"
-                  : "text-muted-foreground active:text-foreground"
-              )}
-            >
-              <Icon className="size-4 shrink-0" />
-              {section.label}
-              {updateAvailable && section.id === "system" ? (
-                <Badge variant="info">Update</Badge>
-              ) : null}
-            </button>
-          )
-        })}
-      </div>
-    </div>
   )
 }

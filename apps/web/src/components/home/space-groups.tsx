@@ -14,7 +14,7 @@ import { SpaceIcon } from "@/components/spaces/space-icon"
 import type { SpaceView } from "@/lib/api"
 import { leadDoc } from "@/lib/home"
 import { useIsNew } from "@/lib/home-visit"
-import { showTopOf } from "@/lib/motion"
+import { showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName } from "@/lib/queries"
 
 /** Docs under each Space before More, one from each of its newest sittings. */

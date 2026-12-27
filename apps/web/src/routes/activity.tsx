@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { Clock3, Folder, Users } from "lucide-react"
-import { EmptyPlace } from "@/components/empty-place"
+import { EmptyPlace } from "@worktable/ui/components/empty-place"
 import { useMemo, useState } from "react"
 import type { ActivityEntry } from "@worktable/types"
 import { Checkbox } from "@worktable/ui/components/checkbox"

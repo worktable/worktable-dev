@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   Check,
   ChevronLeft,
@@ -6,6 +6,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react"
+import { EmptyPlace } from "@worktable/ui/components/empty-place"
 import { htmlElementName, type Annotation } from "@worktable/types"
 import { Badge } from "@worktable/ui/components/badge"
 import { Button } from "@worktable/ui/components/button"
@@ -83,6 +84,8 @@ function recipientsLine(annotation: Annotation, selfId?: string): string | null 
 export interface AnnotationPanelContentProps {
   /** Replaces the list heading; false lets a surrounding panel own it. */
   header?: ReactNode
+  /** Whether one comment is open in full, in place of the list. */
+  onThreadOpenChange?: (open: boolean) => void
   /** Can't resolve, reopen or add comments from the panel. */
   readOnly?: boolean
   /** May reply; with Teams a viewer may. Defaults to not readOnly. */
@@ -116,6 +119,7 @@ export interface AnnotationPanelContentProps {
 
 export function AnnotationPanelContent({
   header,
+  onThreadOpenChange,
   readOnly = false,
   canReply = !readOnly,
   annotations,
@@ -150,6 +154,8 @@ export function AnnotationPanelContent({
   const thread = openId
     ? annotations.find((annotation) => annotation.id === openId)
     : undefined;
+  const threadOpen = thread !== undefined
+  useLayoutEffect(() => onThreadOpenChange?.(threadOpen), [onThreadOpenChange, threadOpen])
   const changedHeading = useId();
   // Open comments whose text is gone wait in their own group: often the
   // change was the answer, and they can be cleared together.
@@ -200,7 +206,6 @@ export function AnnotationPanelContent({
 
   return (
     <aside
-      data-annotation-thread={thread ? "" : undefined}
       className={cn(
         "flex h-full min-h-0 w-full flex-col bg-transparent",
         className
@@ -299,11 +304,11 @@ export function AnnotationPanelContent({
             className="scroll-fade min-h-0 flex-1 overflow-auto px-2 pb-3 in-data-[slot=drawer-content]:pt-1"
           >
             {visible.length === 0 && changed.length === 0 ? (
-              <div className="flex h-full min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-border p-6 text-center">
-                <MessageSquareText className="mb-3 h-8 w-8 text-muted-foreground/50" />
-                <p className="text-sm font-medium text-foreground">No Open Comments</p>
-                {emptyHint !== "" && <p className="mt-1 text-xs text-muted-foreground">{emptyHint ?? "Use /comment in the editor to attach context to a block."}</p>}
-              </div>
+              <EmptyPlace
+                icon={MessageSquareText}
+                title="No open comments"
+                description={emptyHint ?? "Use /comment in the editor to attach context to a block."}
+              />
             ) : (
               <>
                 {visible.length > 0 && <ul className="space-y-0.5">{visible.map(row)}</ul>}

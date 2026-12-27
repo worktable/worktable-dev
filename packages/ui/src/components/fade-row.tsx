@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { useCallback, useRef, type ReactNode } from "react"
 import { cn } from "@worktable/ui/lib/utils"
-import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
+import { useScrollFadeX } from "@worktable/ui/hooks/use-scroll-fade-x"
 
 const arrowClass =
   "pointer-events-none absolute top-1/2 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-card-border bg-card text-muted-foreground opacity-0 shadow-sm transition-opacity duration-200 hover:text-foreground"

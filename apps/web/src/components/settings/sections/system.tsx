@@ -603,12 +603,18 @@ function SoftwareUpdateSection() {
   // This section remounts on each open, so the latch resets per session.
   const [engaged, setEngaged] = useState(false)
   const celebrated = useRef(false)
+  // A swipe can bring this section into view without choosing it. An update is
+  // followed, and the page reloaded after it, only once it has been chosen;
+  // from then on, also while another section shows.
+  const [chosen, setChosen] = useState(sectionActive)
+  if (sectionActive && !chosen) setChosen(true)
 
   // The status marker self-polls only while an update is actually in flight, so
   // there's no manual interval to manage.
   const statusQuery = useQuery({
     queryKey: UPDATE_STATUS_QUERY_KEY,
     queryFn: getUpdateStatus,
+    enabled: chosen,
     refetchInterval: (q) => (isInFlight(q.state.data) ? POLL_MS : false),
   })
 

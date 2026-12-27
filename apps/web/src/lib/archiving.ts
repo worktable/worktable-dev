@@ -1,5 +1,5 @@
 import type { DocumentSummary } from "@worktable/types"
-import { datedSegment } from "@/lib/tree"
+import { datedSegment } from "./tree"
 
 /** Local midnight `offset` days from today. */
 export function dayFromToday(offset: number): Date {

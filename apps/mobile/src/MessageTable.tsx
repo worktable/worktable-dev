@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react"
 import { ScrollView, View } from "react-native"
 import Maximize from "lucide-react-native/icons/maximize-2"
-import { BlockButton, Sideways } from "./CodeBlock"
+import { BlockButton } from "./CodeBlock"
+import { Sideways } from "./controls"
 import { FullScreen, Top, useColors } from "./ui"
 
 /**

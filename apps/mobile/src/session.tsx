@@ -49,6 +49,7 @@ import {
   threadLists,
   type Conversation,
   type Workspace,
+  homeFeed,
 } from "./routes"
 import { seenStore, type Seen } from "./seen"
 import { sendingFor, SendingContext, type Sending } from "./sending"
@@ -287,7 +288,7 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
       if (String(queryKey[0]).endsWith("threads/participants"))
         void cache.invalidateQueries({ queryKey, exact: true })
     refresh(cache, "workspace")
-  } else if (type === "spaces_changed") refresh(cache, "spaces", "home")
+  } else if (type === "spaces_changed") refresh(cache, "spaces", homeFeed)
   else if (type === "navigation_changed") refresh(cache, "workspace")
   else if (type === "visitor_comments_changed") refresh(cache, "pending")
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return

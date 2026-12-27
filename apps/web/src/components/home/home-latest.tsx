@@ -6,7 +6,7 @@ import { DocumentFormatIcon } from "@/components/document-format-icon"
 import { MoreButton, Reveal } from "@/components/home/home-cards"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { shortWhen } from "@/lib/activity-format"
-import { leadDoc } from "@/lib/home"
+import { leadDoc } from "@/lib/latest-docs"
 import { showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName } from "@/lib/queries"
 

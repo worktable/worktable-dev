@@ -1,8 +1,7 @@
 import { useState } from "react"
-import { ActivityIndicator, Text, View } from "react-native"
+import { StyleSheet, Text, View } from "react-native"
 import { Alert } from "./alert"
 import CircleAlert from "lucide-react-native/icons/circle-alert"
-import FileText from "lucide-react-native/icons/file-text"
 import Paperclip from "lucide-react-native/icons/paperclip"
 import Search from "lucide-react-native/icons/search"
 import type {
@@ -20,6 +19,7 @@ import { request } from "./device"
 import { FilePreview } from "./FilePreview"
 import { documentPath } from "./model"
 import { sharedFiles, useRead, useSession, type Conversation } from "./session"
+import { Busy, Failure } from "./states"
 import { RenameThread, ThreadChoices } from "./ThreadActions"
 import { TypingDots } from "./motion"
 import { useFile } from "./RichMessage"
@@ -27,6 +27,7 @@ import {
   Action,
   Avatar,
   Choice,
+  docIcon,
   Empty,
   RowLink,
   Sheet,
@@ -74,9 +75,9 @@ function SharedFiles({
   return (
     <Sheet title="Shared Files" close={close}>
       {q.isError ? (
-        <Action label="Try Again" onPress={() => void q.refetch()} />
+        <Failure retry={() => void q.refetch()} />
       ) : !q.data ? (
-        <ActivityIndicator style={{ margin: 24 }} />
+        <Busy />
       ) : !q.data.length ? (
         <Empty title="No files or Docs yet" icon={Paperclip} />
       ) : (
@@ -87,7 +88,11 @@ function SharedFiles({
                 ? item.file.id
                 : item.spaceId + "/" + item.documentId
             }
-            icon={item.kind === "file" ? Paperclip : FileText}
+            icon={
+              item.kind === "file"
+                ? docIcon("worktable.file", item.file.name)
+                : docIcon()
+            }
             title={item.kind === "file" ? item.file.name : item.title}
             detail={[
               members.find((member) => member.id === item.authorMemberId)?.name,
@@ -178,7 +183,7 @@ function Member({
   ].filter(Boolean)
   return (
     <View style={[s.item, { minHeight: 50, paddingVertical: 6 }]}>
-      <Avatar size={32} name={member.name} id={member.id} {...look} />
+      <Avatar name={member.name} id={member.id} {...look} />
       <View style={s.fill}>
         <Text numberOfLines={1} style={[s.label, { color: c.ink }]}>
           {member.name}
@@ -188,7 +193,7 @@ function Member({
             numberOfLines={1}
             accessibilityRole="link"
             onPress={() => jump(request.id)}
-            style={[s.label, { fontSize: 14, color: c.focus }]}
+            style={[s.detail, { color: c.focus }]}
           >
             {markdownPlainText(request.body).trim() || "Go to Request"}
           </Text>
@@ -197,7 +202,7 @@ function Member({
           <Text
             key={line}
             numberOfLines={1}
-            style={[s.caption, { fontSize: 12, color: c.muted }]}
+            style={[s.small, { color: c.muted }]}
           >
             {line}
           </Text>
@@ -206,16 +211,14 @@ function Member({
       {working ? (
         <View style={[s.row, { gap: 6 }]}>
           <TypingDots color={c.muted} size={4} gap={2} />
-          <Text style={[s.caption, { fontSize: 12, color: c.muted }]}>
+          <Text style={[s.small, { color: c.muted }]}>
             {activity?.state === "receiving" ? "Responding" : "Working"}
           </Text>
         </View>
       ) : failed ? (
         <View style={[s.row, { gap: 4 }]}>
           <CircleAlert size={14} color={c.warning} />
-          <Text style={[s.caption, { fontSize: 12, color: c.warning }]}>
-            Didn’t finish
-          </Text>
+          <Text style={[s.small, { color: c.warning }]}>Didn’t finish</Text>
         </View>
       ) : null}
     </View>
@@ -283,7 +286,13 @@ export function ThreadSheet({
           }}
         />
       ))}
-      <View style={{ height: 1, backgroundColor: c.line, marginVertical: 6 }} />
+      <View
+        style={{
+          height: StyleSheet.hairlineWidth,
+          backgroundColor: c.line,
+          marginVertical: 6,
+        }}
+      />
       <Choice icon={Search} label="Search This Thread" onPress={search} />
       <Choice
         icon={Paperclip}

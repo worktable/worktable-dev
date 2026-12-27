@@ -13,6 +13,7 @@ import {
   useSession,
   useSpaces,
   type Workspace,
+  homeFeed,
 } from "./session"
 
 type Arrangement = Omit<PersonalNavigation, "revision">
@@ -118,7 +119,7 @@ export function useArrangement() {
 export function useHomePins() {
   const cache = useQueryClient()
   const { origin, workspace } = useSession()
-  const pins = useRead<HomeFeed>("home").data?.pins
+  const pins = useRead<HomeFeed>(homeFeed).data?.pins
   const same = (a: Row) => (b: { spaceId: string; path: string }) =>
     a.spaceId === b.spaceId && a.pathInSpace === b.path
   return {
@@ -140,7 +141,7 @@ export function useHomePins() {
             },
           ]
       cache.setQueryData<HomeFeed>(
-        ["home"],
+        [homeFeed],
         (feed) => feed && { ...feed, pins: next }
       )
       try {
@@ -154,7 +155,7 @@ export function useHomePins() {
       } catch {
         Alert.alert(on ? "Couldn’t unpin this" : "Couldn’t pin this")
       }
-      refresh(cache, "home")
+      refresh(cache, homeFeed)
     },
   }
 }

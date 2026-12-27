@@ -44,6 +44,7 @@ import {
   type Workspace,
   refresh,
   scopeOf,
+  refreshWork,
   threadLists,
 } from "./session"
 import { Capture } from "./Capture"
@@ -52,10 +53,11 @@ import { Browse } from "./Browse"
 import { NewThread } from "./New"
 import { NotesScreen } from "./Notes"
 import { Search } from "./Search"
-import { Records, Space } from "./Spaces"
-import { Destination, SpaceThreads } from "./Threads"
+import { Space } from "./Space"
+import { Destination } from "./Threads"
 import { ConversationView } from "./Conversation"
 import { useKeepNewThreadDrafts } from "./drafts"
+import { noteOpened } from "./visit"
 import type { Routes, Screen } from "./navigation"
 
 const Stack = createNativeStackNavigator<Routes>()
@@ -68,9 +70,14 @@ const disconnected = { origin: "", workspace: { id: "", name: "Worktable" } }
 function Web({ route }: Screen<"Web">) {
   const { origin } = useSession()
   const cache = useQueryClient()
+  useEffect(() => noteOpened(route.params.path), [route.params.path])
   useEffect(
-    () => () => refresh(cache, "home", "pending", ...threadLists),
-    [cache]
+    () => () => {
+      const space = /^\/spaces\/([\w-]+)/.exec(route.params.path)?.[1]
+      refreshWork(cache, space)
+      refresh(cache, "pending", ...threadLists)
+    },
+    [cache, route.params.path]
   )
   return (
     <WorktableView
@@ -229,10 +236,8 @@ function Phone() {
     return (
       <View style={[s.fill, s.center, { backgroundColor: c.paper }]}>
         <Brand />
-        <Text style={[s.title, { fontSize: 20, lineHeight: 28, color: c.ink }]}>
-          Can’t reach Worktable
-        </Text>
-        <Text style={[s.detail, { color: c.muted }]}>
+        <Text style={[s.place, { color: c.ink }]}>Can’t reach Worktable</Text>
+        <Text style={[s.body, { color: c.muted }]}>
           {new URL(initial).host}
         </Text>
         <Action
@@ -281,18 +286,16 @@ function Phone() {
           >
             <View style={[s.row, { marginBottom: 6 }]}>
               <Brand />
-              <Text style={[s.title, { color: c.ink, fontSize: 19 }]}>
-                Worktable
-              </Text>
+              <Text style={[s.title, { color: c.ink }]}>Worktable</Text>
             </View>
             <Text
               accessibilityRole="header"
-              style={[s.heading, { color: c.ink }]}
+              style={[s.display, { color: c.ink }]}
             >
               {login ? "Welcome back" : "Open your Worktable"}
             </Text>
             {login ? (
-              <Text style={[s.detail, { color: c.muted }]}>
+              <Text style={[s.body, { color: c.muted }]}>
                 {new URL(login).host}
               </Text>
             ) : null}
@@ -332,7 +335,7 @@ function Phone() {
             {!!problem && (
               <Text
                 accessibilityRole="alert"
-                style={[s.detail, { color: c.warning }]}
+                style={[s.body, { color: c.warning }]}
               >
                 {problem}
               </Text>
@@ -420,8 +423,6 @@ function Phone() {
           />
           <Stack.Screen name="Notes" component={NotesScreen} />
           <Stack.Screen name="Space" component={Space} />
-          <Stack.Screen name="SpaceThreads" component={SpaceThreads} />
-          <Stack.Screen name="Records" component={Records} />
           <Stack.Screen
             name="Capture"
             component={NoteScreen}

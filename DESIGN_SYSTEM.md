@@ -4,6 +4,7 @@
 Neutral structure, paper for content, real tools for primary action.
 This file records the durable usage rules. Exact values and generated adapters
 come from the canonical theme configuration below.
+The phone app follows them natively, as [`apps/mobile/DESIGN.md`](apps/mobile/DESIGN.md) says.
 
 ## Theme source
 

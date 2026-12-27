@@ -106,7 +106,8 @@ export function spaceFiles(
   for (const [path, { count, newest }] of facts) {
     if (path.includes("/")) continue
     const place = places.get(path)
-    const last = place?.runs[0]?.docs[0]
+    // The phone app can be talking to a server that doesn't send these yet.
+    const last = place?.runs?.[0]?.docs[0]
     const editor = editorOf(feed?.editors, newest.path)
     files.push({
       path,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import type { ActivityActor } from "@worktable/types"
+import { visitAt, type Visit } from "./latest-docs"
 import { useIsSelf, useWorkspace } from "./queries"
 import { useRecentOpens } from "./recent-opens"
 
@@ -9,27 +10,6 @@ import { useRecentOpens } from "./recent-opens"
 // marks never pile up into something to clear.
 
 const VISIT_KEY = "worktable-home-visit"
-/** Being away longer than this starts a new visit. */
-const AWAY_MS = 30 * 60_000
-/** Before a first visit is on record, a day's work counts as new. */
-const FIRST_MS = 24 * 60 * 60_000
-
-interface Visit {
-  /** Work after this is new. */
-  since: number
-  /** When the reader was last on Home. */
-  seen: number
-}
-
-/** The visit under way at `now`, given the last one on record. */
-export function visitAt(now: number, last: Visit | null): Visit {
-  if (!last) return { since: now - FIRST_MS, seen: now }
-  return {
-    since: now - last.seen > AWAY_MS ? last.seen : last.since,
-    seen: now,
-  }
-}
-
 function readVisit(): Visit | null {
   try {
     const value = JSON.parse(

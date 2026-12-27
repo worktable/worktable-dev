@@ -2,6 +2,7 @@ import { Platform } from "react-native"
 import { NativeModule, requireNativeModule } from "expo"
 import { Directory, File, Paths } from "expo-file-system"
 import { randomUUID } from "expo-crypto"
+import { forgetVisits } from "./visit.ts"
 import { isNoteId, originFor, parseNote, type Note } from "./model.ts"
 
 export interface DeviceChange {
@@ -179,6 +180,7 @@ export async function forget() {
     if (folder.exists) folder.delete()
   if (known.exists) known.delete()
   if (connection.exists) connection.delete()
+  forgetVisits()
 }
 
 export function photoUri(id: string) {

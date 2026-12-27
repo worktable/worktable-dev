@@ -1,70 +1,96 @@
-import { StyleSheet, Text, View } from "react-native"
-import type { ReactNode } from "react"
-import { Action, Empty, layout as s, useColors } from "./ui"
+import { useEffect, useState, type ReactNode } from "react"
+import { Animated, Text, View } from "react-native"
+import CircleAlert from "lucide-react-native/icons/circle-alert"
+import { useStill } from "./motion"
+import { Empty, layout as s, useColors } from "./ui"
 
 /** A list that is as tall as its screen, so a short one still pulls down. */
-export const listStyle = { flexGrow: 1, paddingBottom: 28 }
+export const listStyle = { flexGrow: 1, paddingBottom: 32 }
 
-export function Failure({ retry }: { retry: () => void }) {
+export function Failure({
+  title = "Couldn’t load this",
+  retry,
+}: {
+  title?: string
+  retry: () => void
+}) {
   return (
-    <View style={s.center}>
-      <Empty title="Couldn’t load this" />
-      <Action label="Try Again" onPress={retry} />
-    </View>
+    <Empty
+      title={title}
+      icon={CircleAlert}
+      action={{ label: "Try Again", onPress: retry }}
+    />
   )
 }
-/** A place for rows that are still being read. */
+
+/** Fades in and out while what goes here is still being read. */
+function Pulse({ children }: { children: ReactNode }) {
+  const still = useStill()
+  const [glow] = useState(() => new Animated.Value(1))
+  useEffect(() => {
+    if (still) return
+    const step = (toValue: number) =>
+      Animated.timing(glow, { toValue, duration: 900, useNativeDriver: true })
+    const loop = Animated.loop(Animated.sequence([step(0.5), step(1)]))
+    loop.start()
+    return () => loop.stop()
+  }, [glow, still])
+  return (
+    <Animated.View accessibilityLabel="Loading" style={{ opacity: glow }}>
+      {children}
+    </Animated.View>
+  )
+}
+
+/** The shape of rows that are still being read. */
 export function Busy({ round = false }: { round?: boolean }) {
   const c = useColors()
-  const bar = (width: `${number}%`, height: number) => (
-    <View style={{ width, height, backgroundColor: c.edge, borderRadius: 5 }} />
-  )
+  const size = round ? 36 : 22
   return (
-    <View accessibilityLabel="Loading" style={[s.inset, { opacity: 0.6 }]}>
-      {([80, 60, 72, 54] as const).map((width) => (
-        <View key={width} style={[s.row, { height: 72, gap: 12 }]}>
+    <Pulse>
+      {([64, 46, 58, 38, 52] as const).map((width) => (
+        <View key={width} style={[s.item, { minHeight: round ? 72 : 52 }]}>
           <View
-            style={[
-              s.symbol,
-              { backgroundColor: c.edge },
-              round && { width: 40, height: 40, borderRadius: 20 },
-            ]}
+            style={{
+              width: size,
+              height: size,
+              borderRadius: round ? 18 : 6,
+              backgroundColor: c.press,
+            }}
           />
-          <View style={[s.fill, { gap: 9 }]}>
-            {bar(`${width}%`, 13)}
-            {bar("48%", 10)}
+          <View style={[s.fill, { gap: 8 }]}>
+            <View
+              style={{
+                width: `${width}%`,
+                height: 13,
+                borderRadius: 6,
+                backgroundColor: c.press,
+              }}
+            />
+            {round && (
+              <View
+                style={{
+                  width: "72%",
+                  height: 11,
+                  borderRadius: 6,
+                  backgroundColor: c.press,
+                }}
+              />
+            )}
           </View>
         </View>
       ))}
-    </View>
+    </Pulse>
   )
 }
-/** The line under a row's content, which starts where its text does. */
-export function RowBody({ children }: { children: ReactNode }) {
-  const c = useColors()
-  return (
-    <View
-      style={[
-        s.fill,
-        {
-          gap: 4,
-          paddingVertical: 12,
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderColor: c.line,
-        },
-      ]}
-    >
-      {children}
-    </View>
-  )
-}
+
 /** Something to say above a list, such as why it may be out of date. */
 export function Notice({ children }: { children: string }) {
   const c = useColors()
   return (
     <Text
       accessibilityRole="alert"
-      style={[s.inset, s.caption, { color: c.muted, paddingVertical: 8 }]}
+      style={[s.inset, s.detail, { color: c.muted, paddingVertical: 8 }]}
     >
       {children}
     </Text>

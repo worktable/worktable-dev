@@ -4,13 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
-import type {
-  HomeFeed,
-  HomePin,
-  HomePinRef,
-  HomeRun,
-  HomeRunDoc,
-} from "@worktable/types"
+import type { HomeFeed, HomePin, HomePinRef } from "@worktable/types"
 import { fetchJSON } from "./http.ts"
 import { pollUnlessLive } from "./space-observation.ts"
 
@@ -109,14 +103,4 @@ export function useHomePins() {
     unpin: (ref: HomePinRef) =>
       save((pins) => pins.filter((pin) => !samePin(pin, ref))),
   }
-}
-
-/**
- * What a sitting is known by: its newest doc, before any picture it
- * uploaded along the way.
- */
-export function leadDoc(run: Pick<HomeRun, "docs">): HomeRunDoc | undefined {
-  return (
-    run.docs.find((doc) => doc.formatId !== "worktable.file") ?? run.docs[0]
-  )
 }

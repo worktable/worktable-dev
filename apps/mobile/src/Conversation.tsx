@@ -28,6 +28,7 @@ import ArrowDown from "lucide-react-native/icons/arrow-down"
 import AtSign from "lucide-react-native/icons/at-sign"
 import Copy from "lucide-react-native/icons/copy"
 import More from "lucide-react-native/icons/ellipsis"
+import MessagesSquare from "lucide-react-native/icons/messages-square"
 import Pencil from "lucide-react-native/icons/pencil"
 import Quote from "lucide-react-native/icons/quote"
 import Reply from "lucide-react-native/icons/reply"
@@ -71,6 +72,7 @@ import {
 } from "./session"
 import { preview, threadPath } from "./model"
 import { request } from "./device"
+import { Failure } from "./states"
 import {
   Action,
   Avatar,
@@ -81,6 +83,7 @@ import {
   Top,
   layout as s,
   useColors,
+  RowLink,
 } from "./ui"
 import {
   clock,
@@ -150,11 +153,11 @@ function Comment({
           ]}
         >
           <QuoteSource name={name} />
-          <Text numberOfLines={2} style={[s.caption, { color: c.reading }]}>
+          <Text numberOfLines={2} style={[s.detail, { color: c.reading }]}>
             {quote}
           </Text>
         </View>
-        <Action compact icon={X} label="Cancel comment" onPress={close} />
+        <Action compact icon={X} label="Cancel Comment" onPress={close} />
       </View>
       <View style={s.row}>
         <TextInput
@@ -167,7 +170,7 @@ function Comment({
           accessibilityLabel="Comment"
           style={[
             s.fill,
-            s.detail,
+            s.body,
             {
               color: c.ink,
               paddingHorizontal: 8,
@@ -194,7 +197,7 @@ function SelectText({ text, close }: { text: string; close: () => void }) {
         <Text
           selectable
           selectionColor={c.focus + "55"}
-          style={[s.detail, { fontSize: 16, lineHeight: 25, color: c.reading }]}
+          style={[s.label, { lineHeight: 25, color: c.reading }]}
         >
           {text}
         </Text>
@@ -289,6 +292,8 @@ export function ConversationView({
   const [paging, setPaging] = useState(false)
   const [target, select] = useState(t.target)
   const [handled, mark] = useState<string>()
+  /** The target the newest messages were read again for. */
+  const newest = useRef<string>(undefined)
   const [intent, act] = useState<
     | { reply: NonNullable<Draft["reply"]>; answer?: string }
     | { comment: Draft["comments"][number] }
@@ -461,8 +466,13 @@ export function ConversationView({
       }, 100)
       return () => clearTimeout(timer)
     }
-    if (read.hasOlder && !paging) void earlier()
-  }, [index, target, read, handled, paging])
+    // A notification can be about a message this phone hasn't read yet. Only
+    // what isn't among the newest is further back.
+    if (newest.current !== target) {
+      newest.current = target
+      void q.refetch({ cancelRefetch: false })
+    } else if (read.hasOlder && !paging && !q.isFetching) void earlier()
+  }, [index, target, read, handled, paging, q.isFetching])
   useEffect(() => {
     if (!handled) return
     const timer = setTimeout(() => select(undefined), 2600)
@@ -670,16 +680,14 @@ export function ConversationView({
     return (
       <>
         {heading}
-        <View style={s.center}>
-          <Empty
-            title={
-              gone ? "This thread isn’t available" : "Can’t open this thread"
-            }
+        {gone ? (
+          <Empty icon={MessagesSquare} title="This thread isn’t available" />
+        ) : (
+          <Failure
+            title="Couldn’t open this thread"
+            retry={() => void q.refetch()}
           />
-          {!gone && (
-            <Action label="Try Again" onPress={() => void q.refetch()} />
-          )}
-        </View>
+        )}
       </>
     )
 
@@ -886,7 +894,7 @@ export function ConversationView({
                   borderRadius: 22,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: pressed ? c.field : c.raised,
+                  backgroundColor: pressed ? c.press : c.raised,
                   borderWidth: 1,
                   borderColor: c.edge,
                   elevation: 3,
@@ -957,7 +965,7 @@ export function ConversationView({
       {menu?.kind === "failure" && (
         <Sheet title="Didn’t finish" close={() => setMenu(undefined)}>
           <Text
-            style={[s.detail, s.inset, { color: c.reading, marginBottom: 8 }]}
+            style={[s.body, s.inset, { color: c.reading, marginBottom: 8 }]}
           >
             {menu.activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"
               ? "No reply received. Check the agent before trying again."
@@ -991,7 +999,7 @@ export function ConversationView({
         >
           {!!unsent.error && (
             <Text
-              style={[s.detail, s.inset, { color: c.muted, marginBottom: 6 }]}
+              style={[s.body, s.inset, { color: c.muted, marginBottom: 6 }]}
             >
               {unsent.error}
             </Text>
@@ -1039,22 +1047,18 @@ export function ConversationView({
               (i) => i.status === "active" && i.default
             ),
           ].map((identity) => (
-            <Pressable
+            <RowLink
               key={identity.id}
-              accessibilityRole="button"
+              title={identity.name}
+              leading={
+                <Avatar
+                  name={identity.name}
+                  id={identity.memberId}
+                  {...look(identity.memberId)}
+                />
+              }
               onPress={() => void assign(menu.message, identity.id)}
-              style={s.item}
-            >
-              <Avatar
-                size={32}
-                name={identity.name}
-                id={identity.memberId}
-                {...look(identity.memberId)}
-              />
-              <Text style={[s.label, { color: c.ink, fontSize: 16 }]}>
-                {identity.name}
-              </Text>
-            </Pressable>
+            />
           ))}
           <Choice
             icon={X}
@@ -1090,7 +1094,11 @@ export function ConversationView({
                   key={emoji}
                   accessibilityRole="button"
                   accessibilityState={{ selected: own }}
-                  style={[s.button, own && { backgroundColor: c.focus + "1c" }]}
+                  style={[
+                    s.target,
+                    { borderRadius: 22 },
+                    own && { backgroundColor: c.focus + "1c" },
+                  ]}
                   onPress={() => void react(chosen, emoji)}
                 >
                   <Text style={{ fontSize: 24 }}>{emoji}</Text>

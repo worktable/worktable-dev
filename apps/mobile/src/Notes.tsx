@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { AppState, FlatList, Text, TextInput } from "react-native"
+import { AppState, FlatList, Text } from "react-native"
 import { useQuery } from "@tanstack/react-query"
 import SquarePen from "lucide-react-native/icons/square-pen"
 import StickyNote from "lucide-react-native/icons/sticky-note"
@@ -8,7 +8,15 @@ import { loadNotes } from "./device"
 import type { Nav, Screen } from "./navigation"
 import { usePull } from "./session"
 import { Busy, Failure, listStyle } from "./states"
-import { Action, Empty, Top, layout as s, useColors } from "./ui"
+import {
+  Action,
+  Empty,
+  Find,
+  IconDivider,
+  layout as s,
+  Top,
+  useColors,
+} from "./ui"
 
 /** Notes that never leave this phone. */
 export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
@@ -36,33 +44,17 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
       {...pull}
       contentContainerStyle={listStyle}
       keyboardShouldPersistTaps="handled"
+      ItemSeparatorComponent={IconDivider}
       ListHeaderComponent={
         <>
           {!!q.data?.damaged && (
-            <Text style={[s.detail, s.inset, { color: c.warning }]}>
+            <Text style={[s.body, s.inset, { color: c.warning }]}>
               Some notes couldn’t be opened. Their files are still on this
               phone.
             </Text>
           )}
           {((q.data?.items.length ?? 0) >= 8 || !!filter) && (
-            <TextInput
-              value={filter}
-              onChangeText={set}
-              selectionColor={c.focus}
-              placeholder="Search notes"
-              accessibilityLabel="Search notes"
-              placeholderTextColor={c.muted}
-              style={[
-                s.field,
-                {
-                  backgroundColor: c.field,
-                  color: c.ink,
-                  borderWidth: 0,
-                  margin: 18,
-                  marginBottom: 4,
-                },
-              ]}
-            />
+            <Find label="Find in Private Notes" value={filter} onChange={set} />
           )}
         </>
       }
@@ -72,7 +64,7 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
         ) : (
           <Empty
             icon={StickyNote}
-            title={filter ? "No matching notes" : "No notes yet"}
+            title={filter ? "Nothing found" : "No notes yet"}
             body={
               filter
                 ? undefined
@@ -91,6 +83,7 @@ export function NotesScreen({ navigation: nav }: Screen<"Notes">) {
   return (
     <>
       <Top
+        place
         title="Private Notes"
         sub="On this phone"
         back={() => nav.goBack()}

@@ -2,9 +2,9 @@
 
 The Worktable app for Android, with an iOS project beside it. It connects to
 one Worktable over HTTPS with the owner's password. Inbox, Threads, Spaces,
-Search and creating things are native. Docs, HTML Docs, Records, Files,
-Activity, Library and Settings are the web app's own pages, shown without
-their header or sidebar.
+Search and creating things are native, and so are Home and each Space's own
+pages. Docs, HTML Docs, Records, Files, Activity, Library and Settings are the
+web app's own pages, shown without their header or sidebar.
 
 It is still a trial, with its own app ID (`dev.worktable.mobile.trial`).
 Sending a message can wake a real agent, so test on a disposable Worktable.
@@ -40,6 +40,8 @@ Without `-PworktableTrial=true` the release build is unsigned. Keep signing
 keys outside the checkout.
 
 ## How it fits together
+
+Read [DESIGN.md](DESIGN.md) before changing a screen.
 
 - **Requests.** `modules/worktable-device` makes every API request natively,
   from a fixed list of routes, and never gives JavaScript the session cookie.

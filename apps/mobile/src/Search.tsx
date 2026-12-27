@@ -1,29 +1,31 @@
 import { useMemo, useRef, useState, type ComponentRef } from "react"
 import { FlatList, TextInput, View } from "react-native"
 import { useQueryClient } from "@tanstack/react-query"
+import type { HomeFeed } from "../../../packages/types/src/activity"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
 import Database from "lucide-react-native/icons/database"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import SearchIcon from "lucide-react-native/icons/search"
 import X from "lucide-react-native/icons/x"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
-import { documentPath, homeRuns, preview, type Row } from "./model"
+import { documentPath, preview, type Row } from "./model"
 import type { Screen } from "./navigation"
 import { useSearch, type Hit } from "./search"
-import { threadList, useSpaces } from "./session"
+import { homeFeed, spaceFeed, threadList, useSpaces } from "./session"
 import { Busy, Failure, listStyle } from "./states"
 import { target, ThreadLink } from "./Threads"
 import {
   Action,
   docIcon,
   Empty,
-  Entry,
+  IconDivider,
   RowLink,
   SectionTitle,
   SpaceIcon,
   layout as s,
   useColors,
 } from "./ui"
+import { docRow, openDoc } from "./work"
 
 type Result = { space: Row; hit?: undefined } | { hit: Hit; space?: undefined }
 
@@ -54,19 +56,20 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
     )
     .slice(0, 4)
   const recent = useMemo(() => {
-    const places = cache.getQueryData(["spaces"])
-    const home = cache.getQueryData(["home"])
-    if (!places || !home) return []
-    const seen = new Set<string>()
-    return homeRuns(places, home)
-      .flatMap((run) => run.docs)
-      .filter((row) => {
-        if (seen.has(row.path) || (space && row.spaceId !== space)) return false
-        seen.add(row.path)
-        return true
-      })
-      .slice(0, 6)
-  }, [cache, space])
+    const home = cache.getQueryData<HomeFeed>([
+      space ? spaceFeed(space) : homeFeed,
+    ])
+    const found = new Map<string, Row>()
+    for (const run of home?.runs ?? []) {
+      const place = spaceRows.find((row) => row.spaceId === run.spaceId)
+      if (!place) continue
+      for (const doc of run.docs) {
+        const row = docRow(run.spaceId, doc, place.title)
+        if (!found.has(row.path)) found.set(row.path, row)
+      }
+    }
+    return [...found.values()].slice(0, 6)
+  }, [cache, space, spaceRows])
   const text = query.trim()
   const marked = [query, ...(q.data?.corrected ?? [])].join(" ")
   const results = useMemo<Result[]>(() => {
@@ -111,7 +114,9 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
   }
   return (
     <>
-      <View style={[s.bar, { paddingLeft: 4 }]}>
+      <View
+        style={[s.bar, { gap: 6, paddingHorizontal: 4, borderColor: c.line }]}
+      >
         <Action
           compact
           icon={ChevronLeft}
@@ -132,7 +137,12 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
           style={[
             s.fill,
             s.field,
-            { borderWidth: 0, backgroundColor: c.field, color: c.ink },
+            {
+              borderWidth: 0,
+              paddingHorizontal: 0,
+              backgroundColor: "transparent",
+              color: c.ink,
+            },
           ]}
         />
         {!!query && (
@@ -152,6 +162,7 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
           <FlatList
             data={threads ? [] : recent}
             keyExtractor={(row) => row.path}
+            ItemSeparatorComponent={IconDivider}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={listStyle}
             ListHeaderComponent={
@@ -175,10 +186,12 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
               </>
             }
             renderItem={({ item }) => (
-              <Entry
-                row={item}
-                space={spaceRows.find((p) => p.spaceId === item.spaceId)}
-                open={(path) => nav.push("Web", { path, title: item.title })}
+              <RowLink
+                title={item.title}
+                detail={space ? undefined : item.detail}
+                icon={docIcon(item.format, item.pathInSpace)}
+                at={item.at}
+                onPress={() => openDoc(nav, item)}
               />
             )}
           />
@@ -198,7 +211,7 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
               <Failure retry={() => void q.refetch()} />
             ) : (
               <Empty
-                title={q.data?.indexing ? "Still indexing" : "No matches"}
+                title={q.data?.indexing ? "Still indexing" : "Nothing found"}
                 icon={SearchIcon}
               />
             )
@@ -226,7 +239,6 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
               <RowLink
                 title={hit.title}
                 highlight={marked}
-                trailing={false}
                 detail={[
                   place?.title,
                   hit.author,
@@ -239,7 +251,7 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
                     ? MessagesSquare
                     : hit.type === "record"
                       ? Database
-                      : docIcon(undefined, hit.path)
+                      : docIcon(hit.format?.id, hit.path)
                 }
                 onPress={() => openHit(hit)}
               />

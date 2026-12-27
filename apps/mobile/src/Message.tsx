@@ -74,13 +74,7 @@ export function Day({ label, first }: { label: string; first?: boolean }) {
     </View>
   )
 }
-const small = {
-  fontFamily: font.book,
-  fontSize: 12,
-  lineHeight: 16,
-  letterSpacing: 0.24,
-  includeFontPadding: false,
-} as const
+const small = s.small
 /** The space above a message: close to one sent with it, apart from others. */
 const gap = (grouped: boolean, first: boolean) => (first ? 0 : grouped ? 4 : 16)
 
@@ -365,7 +359,7 @@ export const MessageRow = memo(function MessageRow({
                 <Text
                   numberOfLines={1}
                   style={[
-                    s.label,
+                    s.body,
                     { lineHeight: 28, color: c.ink, flexShrink: 1 },
                   ]}
                 >
@@ -392,9 +386,7 @@ export const MessageRow = memo(function MessageRow({
                     paddingLeft: 10,
                   }}
                 >
-                  <Text
-                    style={[s.caption, { color: c.focus, marginBottom: 4 }]}
-                  >
+                  <Text style={[s.detail, { color: c.focus, marginBottom: 4 }]}>
                     Select a passage
                   </Text>
                   <Passage
@@ -590,14 +582,9 @@ export const OutgoingRow = memo(function OutgoingRow({
             style={[s.row, { gap: 5, marginTop: 4 }]}
           >
             {failed && <CircleAlert size={14} color={c.warning} />}
-            <Text
-              style={[
-                s.caption,
-                { fontSize: 12, color: failed ? c.warning : c.muted },
-              ]}
-            >
+            <Text style={[s.small, { color: failed ? c.warning : c.muted }]}>
               {failed
-                ? "Not sent"
+                ? "Not Sent"
                 : offline
                   ? "Waiting for connection"
                   : "Sending…"}

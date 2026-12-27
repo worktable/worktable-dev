@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { Alert } from "./alert"
-import Clock from "lucide-react-native/icons/clock"
+import Clock from "lucide-react-native/icons/clock-3"
 import Pencil from "lucide-react-native/icons/pencil"
 import Send from "lucide-react-native/icons/send"
 import Trash from "lucide-react-native/icons/trash-2"
@@ -58,22 +58,22 @@ export function Queued({
           accessibilityRole="button"
           onPress={() => select(item.key)}
           disabled={item.state === "sending"}
-          style={[s.row, { minHeight: 42, paddingHorizontal: 8 }]}
+          style={[s.row, { minHeight: 44, paddingHorizontal: 8 }]}
         >
           <Clock
             color={item.state === "failed" ? c.warning : c.muted}
             size={16}
           />
-          <Text numberOfLines={1} style={[s.caption, s.fill, { color: c.ink }]}>
+          <Text numberOfLines={1} style={[s.detail, s.fill, { color: c.ink }]}>
             {summary(item)}
           </Text>
           <Text
             style={[
-              s.caption,
+              s.detail,
               { color: item.state === "failed" ? c.warning : c.muted },
             ]}
           >
-            {item.state === "failed" ? "Not sent" : "After reply"}
+            {item.state === "failed" ? "Not Sent" : "After Reply"}
           </Text>
         </Pressable>
       ))}
@@ -81,7 +81,7 @@ export function Queued({
         <Sheet title={summary(job)} close={() => select(undefined)}>
           {!!job.error && (
             <Text
-              style={[s.detail, s.inset, { color: c.muted, marginBottom: 6 }]}
+              style={[s.body, s.inset, { color: c.muted, marginBottom: 6 }]}
             >
               {job.error}
             </Text>

@@ -1,19 +1,14 @@
 import { Link } from "@tanstack/react-router"
 import { ArrowRight } from "lucide-react"
 import { useRef, useState } from "react"
-import type {
-  ActivityActor,
-  HomePlace,
-  HomeRun,
-  HomeRunDoc,
-} from "@worktable/types"
+import type { ActivityActor, HomePlace, HomeRun } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { MoreButton, Reveal, Tracker } from "@/components/home/home-cards"
 import { ActorAvatar, NewDot, When } from "@/components/home/home-latest"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import type { SpaceView } from "@/lib/api"
-import { leadDoc } from "@/lib/home"
 import { useIsNew } from "@/lib/home-visit"
+import { groupDocs, type GroupDoc } from "@/lib/latest-docs"
 import { showTopOf } from "@worktable/ui/lib/motion"
 import { useActorName } from "@/lib/queries"
 
@@ -23,42 +18,6 @@ const GROUP_DOCS = 3
 const ALONE_DOCS = 8
 /** Docs More adds; the Space has the rest. */
 const MORE_DOCS = 8
-
-/** A doc, and whose change to it is the newest. */
-interface GroupDoc {
-  doc: HomeRunDoc
-  actor: ActivityActor
-}
-
-/**
- * A Space's newest docs, each once: first what each sitting was mostly
- * about, then everything else those sittings touched, newest first.
- */
-function groupDocs(
-  runs: HomeRun[],
-  limit: number
-): { shown: GroupDoc[]; rest: GroupDoc[]; uncounted: number } {
-  const shown: GroupDoc[] = []
-  const rest: GroupDoc[] = []
-  const seen = new Set<string>()
-  let uncounted = 0
-  for (const run of runs) {
-    const docs = run.docs.filter((doc) => !seen.has(doc.path))
-    uncounted += run.more
-    const lead = shown.length < limit ? leadDoc({ docs }) : undefined
-    for (const doc of docs) {
-      seen.add(doc.path)
-      ;(doc === lead ? shown : rest).push({ doc, actor: run.actor })
-    }
-  }
-  const newest = (a: GroupDoc, b: GroupDoc) =>
-    Date.parse(b.doc.at) - Date.parse(a.doc.at)
-  rest.sort(newest)
-  // One sitting alone still fills its place.
-  while (shown.length < limit && rest.length > 0) shown.push(rest.shift()!)
-  shown.sort(newest)
-  return { shown, rest, uncounted }
-}
 
 function DocRow({
   spaceId,

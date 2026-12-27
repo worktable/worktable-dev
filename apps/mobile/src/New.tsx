@@ -1,7 +1,6 @@
 import { useState } from "react"
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native"
+import { FlatList, StyleSheet, Text, View } from "react-native"
 import { SpaceChoices } from "./Spaces"
-import Check from "lucide-react-native/icons/check"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import UserRoundX from "lucide-react-native/icons/user-round-x"
@@ -14,6 +13,9 @@ import {
   Avatar,
   WorktableTile,
   Empty,
+  FaceDivider,
+  Option,
+  PressRow,
   RowLink,
   SectionTitle,
   Sheet,
@@ -45,8 +47,7 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
   return (
     <>
       <Top title="New Thread" back={() => nav.goBack()} />
-      <Pressable
-        accessibilityRole="button"
+      <PressRow
         accessibilityLabel={"Change location, " + title}
         onPress={() => setChoose(true)}
         style={s.item}
@@ -57,14 +58,13 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
         ) : (
           <WorktableTile size={36} />
         )}
-        <Text style={[s.fill, s.title, { color: c.ink }]} numberOfLines={1}>
+        <Text style={[s.fill, s.label, { color: c.ink }]} numberOfLines={1}>
           {title}
         </Text>
         <ChevronDown size={18} color={c.muted} />
-      </Pressable>
+      </PressRow>
       {participant !== undefined && (
-        <Pressable
-          accessibilityRole="button"
+        <PressRow
           accessibilityLabel={
             "Change recipient, " + (participant?.name ?? "No One")
           }
@@ -79,22 +79,22 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
             <Avatar
               name={participant.name}
               id={participant.id}
-              size={34}
               platform={participant.platform}
               icon={participant.icon}
             />
           )}
-          <Text style={[s.fill, s.title, { color: c.ink }]} numberOfLines={1}>
+          <Text style={[s.fill, s.label, { color: c.ink }]} numberOfLines={1}>
             {participant?.name ?? "No One"}
           </Text>
           <X size={18} color={c.muted} />
-        </Pressable>
+        </PressRow>
       )}
       {participant !== undefined ? (
         <View style={s.fill} />
       ) : (
         <FlatList
           data={people.data?.participants}
+          ItemSeparatorComponent={FaceDivider}
           ListHeaderComponent={<SectionTitle title="To" />}
           ListEmptyComponent={
             people.isPending ? (
@@ -111,22 +111,25 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
           }
           ListFooterComponent={
             people.data ? (
-              <RowLink
-                title="No One"
-                leading={
-                  <View
-                    style={{
-                      width: 40,
-                      height: 40,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <UserRoundX size={21} color={c.muted} strokeWidth={1.7} />
-                  </View>
-                }
-                onPress={() => pick(null)}
-              />
+              <>
+                {!!people.data.participants.length && <FaceDivider />}
+                <RowLink
+                  title="No One"
+                  leading={
+                    <View
+                      style={{
+                        width: 36,
+                        height: 36,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <UserRoundX size={21} color={c.muted} strokeWidth={1.7} />
+                    </View>
+                  }
+                  onPress={() => pick(null)}
+                />
+              </>
             ) : undefined
           }
           renderItem={({ item }) => (
@@ -165,10 +168,10 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
       )}
       {choose && (
         <Sheet title="Start In" close={() => setChoose(false)}>
-          <RowLink
-            title={workspace.name}
+          <Option
+            label={workspace.name}
             leading={<WorktableTile size={36} />}
-            trailing={!space && <Check size={18} color={c.focus} />}
+            on={!space}
             onPress={() => move(undefined)}
           />
           <SpaceChoices chosen={space} pick={(row) => move(row.spaceId)} />

@@ -355,7 +355,7 @@ export function Composer({
           : undefined
       }
       onPress={() => send()}
-      style={({ pressed }) => [s.button, { opacity: pressed ? 0.65 : 1 }]}
+      style={({ pressed }) => [s.target, { opacity: pressed ? 0.65 : 1 }]}
     >
       <View
         style={{
@@ -364,7 +364,7 @@ export function Composer({
           borderRadius: 19,
           justifyContent: "center",
           alignItems: "center",
-          backgroundColor: c.key,
+          backgroundColor: c.key.face,
           opacity: ready ? 1 : 0.5,
         }}
       >
@@ -391,10 +391,8 @@ export function Composer({
           <RowLink
             key={entry.id}
             title={entry.name}
-            trailing={false}
             leading={
               <Avatar
-                size={32}
                 name={entry.name}
                 id={entry.memberId}
                 platform={person?.platform}
@@ -415,7 +413,7 @@ export function Composer({
       {!!error && (
         <Text
           accessibilityRole="alert"
-          style={[s.caption, { padding: 8, color: c.warning }]}
+          style={[s.detail, { padding: 8, color: c.warning }]}
         >
           {error}
         </Text>
@@ -437,14 +435,14 @@ export function Composer({
             {draft.ask && (
               <View style={[s.row, { paddingLeft: 12 }]}>
                 <AtSign size={17} color={c.focus} />
-                <Text style={[s.fill, s.detail, { color: c.focus }]}>
+                <Text style={[s.fill, s.body, { color: c.focus }]}>
                   {asked
                     ? "Ask " + asked.name + " to reply"
                     : "Recipient unavailable"}
                 </Text>
                 <Action
                   compact
-                  label="Clear recipient"
+                  label="Clear Recipient"
                   icon={X}
                   onPress={() =>
                     store.change({ ask: undefined, mention: undefined })
@@ -457,13 +455,13 @@ export function Composer({
                 <Reply size={17} color={c.focus} />
                 <Text
                   numberOfLines={1}
-                  style={[s.caption, s.fill, { color: c.muted }]}
+                  style={[s.detail, s.fill, { color: c.muted }]}
                 >
                   {draft.reply.name} · {draft.reply.body}
                 </Text>
                 <Action
                   icon={X}
-                  label="Cancel reply"
+                  label="Cancel Reply"
                   compact
                   onPress={() => store.change({ reply: undefined })}
                 />
@@ -474,11 +472,11 @@ export function Composer({
                 <View style={s.fill}>
                   <Text
                     numberOfLines={1}
-                    style={[s.caption, { color: c.focus }]}
+                    style={[s.detail, { color: c.focus }]}
                   >
                     {comment.author} · {comment.quote}
                   </Text>
-                  <Text style={[s.caption, { color: c.ink }]} numberOfLines={1}>
+                  <Text style={[s.detail, { color: c.ink }]} numberOfLines={1}>
                     {comment.text}
                   </Text>
                 </View>
@@ -499,7 +497,7 @@ export function Composer({
                 <FileText size={16} color={c.focus} />
                 <Text
                   numberOfLines={1}
-                  style={[s.fill, s.detail, { color: c.focus }]}
+                  style={[s.fill, s.body, { color: c.focus }]}
                 >
                   {d.title}
                 </Text>
@@ -533,7 +531,7 @@ export function Composer({
                 {f.image ? (
                   <Text
                     onPress={() => preview(f.uri)}
-                    style={[s.fill, s.detail, { color: c.muted }]}
+                    style={[s.fill, s.body, { color: c.muted }]}
                   >
                     Photo
                   </Text>
@@ -574,7 +572,7 @@ export function Composer({
             left: 49,
             right: 49,
             opacity: 0,
-            fontFamily: font.book,
+            fontFamily: font.medium,
             letterSpacing: 0.28,
             includeFontPadding: false,
             fontSize: 16,
@@ -609,7 +607,7 @@ export function Composer({
               s.fill,
               {
                 color: c.ink,
-                fontFamily: font.book,
+                fontFamily: font.medium,
                 letterSpacing: 0.28,
                 includeFontPadding: false,
                 fontSize: 16,
@@ -658,7 +656,6 @@ export function Composer({
               key={entry.id}
               title={entry.name}
               icon={AtSign}
-              trailing={false}
               onPress={() => {
                 store.change({ ask: entry.id, mention: undefined })
                 show(undefined)

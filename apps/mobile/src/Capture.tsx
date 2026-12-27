@@ -16,8 +16,15 @@ import X from "lucide-react-native/icons/x"
 import { launchImageLibraryAsync } from "expo-image-picker"
 import type { Note } from "./model.ts"
 import { photoUri, removeNote, saveNote, updateNote } from "./device"
-import { font } from "./theme"
-import { Photo, Action, Top, layout as s, RowLink, useColors } from "./ui"
+import {
+  Action,
+  layout as s,
+  Photo,
+  radius,
+  RowLink,
+  Top,
+  useColors,
+} from "./ui"
 
 export function NoteLink({ item, open }: { item: Note; open: () => void }) {
   const [title, ...body] = item.body.split("\n")
@@ -27,7 +34,14 @@ export function NoteLink({ item, open }: { item: Note; open: () => void }) {
       detail={body.join(" ").trim()}
       at={item.at}
       icon={StickyNote}
-      photo={item.photo ? photoUri(item.id) : undefined}
+      leading={
+        item.photo ? (
+          <Image
+            source={{ uri: photoUri(item.id) }}
+            style={{ width: 36, height: 36, borderRadius: radius.tile }}
+          />
+        ) : undefined
+      }
       onPress={open}
     />
   )
@@ -156,9 +170,9 @@ export function Capture({
                 accessibilityLabel="Attached photo"
                 resizeMode="contain"
                 style={{
-                  backgroundColor: c.field,
+                  backgroundColor: c.press,
                   height: 230,
-                  borderRadius: 15,
+                  borderRadius: radius.control,
                 }}
                 onError={() => setProblem("Couldn’t display this photo.")}
               />
@@ -195,15 +209,10 @@ export function Capture({
           value={text}
           onChangeText={setText}
           textAlignVertical="top"
-          style={{
-            fontFamily: font.book,
-            fontSize: 17,
-            letterSpacing: 0.3,
-            lineHeight: 27,
-            color: c.ink,
-            minHeight: 164,
-            flexGrow: 1,
-          }}
+          style={[
+            s.label,
+            { lineHeight: 25, color: c.ink, minHeight: 164, flexGrow: 1 },
+          ]}
           accessibilityLabel="Private note"
           placeholder="What’s on your mind?"
           placeholderTextColor={c.muted}
@@ -212,7 +221,7 @@ export function Capture({
       {!!problem && (
         <Text
           accessibilityRole="alert"
-          style={[s.inset, s.detail, { color: c.warning }]}
+          style={[s.inset, s.body, { color: c.warning }]}
         >
           {problem}
         </Text>
@@ -223,7 +232,7 @@ export function Capture({
         </View>
       )}
       {!item && !photo && (
-        <View style={s.bar}>
+        <View style={{ paddingHorizontal: 6, paddingVertical: 4 }}>
           <Action
             label="Add Photo"
             icon={ImagePlus}

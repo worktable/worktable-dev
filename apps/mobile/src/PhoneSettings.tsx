@@ -76,7 +76,7 @@ export function Notifications({ close }: { close: () => void }) {
   const on = status === "on"
   return (
     <Sheet title="Notifications" close={close}>
-      <Text style={[s.detail, s.inset, { color: c.muted, marginBottom: 8 }]}>
+      <Text style={[s.body, s.inset, { color: c.muted, marginBottom: 8 }]}>
         {problem ||
           (on
             ? "On. Names and messages stay hidden on the lock screen."
@@ -150,26 +150,26 @@ export function LinkSettings({ close }: { close: () => void }) {
       ) : (
         <>
           {rows.some(([, on]) => !on) && (
-            <Text style={[s.detail, s.inset, { color: c.muted }]}>
+            <Text style={[s.body, s.inset, { color: c.muted }]}>
               In Android settings, turn on “Open supported links” and add the
               addresses below.
             </Text>
           )}
           {rows.map(([host, on]) => (
-            <View key={host} style={[s.item, s.row, s.inset]}>
+            <View key={host} style={s.item}>
               <Text
                 numberOfLines={1}
                 style={[s.fill, s.label, { color: c.ink }]}
               >
                 {host}
               </Text>
-              <Text style={[s.detail, { color: on ? c.focus : c.muted }]}>
+              <Text style={[s.body, { color: on ? c.focus : c.muted }]}>
                 {on ? "On" : "Off"}
               </Text>
             </View>
           ))}
           {!(direct in hosts) && (
-            <Text style={[s.detail, s.inset, { color: c.muted }]}>
+            <Text style={[s.body, s.inset, { color: c.muted }]}>
               For a link to {direct}, choose Share → Worktable → Open.
             </Text>
           )}

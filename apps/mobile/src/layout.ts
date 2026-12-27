@@ -1,0 +1,101 @@
+import { StyleSheet } from "react-native"
+import { font } from "./theme"
+
+// The app's one scale. DESIGN.md says what each is for. A screen that needs a
+// size that isn't here is usually showing something that has one already.
+
+/** The page's side margin. */
+export const edge = 16
+/** Where a row's text starts, after a picture and after an icon. */
+export const inset = { face: 64, icon: 50, none: edge }
+export const radius = { small: 6, tile: 10, control: 12, card: 16, sheet: 24 }
+
+const sans = { includeFontPadding: false, fontFamily: font.medium }
+
+export const layout = StyleSheet.create({
+  // ── Type ──
+  /** The greeting, and the first words of a screen with nothing else on it. */
+  display: {
+    includeFontPadding: false,
+    fontFamily: font.display,
+    fontSize: 26,
+    lineHeight: 33,
+    letterSpacing: -0.3,
+  },
+  /** The name of a place, in its bar. */
+  place: {
+    includeFontPadding: false,
+    fontFamily: font.display,
+    fontSize: 21,
+    lineHeight: 28,
+    letterSpacing: -0.2,
+  },
+  /** A part of a page. */
+  heading: {
+    includeFontPadding: false,
+    fontFamily: font.strong,
+    fontSize: 17,
+    lineHeight: 24,
+    letterSpacing: 0.1,
+  },
+  /** The name of a thing, in its bar or its sheet. */
+  title: {
+    includeFontPadding: false,
+    fontFamily: font.strong,
+    fontSize: 16,
+    lineHeight: 22,
+    letterSpacing: 0.1,
+  },
+  /** A row's first line, a choice, a field. */
+  label: { ...sans, fontSize: 16, lineHeight: 22, letterSpacing: 0.16 },
+  /** Words to read. */
+  body: { ...sans, fontSize: 15, lineHeight: 22, letterSpacing: 0.24 },
+  /** What stands under a row's first line. */
+  detail: { ...sans, fontSize: 14, lineHeight: 20, letterSpacing: 0.2 },
+  /** Times and counts. */
+  small: { ...sans, fontSize: 12, lineHeight: 16, letterSpacing: 0.2 },
+
+  // ── Layout ──
+  fill: { flex: 1 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10 },
+  inset: { paddingHorizontal: edge },
+  bar: {
+    minHeight: 54,
+    flexDirection: "row",
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  /** A row people tap. */
+  item: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: edge,
+    paddingVertical: 9,
+  },
+  center: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 24,
+  },
+
+  // ── Controls ──
+  /** The least a finger needs. */
+  target: {
+    minHeight: 44,
+    minWidth: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  field: {
+    ...sans,
+    letterSpacing: 0.16,
+    fontSize: 16,
+    paddingHorizontal: 14,
+    minHeight: 48,
+    borderRadius: radius.control,
+    borderWidth: 1,
+  },
+})

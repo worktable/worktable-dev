@@ -8,6 +8,7 @@ export type Hit = {
   recordId?: string
   title: string
   excerpt?: string
+  format?: { id: string }
   messageId?: string
   threadId?: string
   author?: string

@@ -12,7 +12,7 @@ import { COMMENT_HASH_PREFIX } from "@worktable/types/constants"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { ThreadLink } from "@/components/home/activity-feed"
-import { Tip } from "@/components/home/home-cards"
+import { sectionHeading, Tip } from "@/components/home/home-cards"
 import { ActorAvatar } from "@/components/home/home-latest"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
@@ -62,12 +62,12 @@ function PendingRow({
     item.kind === "agentJoinRequest"
       ? item.agentName
       : item.kind === "threadRequest" || item.kind === "deliveryFailed"
-      ? item.threadTitle
-      : item.kind === "visitorCommentsPaused"
-        ? item.linkLabel || "Untitled link"
-        : item.kind === "skillProposal"
-          ? (item.skillTitle ?? item.skillName)
-          : (item.docTitle ?? item.docPath)
+        ? item.threadTitle
+        : item.kind === "visitorCommentsPaused"
+          ? item.linkLabel || "Untitled link"
+          : item.kind === "skillProposal"
+            ? (item.skillTitle ?? item.skillName)
+            : (item.docTitle ?? item.docPath)
   const detail =
     item.kind === "visitorComments"
       ? item.linkLabel || "Untitled link"
@@ -83,18 +83,20 @@ function PendingRow({
     item.kind === "agentJoinRequest"
       ? "asked to add this agent"
       : item.kind === "threadRequest"
-      ? item.guestReviews ? "needs review" : "asked you"
-      : item.kind === "commentRequest"
-        ? "commented"
-        : item.kind === "deliveryFailed"
-          ? item.unconfirmed
-            ? `No reply from ${item.agentName}`
-            : `Not delivered to ${item.agentName}`
-          : item.kind === "visitorCommentsPaused"
-            ? "Comments paused"
-            : item.kind === "skillProposal"
-              ? `${item.agentName} ${PROPOSED[item.change]}`
-              : `${item.count} visitor comment${item.count === 1 ? "" : "s"}`
+        ? item.guestReviews
+          ? "needs review"
+          : "asked you"
+        : item.kind === "commentRequest"
+          ? "commented"
+          : item.kind === "deliveryFailed"
+            ? item.unconfirmed
+              ? `No reply from ${item.agentName}`
+              : `Not delivered to ${item.agentName}`
+            : item.kind === "visitorCommentsPaused"
+              ? "Comments paused"
+              : item.kind === "skillProposal"
+                ? `${item.agentName} ${PROPOSED[item.change]}`
+                : `${item.count} visitor comment${item.count === 1 ? "" : "s"}`
   const Icon =
     item.kind === "deliveryFailed"
       ? CircleAlert
@@ -254,10 +256,7 @@ export function PendingSection({
       className={cn("min-w-0", className)}
     >
       <div className="mb-2.5 flex items-center gap-1.5">
-        <h2
-          id="pending-heading"
-          className="text-sm font-semibold text-foreground"
-        >
+        <h2 id="pending-heading" className={sectionHeading}>
           Pending
         </h2>
         <HelpIcon entry="pending" label="About Pending" />

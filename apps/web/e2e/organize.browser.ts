@@ -228,11 +228,11 @@ test("temporary documents stay aside until kept, and pinned documents lead the S
   await expect(
     recent.getByRole("link", { name: /Product brief/i })
   ).toBeVisible()
-  // The temporary doc waits on the day it archives, where it can be kept.
+  // The temporary doc is in what archives this week, where it can be kept.
   const archiving = page.getByRole("region", { name: "Archiving" })
-  await expect(
-    archiving.getByRole("button", { name: /: 1 archiving$/ })
-  ).toBeVisible()
+  await archiving
+    .getByRole("button", { name: "1 Doc archives this week" })
+    .click()
   await archiving.getByRole("button", { name: "Keep", exact: true }).click()
   await expect(archiving).toHaveCount(0)
   await expect(recent.getByRole("link", { name: "Untitled" })).toBeVisible()

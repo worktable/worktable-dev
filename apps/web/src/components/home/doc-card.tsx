@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router"
-import { ChevronDown, PinOff } from "lucide-react"
+import { PinOff } from "lucide-react"
 import {
   useEffect,
   useRef,
@@ -300,10 +300,12 @@ export function CardByline({
       {actor && <ActorAvatar actor={actor} className="size-4 text-[0.5rem]" />}
       <span className="min-w-0 truncate">
         {named && actor
-          ? `${nameOf(actor)} ${verb} · `
-          : created
-            ? "Created "
-            : "Edited "}
+          ? `${nameOf(actor)} · `
+          : actor
+            ? ""
+            : created
+              ? "Created "
+              : "Edited "}
         {shortWhen(at)}
       </span>
     </span>
@@ -322,9 +324,8 @@ function MoreDocs({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="relative flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1 text-xs text-muted-foreground tabular-nums outline-none before:absolute before:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground">
+      <DropdownMenuTrigger className="relative flex h-6 shrink-0 cursor-pointer items-center rounded-md text-xs text-muted-foreground tabular-nums outline-none before:absolute before:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground">
         {docs.length + uncounted} More
-        <ChevronDown className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -390,7 +391,9 @@ export function DocCard({
   const others = (more?.length ?? 0) + uncounted > 0 && (
     <MoreDocs spaceId={doc.spaceId} docs={more ?? []} uncounted={uncounted} />
   )
-  const preview = !disabled && hasPreview(doc)
+  // A file is its picture or its kind; its name is no headline.
+  const pictured = !disabled && hasPreview(doc)
+  const preview = pictured || doc.formatId === "worktable.file"
   return (
     <PinMenu onUnpin={onUnpin}>
       <div
@@ -412,31 +415,32 @@ export function DocCard({
         {preview ? (
           <>
             <span className="pointer-events-none min-h-0 flex-1">
-              <Preview doc={doc} tint={tint} />
+              {pictured ? (
+                <Preview doc={doc} tint={tint} />
+              ) : (
+                <span
+                  className="flex size-full items-center justify-center rounded-lg"
+                  style={tint}
+                >
+                  <DocumentFormatIcon
+                    formatId={doc.formatId}
+                    name={doc.path}
+                    className="size-5 stroke-[1.6]"
+                  />
+                </span>
+              )}
             </span>
-            {others && (
-              <span className="absolute top-3 right-3 flex rounded-md border border-card-border bg-card pl-1">
-                {others}
-              </span>
-            )}
             <span className="pointer-events-none mt-2.5 line-clamp-2 px-1 text-[0.8125rem] leading-[1.125rem] font-medium text-foreground">
               {doc.title}
             </span>
           </>
         ) : (
           <>
-            <span className="mb-2 flex h-6 items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="flex min-w-0 items-center gap-1.5">
-                {place ?? (
-                  <DocumentFormatIcon
-                    formatId={doc.formatId}
-                    name={doc.path}
-                    className="size-4"
-                  />
-                )}
+            {place && (
+              <span className="mb-1.5 flex h-5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                {place}
               </span>
-              <span className="-mr-1 flex">{others}</span>
-            </span>
+            )}
             <span className="pointer-events-none line-clamp-3 font-display text-[1.0625rem] leading-6 font-semibold text-foreground">
               {doc.title}
             </span>
@@ -444,7 +448,7 @@ export function DocCard({
         )}
         <span
           className={cn(
-            "mt-auto flex h-6 min-w-0 items-center justify-between gap-2 pt-1 text-xs text-muted-foreground",
+            "mt-auto flex h-6 min-w-0 items-center justify-between gap-1.5 pt-1 text-xs text-muted-foreground",
             preview && "px-1"
           )}
         >
@@ -452,6 +456,7 @@ export function DocCard({
           <span className="flex min-w-0 items-center gap-1.5">
             {disabled ?? byline}
           </span>
+          {others}
         </span>
         {onUnpin && <UnpinButton onUnpin={onUnpin} />}
       </div>
@@ -594,7 +599,7 @@ export function PinChip({
 }) {
   return (
     <PinMenu onUnpin={onUnpin}>
-      <div className="group relative flex h-[3.25rem] w-[11.5rem] min-w-0 shrink-0 items-center gap-2.5 rounded-xl card-surface-interactive card-surface py-1.5 pr-3 pl-1.5">
+      <div className="group relative flex h-[3.25rem] min-w-0 items-center gap-2.5 rounded-xl card-surface-interactive card-surface py-1.5 pr-3 pl-1.5">
         {!disabled && (
           <Link
             to="/spaces/$spaceId/documents/$"

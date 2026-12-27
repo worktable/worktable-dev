@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router"
-import { ChevronDown } from "lucide-react"
 import { useRef, useState, type ReactNode } from "react"
 import type { ActivityActor, HomeRun } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
@@ -67,17 +66,18 @@ export function NewDot({ className }: { className?: string }) {
   )
 }
 
+/**
+ * One sitting, led by the doc it was mostly about. With room it is a single
+ * line; without, who and where drop under the title.
+ */
 export function RunRow({
   run,
   place,
-  dense = false,
   isNew = false,
 }: {
   run: HomeRun
   /** Where the run happened, unless the list already says. */
   place?: ReactNode
-  /** Closer rows with one-line titles, for lists set side by side. */
-  dense?: boolean
   /** Changed since the reader was last here. */
   isNew?: boolean
 }) {
@@ -87,117 +87,80 @@ export function RunRow({
   const [lead, ...rest] = run.docs
   if (!lead) return null
   const others = rest.length + run.more
-  const more = others > 0 && (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={() => setOpen((value) => !value)}
-      className="relative inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-md text-[0.8125rem] text-muted-foreground tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground"
-    >
-      {others} More
-      <ChevronDown
-        className={cn("size-3 transition-transform", open && "rotate-180")}
-      />
-    </button>
-  )
+  const who = `${nameOf(run.actor)} ${lead.created ? "created" : "edited"}`
   return (
     <li>
-      {/* The title leads and the line under it stays quiet, with more room
-          between rows than inside one, so each row reads as one thing. */}
-      <div
-        className={cn(
-          "group relative grid items-center gap-y-px rounded-xl px-2.5 transition-colors has-[a:focus-visible]:bg-surface-hover has-[a:hover]:bg-surface-hover",
-          dense
-            ? "grid-cols-[1.75rem_minmax(0,1fr)_auto] gap-x-3 py-1.5"
-            : "grid-cols-[2rem_minmax(0,1fr)_auto] gap-x-3.5 py-3"
-        )}
-      >
+      <div className="group relative flex flex-wrap items-center gap-x-3 rounded-lg px-2.5 py-2 transition-colors has-[a:focus-visible]:bg-surface-hover has-[a:hover]:bg-surface-hover @min-[30rem]/rows:h-9 @min-[30rem]/rows:flex-nowrap @min-[30rem]/rows:py-0">
         <Link
           ref={link}
           to="/spaces/$spaceId/documents/$"
           params={{ spaceId: run.spaceId, _splat: lead.path }}
-          className="absolute inset-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           aria-label={lead.title}
         />
-        <ActorAvatar
-          actor={run.actor}
-          className={cn(
-            "row-span-2",
-            dense
-              ? "size-7 text-[0.6875rem]"
-              : "size-8 self-start text-xs @lg/page:self-center"
-          )}
-        />
-        {dense ? (
-          <span className="col-span-2 flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[0.9375rem] leading-5 font-medium text-foreground">
-              {lead.title}
-            </span>
-            {isNew && <NewDot />}
-          </span>
-        ) : (
-          <>
-            <span className="line-clamp-2 min-w-0 text-[0.9375rem] leading-6 font-medium text-foreground @lg/page:line-clamp-none @lg/page:truncate">
-              {lead.title}
-            </span>
-            {/* Over the link so it can say its full date; a click still opens. */}
-            <span className="flex items-center gap-2 self-start pt-1 @lg/page:row-span-2">
-              {isNew && <NewDot />}
-              <When
-                at={run.at}
-                onClick={() => link.current?.click()}
-                className="relative cursor-pointer"
-              />
-            </span>
-          </>
+        {/* In the margin, so new work stands out and titles stay in line. */}
+        {isNew && (
+          <NewDot className="absolute top-[0.9375rem] -left-3.5 @min-[30rem]/rows:top-3.5" />
         )}
-        {/* On a phone the line runs under the time, so the place fits. */}
-        <div
-          className={cn(
-            "col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground",
-            !dense && "@lg/page:col-span-1"
-          )}
-        >
-          <span className={place ? "shrink-0" : "min-w-0 truncate"}>
-            {nameOf(run.actor)} {lead.created ? "created" : "edited"}
+        <span className="min-w-0 flex-1 truncate text-[0.9375rem] leading-[1.375rem] text-foreground @min-[30rem]/rows:flex-initial">
+          {lead.title}
+        </span>
+        <span className="order-last flex min-w-0 basis-full items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground @min-[30rem]/rows:order-none @min-[30rem]/rows:min-w-fit @min-[30rem]/rows:flex-1">
+          <span className="min-w-0 truncate @min-[30rem]/rows:hidden">
+            {who}
           </span>
-          {dense && (
-            // Where a group is narrow its heading says when instead.
-            <span className="hidden shrink-0 items-center gap-1.5 @min-[19rem]/group:flex">
-              <span aria-hidden className="opacity-50">
-                ·
-              </span>
-              <When
-                at={run.at}
-                onClick={() => link.current?.click()}
-                className="relative cursor-pointer text-[0.8125rem]"
-              />
-            </span>
-          )}
           {place && (
-            <span aria-hidden className="shrink-0 opacity-50">
-              ·
-            </span>
-          )}
-          {place}
-          {more && (
-            <>
-              <span aria-hidden className="shrink-0 opacity-50">
+            <span className="flex min-w-0 items-center gap-1.5 @min-[30rem]/rows:order-2 @min-[30rem]/rows:ml-auto @min-[30rem]/rows:max-w-40 @min-[30rem]/rows:pl-3">
+              <span aria-hidden className="opacity-50 @min-[30rem]/rows:hidden">
                 ·
               </span>
-              {more}
+              {place}
+            </span>
+          )}
+          {others > 0 && (
+            <>
+              <span aria-hidden className="opacity-50 @min-[30rem]/rows:hidden">
+                ·
+              </span>
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+                className="relative shrink-0 cursor-pointer rounded-md tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground @min-[30rem]/rows:order-1"
+              >
+                {others} More
+              </button>
             </>
           )}
-        </div>
+          <span
+            title={who}
+            className={cn(
+              "relative order-3 hidden cursor-pointer pl-3 @min-[30rem]/rows:flex",
+              !place && "ml-auto"
+            )}
+            onClick={() => link.current?.click()}
+          >
+            <ActorAvatar
+              actor={run.actor}
+              className="size-[1.125rem] text-[0.5625rem]"
+            />
+          </span>
+        </span>
+        {/* Over the link so it can say its full date; a click still opens. */}
+        <When
+          at={run.at}
+          onClick={() => link.current?.click()}
+          className="relative cursor-pointer text-right @min-[30rem]/rows:w-16"
+        />
       </div>
       {open && others > 0 && (
-        <ul className={cn("pb-2", dense ? "pl-[2.625rem]" : "pl-[3.25rem]")}>
+        <ul className="pb-2 pl-2.5">
           {rest.map((doc) => (
             <li key={doc.path}>
               <Link
                 to="/spaces/$spaceId/documents/$"
                 params={{ spaceId: run.spaceId, _splat: doc.path }}
-                className="group flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2 text-[0.8125rem] text-reading-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                className="group flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] text-reading-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
               >
                 <DocumentFormatIcon
                   formatId={doc.formatId}
@@ -210,7 +173,7 @@ export function RunRow({
             </li>
           ))}
           {run.more > 0 && (
-            <li className="flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground">
+            <li className="flex h-8 items-center px-2.5 text-[0.8125rem] text-muted-foreground">
               And {run.more} more
             </li>
           )}
@@ -231,7 +194,7 @@ export function LatestRuns({
   isNew?: (run: HomeRun) => boolean
 }) {
   return (
-    <ul className="-mx-2.5">
+    <ul className="@container/rows -mx-2.5">
       {runs.map((run) => (
         <RunRow
           key={run.id}
@@ -248,10 +211,7 @@ export function LatestSkeleton() {
   return (
     <div className="space-y-1.5">
       {Array.from({ length: 4 }).map((_, index) => (
-        <div
-          key={index}
-          className="h-[3.875rem] animate-pulse rounded-xl bg-muted"
-        />
+        <div key={index} className="h-9 animate-pulse rounded-lg bg-muted" />
       ))}
     </div>
   )

@@ -32,7 +32,7 @@ import {
   TabsTrigger,
 } from "@worktable/ui/components/tabs"
 import { cn } from "@worktable/ui/lib/utils"
-import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
+import { ArchivingLine } from "@/components/home/archiving"
 import {
   CardByline,
   DocCard,
@@ -337,8 +337,8 @@ export function SpaceOverview({
           <div
             className={
               isMobile
-                ? "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1"
-                : "flex flex-wrap gap-2.5"
+                ? "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1 [&>*]:w-[11.5rem] [&>*]:shrink-0"
+                : "flex flex-wrap gap-2.5 [&>*]:w-[11.5rem]"
             }
           >
             {shownPins.map((pin) => (
@@ -392,7 +392,7 @@ export function SpaceOverview({
     </Link>
   )
   const records = (collections?.length ?? 0) > 0 && (
-    <section aria-labelledby="records-heading" className="min-w-0 flex-1">
+    <section aria-labelledby="records-heading" className="min-w-0">
       <h2 id="records-heading" className={cn(sectionHeading, "mb-2.5")}>
         Records
       </h2>
@@ -409,11 +409,15 @@ export function SpaceOverview({
           latest={
             <>
               <PendingSection spaceId={spaceId} />
+              {pinned}
               <section
-                aria-label="Latest"
+                aria-labelledby="latest-heading"
                 data-perf="recent"
                 className="min-w-0"
               >
+                <h2 id="latest-heading" className={cn(sectionHeading, "mb-3")}>
+                  Latest
+                </h2>
                 {loading ? (
                   <DocCardsSkeleton
                     count={1}
@@ -436,23 +440,22 @@ export function SpaceOverview({
                     </div>
                   ))
                 )}
+                {(runs.length > PHONE_CARDS || loading) && (
+                  <div className="mt-4">
+                    {loading ? (
+                      <LatestSkeleton />
+                    ) : (
+                      <LatestRuns
+                        runs={runs.slice(PHONE_CARDS)}
+                        place={(run) => {
+                          const folder = topFolder(run.docs[0]?.path ?? "")
+                          return folder ? <FolderPlace folder={folder} /> : null
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
               </section>
-              {pinned}
-              {(runs.length > PHONE_CARDS || loading) && (
-                <div>
-                  {loading ? (
-                    <LatestSkeleton />
-                  ) : (
-                    <LatestRuns
-                      runs={runs.slice(PHONE_CARDS)}
-                      place={(run) => {
-                        const folder = topFolder(run.docs[0]?.path ?? "")
-                        return folder ? <FolderPlace folder={folder} /> : null
-                      }}
-                    />
-                  )}
-                </div>
-              )}
               {runs.length > 0 && allActivity}
               <ArchivingLine items={temporary} />
             </>
@@ -510,9 +513,7 @@ export function SpaceOverview({
             <>
               {latestShelf && (
                 <div>
-                  <h2 className="mb-3 text-base font-semibold text-foreground">
-                    Latest
-                  </h2>
+                  <h2 className={cn(sectionHeading, "mb-3")}>Latest</h2>
                   <div className={shelfGrid}>
                     {shelfCards(runs, documents, feed.data, SHELF_CARDS).map(
                       (item) => card(item, { place: true })
@@ -526,7 +527,10 @@ export function SpaceOverview({
                     <Link
                       to="/spaces/$spaceId/folders/$"
                       params={{ spaceId, _splat: place.id }}
-                      className="group inline-flex max-w-full items-center gap-2.5 rounded-md text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className={cn(
+                        sectionHeading,
+                        "group inline-flex max-w-full items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      )}
                     >
                       <Folder className="size-[1.125rem] shrink-0 text-primary/60" />
                       <span className="min-w-0 truncate group-hover:text-primary-text">
@@ -564,10 +568,8 @@ export function SpaceOverview({
         </section>
       )}
 
-      <div className="flex flex-wrap items-start gap-x-9 gap-y-9 empty:hidden">
-        {records}
-        <ArchivingSection items={temporary} className="w-[19rem] max-w-full" />
-      </div>
+      {records}
+      <ArchivingLine items={temporary} />
     </PageWithActivity>
   )
 }

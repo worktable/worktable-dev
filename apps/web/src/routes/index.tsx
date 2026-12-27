@@ -4,13 +4,8 @@ import { ArrowRight } from "lucide-react"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { WorktableAppIcon } from "@/components/worktable-app-icon"
-import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
-import {
-  CardByline,
-  DocCard,
-  DocCardsSkeleton,
-  PinChip,
-} from "@/components/home/doc-card"
+import { ArchivingLine } from "@/components/home/archiving"
+import { PinChip } from "@/components/home/doc-card"
 import { sectionHeading } from "@/components/home/home-cards"
 import { LatestRuns, LatestSkeleton } from "@/components/home/home-latest"
 import { HomeNewMenu } from "@/components/home/home-new-menu"
@@ -46,19 +41,9 @@ const TryNext = lazy(loadTryNext)
 const SPACE_GROUPS = 6
 const PHONE_SPACE_GROUPS = 4
 
-/** Columns for a shelf of pins, so a few fill it and many make even rows. */
-function pinColumns(count: number): string {
-  return cn(
-    // One sideways row where a grid would push what's new off the screen.
-    "-mx-4 no-scrollbar flex gap-3.5 overflow-x-auto px-4 pb-1 [&>*]:w-44 [&>*]:shrink-0",
-    "@min-[34rem]/page:mx-0 @min-[34rem]/page:grid @min-[34rem]/page:grid-cols-3 @min-[34rem]/page:overflow-visible @min-[34rem]/page:px-0 @min-[34rem]/page:pb-0 @min-[34rem]/page:[&>*]:w-auto",
-    count === 6
-      ? "@min-[54rem]/page:grid-cols-3 @min-[66rem]/page:grid-cols-6"
-      : count === 7 || count === 8
-        ? "@min-[44rem]/page:grid-cols-4"
-        : "@min-[44rem]/page:grid-cols-4 @min-[54rem]/page:grid-cols-5"
-  )
-}
+/** Pins run sideways on a phone and fill even columns with more room. */
+const pinShelf =
+  "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1 [&>*]:w-[11.5rem] [&>*]:shrink-0 @min-[40rem]/page:mx-0 @min-[40rem]/page:grid @min-[40rem]/page:grid-cols-[repeat(auto-fill,minmax(10.25rem,1fr))] @min-[40rem]/page:overflow-visible @min-[40rem]/page:px-0 @min-[40rem]/page:pb-0 @min-[40rem]/page:[&>*]:w-auto"
 
 function EmptyState() {
   return (
@@ -187,17 +172,17 @@ function HomePage() {
     })
 
   const header = (
-    <header className="flex items-end justify-between gap-4">
+    <header className="flex items-start justify-between gap-4">
       <div className="min-w-0">
-        <p className="mb-1.5 h-4 text-[0.6875rem] leading-4 font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-          {today}
-        </p>
         <h1
           data-perf="home-greeting"
           className="min-h-9 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]"
         >
           {greeting}
         </h1>
+        <p className="mt-1 h-5 text-sm leading-5 text-muted-foreground">
+          {today}
+        </p>
       </div>
       <HomeNewMenu
         spaces={activeSpaces.filter((space) => !isGettingStartedSpace(space))}
@@ -208,33 +193,26 @@ function HomePage() {
   const pinned = loadingPins ? (
     <section aria-hidden className="min-w-0">
       <h2 className={cn(sectionHeading, "mb-2.5")}>Pinned</h2>
-      {isMobile ? (
-        <div className="h-[3.25rem] w-[11.5rem] animate-pulse rounded-xl bg-muted" />
-      ) : (
-        <DocCardsSkeleton
-          count={expectedPins}
-          className={pinColumns(expectedPins)}
-        />
-      )}
+      <div className={pinShelf}>
+        {Array.from({ length: expectedPins }).map((_, index) => (
+          <div
+            key={index}
+            className="h-[3.25rem] animate-pulse rounded-xl bg-muted"
+          />
+        ))}
+      </div>
     </section>
   ) : pins.length > 0 ? (
     <section aria-labelledby="pinned-heading" className="min-w-0">
       <h2 id="pinned-heading" className={cn(sectionHeading, "mb-2.5")}>
         Pinned
       </h2>
-      <div
-        className={
-          isMobile
-            ? "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1"
-            : pinColumns(pins.length)
-        }
-      >
+      <div className={pinShelf}>
         {pins.map((pin) => (
           <Pin
             key={`${pin.spaceId}/${pin.path}`}
             pin={pin}
             space={byId.get(pin.spaceId)}
-            chip={isMobile}
             onUnpin={() => unpin(pin)}
           />
         ))}
@@ -242,7 +220,14 @@ function HomePage() {
     </section>
   ) : null
   const latest = (
-    <section aria-label="Latest" data-perf="recent" className="order-2 min-w-0">
+    <section
+      aria-labelledby="latest-heading"
+      data-perf="recent"
+      className="order-2 min-w-0"
+    >
+      <h2 id="latest-heading" className={cn(sectionHeading, "mb-3")}>
+        Latest
+      </h2>
       {feed.isPending ? (
         <LatestSkeleton />
       ) : feed.isError && !feed.data ? (
@@ -262,12 +247,10 @@ function HomePage() {
           runs={runs}
           byId={byId}
           isNew={isNew}
-          compact={isMobile}
         />
       ) : (
         // Quiet for two weeks: what came last, wherever it was.
         <>
-          <h2 className={cn(sectionHeading, "mb-2.5")}>Latest</h2>
           {runs.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing yet.</p>
           ) : (
@@ -330,11 +313,11 @@ function HomePage() {
       {pinned}
       {/* What waits on the reader sits beside the work, and the work takes
           the whole width when nothing does. */}
-      <div className="grid grid-cols-1 items-start gap-x-9 gap-y-9 @min-[54rem]/page:has-[>aside:not(:empty)]:grid-cols-[minmax(0,1fr)_19rem]">
+      <div className="grid grid-cols-1 items-start gap-x-14 gap-y-9 @min-[54rem]/page:has-[>aside:not(:empty)]:grid-cols-[minmax(0,1fr)_18rem]">
         {latest}
         <aside className="contents empty:hidden @min-[54rem]/page:@container/page @min-[54rem]/page:order-3 @min-[54rem]/page:flex @min-[54rem]/page:min-w-0 @min-[54rem]/page:flex-col @min-[54rem]/page:gap-9">
           <PendingSection className="order-1" />
-          <ArchivingSection items={temporary} className="order-3" />
+          <ArchivingLine items={temporary} className="order-3" />
         </aside>
       </div>
       {nextSteps}
@@ -342,26 +325,16 @@ function HomePage() {
   )
 }
 
-/** One of the reader's own pins, as a card, or a chip on a phone. */
+/** One of the reader's own pins. */
 function Pin({
   pin,
   space,
-  chip,
   onUnpin,
 }: {
   pin: HomePin
   space: SpaceView | undefined
-  chip: boolean
   onUnpin: () => void
 }) {
-  const doc = {
-    spaceId: pin.spaceId,
-    path: pin.path,
-    title: pin.title ?? pin.path.split("/").at(-1) ?? pin.path,
-    formatId: pin.formatId,
-    revision: pin.revision,
-    picture: pin.picture,
-  }
   const tint = recognitionChip(
     recognitionColor(space?.settings?.color, pin.spaceId)
   )
@@ -371,20 +344,18 @@ function Pin({
       : pin.status === "archived"
         ? "Archived"
         : "Missing"
-  return chip ? (
-    <PinChip doc={doc} tint={tint} disabled={disabled} onUnpin={onUnpin} />
-  ) : (
-    <DocCard
-      doc={doc}
+  return (
+    <PinChip
+      doc={{
+        spaceId: pin.spaceId,
+        path: pin.path,
+        title: pin.title ?? pin.path.split("/").at(-1) ?? pin.path,
+        formatId: pin.formatId,
+        revision: pin.revision,
+        picture: pin.picture,
+      }}
       tint={tint}
       disabled={disabled}
-      place={
-        <>
-          {space && <SpaceIcon space={space} size="xs" />}
-          <span className="min-w-0 truncate">{space?.name ?? pin.spaceId}</span>
-        </>
-      }
-      byline={pin.updatedAt && <CardByline at={pin.updatedAt} />}
       onUnpin={onUnpin}
     />
   )

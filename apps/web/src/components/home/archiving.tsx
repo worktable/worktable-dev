@@ -4,21 +4,16 @@ import { lazy, Suspense, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
+import { cn } from "@worktable/ui/lib/utils"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
-import {
-  ArchivingWeek,
-  daysUntil,
-  type ArchivingItem,
-} from "@/components/home/home-cards"
+import { daysUntil, type ArchivingItem } from "@/components/home/home-cards"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { activityQueryKeys } from "@/lib/activity"
 import { documentQueryKeys } from "@/lib/documents-queries"
 import { setDocumentLifetime } from "@/lib/lifetime"
 import { datedSegment } from "@/lib/tree"
 
 const ArchivingSheet = lazy(() => import("./archiving-sheet"))
-
-/** Folders named under the week before the rest wait behind their day. */
-const GROUPS = 4
 
 /** Docs that archive on one day from one folder, or one doc on its own. */
 export interface ArchivingGroup {
@@ -167,61 +162,66 @@ export function archivingDayName(day: number, long = false): string {
   })
 }
 
-/** The week's archiving beside the page: how much each day, then what. */
-export function ArchivingSection({
+/**
+ * What archives this week, as one line. It opens the list in place, or over
+ * the page on a phone.
+ */
+export function ArchivingLine({
   items,
   className,
 }: {
   items: ArchivingItem[]
   className?: string
 }) {
-  const groups = archivingGroups(items)
-  if (groups.length === 0) return null
-  return (
-    <ArchivingWeek items={items} className={className}>
-      <ul className="mt-2.5">
-        {groups.slice(0, GROUPS).map((group) => (
-          <ArchivingRow
-            key={group.key}
-            group={group}
-            when={archivingDayName(group.day)}
-          />
-        ))}
-      </ul>
-    </ArchivingWeek>
-  )
-}
-
-/** On a phone: one line that opens the week's list. */
-export function ArchivingLine({ items }: { items: ArchivingItem[] }) {
+  const isMobile = useIsMobile()
   const [open, setOpen] = useState(false)
   const [asked, setAsked] = useState(false)
   const groups = archivingGroups(items)
   const count = groups.reduce((sum, group) => sum + group.items.length, 0)
-  if (count === 0 && !open) return null
+  if (count === 0 && !(open && isMobile)) return null
   return (
-    <>
+    <section
+      aria-label="Archiving"
+      className={cn("border-t border-border pt-2", className)}
+    >
       {count > 0 && (
         <button
           type="button"
+          aria-expanded={open}
           onClick={() => {
             setAsked(true)
-            setOpen(true)
+            setOpen((value) => !value)
           }}
-          className="flex min-h-12 w-full items-center gap-2.5 border-t border-border pt-3 text-left text-sm text-muted-foreground"
+          className="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-md text-left text-[0.8125rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Clock3 className="size-4 shrink-0" />
           <span className="flex-1">
-            {count} {count === 1 ? "archives" : "archive"} this week
+            {count} {count === 1 ? "Doc archives" : "Docs archive"} this week
           </span>
-          <ChevronRight className="size-4 shrink-0" />
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 transition-transform",
+              open && !isMobile && "rotate-90"
+            )}
+          />
         </button>
       )}
-      {asked && (
+      {open && !isMobile && (
+        <ul>
+          {groups.map((group) => (
+            <ArchivingRow
+              key={group.key}
+              group={group}
+              when={archivingDayName(group.day)}
+            />
+          ))}
+        </ul>
+      )}
+      {asked && isMobile && (
         <Suspense fallback={null}>
           <ArchivingSheet groups={groups} open={open} onOpenChange={setOpen} />
         </Suspense>
       )}
-    </>
+    </section>
   )
 }

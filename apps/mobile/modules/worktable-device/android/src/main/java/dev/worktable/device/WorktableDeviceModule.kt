@@ -41,6 +41,7 @@ class WorktableDeviceModule : Module() {
       AsyncFunction("clear") { view: SelectWords -> view.clear() }
     }
     View(SidewaysArea::class) {}
+    View(KeyboardRoom::class) { Events("onMove") }
     View(TextMarks::class) {
       // Each mark is its color, radius, reach above and below the baseline, and to its sides.
       Prop("marks") { view: TextMarks, marks: List<List<Double>> ->

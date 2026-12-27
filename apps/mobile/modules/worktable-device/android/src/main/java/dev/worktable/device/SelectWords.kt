@@ -79,6 +79,7 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
       if (field == value) return
       field = value
       if (value) hideMenu() else clear()
+      if (value) showBy = SystemClock.uptimeMillis() + 1500
     }
 
   private val dp = resources.displayMetrics.density
@@ -119,7 +120,7 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
 
   /** What of `view` its scrolling parents leave in sight. */
   private fun window(view: View): RectF {
-    val seen = RectF(0f, 0f, width.toFloat(), height.toFloat())
+    val seen = RectF(0f, hiddenByKeyboard(), width.toFloat(), height.toFloat())
     val map = Matrix()
     var parent = view.parent
     while (parent is View && parent !== this) {
@@ -480,10 +481,11 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
     override fun run() {
       if (drag == null) return
       val edge = 56 * dp
-      val past = if (y < edge) y - edge else if (y > height - edge) y - height + edge else return
+      val head = hiddenByKeyboard()
+      val past = if (y < head + edge) y - head - edge else if (y > height - edge) y - height + edge else return
       // Not past the end of the message, which is as far as it can go.
       val (end, line) = foot(if (past < 0) Spot(0, 0) else Spot(blocks.lastIndex, blocks.last().text.length), past > 0) ?: return
-      if (if (past < 0) end.y - line > 8 * dp else end.y < height - 32 * dp) return
+      if (if (past < 0) end.y - line > head + 8 * dp else end.y < height - 32 * dp) return
       if (scroll((past / edge).coerceIn(-1.5f, 1.5f) * 9 * dp)) pull()
       postOnAnimation(this)
     }
@@ -545,7 +547,7 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
     val box = RectF(if (one) a!!.first.x else 0f, top, if (one) b!!.first.x else width.toFloat(), bottom)
     if (box.right <= box.left) box.right = box.left + 1
     // Out of sight, it is nowhere, and the bar hides until it is back.
-    if (!box.intersect(0f, 0f, width.toFloat(), height.toFloat())) box.set(-2f, -2f, -1f, -1f)
+    if (!box.intersect(0f, hiddenByKeyboard(), width.toFloat(), height.toFloat())) box.set(-2f, -2f, -1f, -1f)
     return box
   }
 
@@ -635,21 +637,18 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
     }
   }
 
-  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-    super.onSizeChanged(w, h, oldw, oldh)
-    if (kept) showBy = SystemClock.uptimeMillis() + 500
-  }
-
   private var showBy = 0L
+  private var covered = 0f
 
-  /**
-   * The keyboard takes room as a comment opens. Keeps what it is about in
-   * sight, for as long as the list takes to settle at its new size.
-   */
+  /** Keeps what a comment is about in sight as the keyboard opens for it, however late that is. */
   private fun show() {
-    if (showBy < SystemClock.uptimeMillis()) return
+    val now = SystemClock.uptimeMillis()
+    val opening = hiddenByKeyboard() > covered
+    covered = hiddenByKeyboard()
+    if (opening && kept && showBy > 0) showBy = now + 500
+    if (showBy < now) return
     val end = finish?.let { foot(it, true) } ?: return
-    val top = end.first.y - end.second - 12 * dp
+    val top = end.first.y - end.second - 12 * dp - hiddenByKeyboard()
     val bottom = end.first.y + 28 * dp
     if (top < 0) scroll(top) else if (bottom > height) scroll(bottom - height)
   }

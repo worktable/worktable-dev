@@ -6,6 +6,7 @@ import MessagesSquare from "lucide-react-native/icons/messages-square"
 import UserRoundX from "lucide-react-native/icons/user-round-x"
 import X from "lucide-react-native/icons/x"
 import { Composer } from "./Composer"
+import { KeyboardRoom } from "./KeyboardRoom"
 import type { Screen } from "./navigation"
 import { base, usePeople, useSession, useSpaces } from "./session"
 import { Busy, Failure } from "./states"
@@ -89,9 +90,7 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
           <X size={18} color={c.muted} />
         </PressRow>
       )}
-      {participant !== undefined ? (
-        <View style={s.fill} />
-      ) : (
+      {participant === undefined ? (
         <FlatList
           data={people.data?.participants}
           ItemSeparatorComponent={FaceDivider}
@@ -147,22 +146,26 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
             />
           )}
         />
-      )}
-      {participant !== undefined && (
-        <Composer
-          space={space}
-          // One draft, whoever it ends up going to.
-          path={base(space) + "/new"}
-          recipient={participant}
-          autoFocus
-          seed={route.params?.note}
-          sent={(job) =>
-            nav.replace("Conversation", {
-              id: "",
-              job,
-              title: participant?.name ?? "New Thread",
-              space,
-            })
+      ) : (
+        <KeyboardRoom
+          list={null}
+          bar={
+            <Composer
+              space={space}
+              // One draft, whoever it ends up going to.
+              path={base(space) + "/new"}
+              recipient={participant}
+              autoFocus
+              seed={route.params?.note}
+              sent={(job) =>
+                nav.replace("Conversation", {
+                  id: "",
+                  job,
+                  title: participant?.name ?? "New Thread",
+                  space,
+                })
+              }
+            />
           }
         />
       )}

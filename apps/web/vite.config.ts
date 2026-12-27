@@ -114,15 +114,47 @@ function controlsChunk(id: string) {
     id.endsWith("/apps/web/src/hooks/use-new-doc.ts") ||
     id.endsWith("/apps/web/src/hooks/use-stable-callback.ts") ||
     id.endsWith("/apps/web/src/lib/clipboard.ts") ||
+    id.endsWith("/apps/web/src/lib/recent-opens.ts") ||
     id.endsWith("/apps/web/src/lib/message-openings.ts")
   )
     return "sidebar-actions"
+  // What Home, Space Home, folders and All Spaces are made of.
+  if (
+    /\/apps\/web\/src\/components\/home\/(?:archiving|doc-card|home-cards|home-latest|home-sections|space-groups)\.tsx$/.test(
+      id
+    ) ||
+    id.endsWith("/apps/web/src/components/empty-place.tsx") ||
+    id.endsWith("/apps/web/src/components/fade-row.tsx") ||
+    id.endsWith("/apps/web/src/lib/archiving.ts") ||
+    id.endsWith("/apps/web/src/lib/home-visit.ts") ||
+    id.endsWith("/apps/web/src/lib/motion.ts")
+  )
+    return "home-parts"
+  // Fields and the small pieces most pages share, already with every sidebar.
+  if (
+    /\/@base-ui\/react\/(?:csp-provider|field|input|internals\/(?:csp-context|field-[^/]+|form-context|labelable-provider))\//.test(
+      id
+    ) ||
+    /\/packages\/ui\/src\/components\/(?:empty|input|input-group|textarea)\.tsx$/.test(
+      id
+    ) ||
+    /\/@base-ui\/(?:react\/utils\/(?:scrollEdges|styles)|utils\/(?:clamp|isElementDisabled))\.mjs$/.test(
+      id
+    ) ||
+    id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts") ||
+    id.endsWith("/apps/web/src/lib/activity-format.ts")
+  )
+    return "fields"
+  if (
+    id.endsWith("/packages/ui/src/components/responsive-dialog.tsx") ||
+    id.endsWith("/packages/ui/src/components/drawer.tsx")
+  )
+    return "responsive-dialog"
   if (
     id.endsWith("/apps/web/src/components/document/data-tooltip.tsx") ||
     id.endsWith("/apps/web/src/components/document/doc-details.tsx") ||
     id.endsWith("/apps/web/src/components/document/doc-icon-button.tsx") ||
     id.endsWith("/apps/web/src/components/viewer/image-view-control.tsx") ||
-    id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts") ||
     id.endsWith("/apps/web/src/components/document/viewable-image.tsx") ||
     id.endsWith("/apps/web/src/lib/viewable-images.ts") ||
     id.endsWith("/apps/web/src/components/document/markdown-link-context.ts") ||

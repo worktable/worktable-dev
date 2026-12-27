@@ -60,6 +60,8 @@ export function getRouter() {
     },
     defaultPreload: "intent",
     scrollRestoration: true,
+    // Pages scroll in the shell's main pane, not the window.
+    scrollToTopSelectors: ['[data-scroll-restoration-id="main"]'],
   });
   installTrace(
     queryClient,
@@ -78,6 +80,10 @@ export function getRouter() {
 }
 
 declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** Opens the Threads page on a new thread. */
+    newThread?: boolean
+  }
   interface Register {
     router: ReturnType<typeof getRouter>;
   }

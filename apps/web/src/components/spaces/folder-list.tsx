@@ -1,19 +1,24 @@
 import { Link, Navigate, useParams, useRouterState } from "@tanstack/react-router"
 import { ChevronLeft, ChevronRight, Folder, FolderOpen, X } from "lucide-react"
 import {
-  createContext,
+  lazy,
+  Suspense,
   useContext,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react"
-import { useQueryClient } from "@tanstack/react-query"
 import { TruncatedText } from "@worktable/ui/components/truncated-text"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentNodeIcon } from "@/components/document-node-icon"
 import { TemporaryMark } from "@/components/sidebar/temporary-mark"
+import {
+  parentFolder,
+  RowMenus,
+  useFolder,
+  useRowMenuFrame,
+} from "@/components/spaces/use-folder"
 import { useFolderColumnFits } from "@/lib/list-beside"
 import {
   Collapsible,
@@ -24,11 +29,6 @@ import { ScrollFadeArea } from "@/components/scroll-fade-area"
 import { rememberedOpen, rememberOpen } from "@/lib/sidebar-open-state"
 import { collapsiblePanel, transitionSidebar } from "@/lib/sidebar-transition"
 import { DocRowMenu } from "@/components/app-sidebar"
-import { useStableCallback } from "@/hooks/use-stable-callback"
-import { docQueryKeys, useSpaceDocs } from "@/lib/docs-queries"
-import { documentQueryKeys, useDocuments } from "@/lib/documents-queries"
-import { useRefreshDocumentLists } from "@/lib/lifetime"
-import { queryKeys, useSpaces } from "@/lib/queries"
 import {
   browseFolder,
   markTreeNavigation,
@@ -37,112 +37,10 @@ import {
   routePlace,
   useSidebarLayout,
 } from "@/lib/sidebar-live"
-import {
-  findTreeNode,
-  getDocOrder,
-  getDocSort,
-  spaceDocumentIndex,
-  spaceDocumentTrees,
-  type SpaceDocumentIndex,
-} from "@/lib/space-document-tree"
 import type { TreeNode } from "@/lib/tree"
-import type { DocListEntry, DocumentListItem } from "@worktable/types"
-
-const NO_DOCUMENTS: DocumentListItem[] = []
-const NO_DOCS: DocListEntry[] = []
-
-function parentFolder(path: string): string {
-  const slash = path.lastIndexOf("/")
-  return slash === -1 ? "" : path.slice(0, slash)
-}
-
-/**
- * One folder's contents in the sidebar's order (newest first unless someone
- * ordered it), and its parent's, from the Space's cached catalog.
- */
-function useFolder(spaceId: string, folder: string) {
-  const { data: spaces } = useSpaces()
-  const space = spaces?.find((entry) => entry.id === spaceId)
-  const { data: documents, isLoading } = useDocuments(spaceId)
-  const { data: docs } = useSpaceDocs(spaceId)
-  const trees = spaceDocumentTrees({
-    documents: documents ?? NO_DOCUMENTS,
-    docs: docs ?? NO_DOCS,
-    sort: space ? getDocSort(space) : "custom",
-    order: space ? getDocOrder(space) : undefined,
-    live: true,
-    // See All lists the whole folder, the files its Docs show included.
-    withEmbedded: true,
-  })
-  const index = spaceDocumentIndex({
-    documents: documents ?? NO_DOCUMENTS,
-    docs: docs ?? NO_DOCS,
-  })
-  return useMemo(() => {
-    const childrenOf = (path: string) =>
-      path ? (findTreeNode(trees.active, path)?.children ?? []) : trees.active
-    const node = folder ? findTreeNode(trees.active, folder) : undefined
-    return {
-      label: folder
-        ? (node?.label ?? folder.split("/").at(-1) ?? folder)
-        : (space?.name ?? ""),
-      items: childrenOf(folder),
-      parentItems: folder ? childrenOf(parentFolder(folder)) : [],
-      loading: isLoading,
-      index,
-      canEdit: space?.permissions?.edit !== false,
-    }
-  }, [trees.active, folder, space, isLoading, index])
-}
-
-/** What a list row's menu needs: the Space's lookups and how to refresh. */
-interface RowMenuFrame {
-  index: SpaceDocumentIndex
-  onRefresh: () => Promise<void>
-  onWidgetRefresh: (widgetId?: string) => Promise<void>
-}
-
-const RowMenus = createContext<RowMenuFrame | null>(null)
-
-/** The lists a row's change shows in, refreshed by exact key. */
-function useRowMenuFrame(spaceId: string, index: SpaceDocumentIndex): RowMenuFrame {
-  const queryClient = useQueryClient()
-  const refreshLists = useRefreshDocumentLists(spaceId)
-  const onRefresh = useStableCallback(async () => {
-    await Promise.all([
-      refreshLists(),
-      queryClient.invalidateQueries({
-        queryKey: docQueryKeys.docs(spaceId),
-        exact: true,
-      }),
-    ])
-  })
-  // An open HTML Doc shows its name and archive state from its page check.
-  const onWidgetRefresh = useStableCallback(async (widgetId?: string) => {
-    await Promise.all([
-      onRefresh(),
-      ...(widgetId
-        ? [
-            queryClient.invalidateQueries({
-              queryKey: queryKeys.widget(spaceId, widgetId),
-              exact: true,
-            }),
-            queryClient.invalidateQueries({
-              queryKey: documentQueryKeys.page(spaceId, widgetId),
-              exact: true,
-            }),
-          ]
-        : []),
-    ])
-  })
-  return useMemo(
-    () => ({ index, onRefresh, onWidgetRefresh }),
-    [index, onRefresh, onWidgetRefresh]
-  )
-}
 
 /** A row's menu, shown on hover as in the sidebar, and always on touch. */
-function RowMenu({ spaceId, node }: { spaceId: string; node: TreeNode }) {
+export function RowMenu({ spaceId, node }: { spaceId: string; node: TreeNode }) {
   const frame = useContext(RowMenus)
   if (!frame) return null
   return (
@@ -425,18 +323,13 @@ function FolderItems({
   )
 }
 
-/**
- * A folder's whole list, its folders unfolding in place. Beside a page
- * (`column`), or as the page itself on a narrow screen (`page`).
- */
+/** A folder's whole list beside a page, its folders unfolding in place. */
 export function FolderList({
   spaceId,
   folder,
-  variant,
 }: {
   spaceId: string
   folder: string
-  variant: "column" | "page"
 }) {
   const { label, items, parentItems, loading, index, canEdit } = useFolder(
     spaceId,
@@ -445,7 +338,7 @@ export function FolderList({
   const rowMenus = useRowMenuFrame(spaceId, index)
   // Outside Folders Only the list opened from See All, so it can close.
   const layout = useSidebarLayout()
-  const closable = variant === "column" && layout !== "folders"
+  const closable = layout !== "folders"
   const openPath = useRouterState({
     select: (state) => {
       const place = routePlace(state.location.pathname, spaceId)
@@ -463,16 +356,10 @@ export function FolderList({
     list.scrollTop = 0
     list.querySelector("[data-active]")?.scrollIntoView({ block: "nearest" })
   }, [folder, loading])
-  // Beside a page the breadcrumb names the folder, marked as the list's;
-  // the bar keeps only Up and Close. A narrow screen's page names it.
-  const titled = variant === "page"
+  // The breadcrumb names the folder, marked as the list's; the bar keeps
+  // only Up and Close.
   const header = (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-1",
-        titled ? "mb-4" : "h-10 shrink-0 px-3"
-      )}
-    >
+    <div className="flex h-10 min-w-0 shrink-0 items-center gap-1 px-3">
       {folder && (
         <FolderLink
           spaceId={spaceId}
@@ -483,11 +370,6 @@ export function FolderList({
         >
           <ChevronLeft className="size-4" />
         </FolderLink>
-      )}
-      {titled && (
-        <h1 className="min-w-0 truncate font-display text-2xl font-semibold text-foreground">
-          {label}
-        </h1>
       )}
       {closable && (
         <button
@@ -510,14 +392,6 @@ export function FolderList({
       </RowMenus.Provider>
     </nav>
   )
-  if (variant === "page") {
-    return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8">
-        {header}
-        {list}
-      </div>
-    )
-  }
   return (
     <aside
       ref={asideRef}
@@ -535,6 +409,9 @@ export function FolderList({
     </aside>
   )
 }
+
+// Only a phone opens a folder as a page, so the sidebar loads without it.
+const NarrowFolderPage = lazy(() => import("./folder-page"))
 
 /**
  * A folder's page. On a wide screen the folder's list sits beside the page,
@@ -567,7 +444,11 @@ export function FolderPage({ spaceId, folder }: { spaceId: string; folder: strin
       </div>
     )
   }
-  return <FolderList spaceId={spaceId} folder={folder} variant="page" />
+  return (
+    <Suspense fallback={null}>
+      <NarrowFolderPage spaceId={spaceId} folder={folder} />
+    </Suspense>
+  )
 }
 
 /** The folder route's page, for the folder its address names. */

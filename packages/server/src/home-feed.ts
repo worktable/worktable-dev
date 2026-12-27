@@ -11,6 +11,8 @@
 import { forwardOfPath } from "./doc-departures.ts"
 import type {
   ActivityActor,
+  ActivityEvent,
+  HomeEditors,
   HomeFeed,
   HomePin,
   HomePinRef,
@@ -40,13 +42,14 @@ const RUN_GAP_MS = 90 * 60_000
 const RUN_DOCS = 12
 /** People and agents named on a place. */
 const PLACE_ACTORS = 3
+/** Sittings a place lists: a Space's on Home, a folder's in a Space. */
+const SPACE_RUNS = 6
+const FOLDER_RUNS = 5
 const DAY_MS = 86_400_000
 
 export interface HomeFeedOptions {
   /** One Space: its runs, and its top-level folders as places. */
   spaceId?: string
-  /** With `spaceId`: only runs in this top-level folder. */
-  folder?: string
   /** Runs to return. */
   limit: number
   /** Reader's UTC offset in minutes (Date#getTimezoneOffset), for days. */
@@ -84,7 +87,7 @@ async function homeSpaces(spaceId?: string): Promise<string[]> {
 
 export async function readHomeFeed(
   options: HomeFeedOptions
-): Promise<Pick<HomeFeed, "runs" | "places">> {
+): Promise<Pick<HomeFeed, "runs" | "places" | "editors">> {
   const spaceIds = await homeSpaces(options.spaceId)
   if (spaceIds.length === 0) return { runs: [], places: [] }
   const offsetMs = (options.timezoneOffset ?? 0) * 60_000
@@ -223,9 +226,6 @@ export async function readHomeFeed(
     }
     open.oldest = time
     if (open.run.docs.length > 0) lastListed = time
-    // One folder narrows what a run lists, never where the sitting begins
-    // and ends: work elsewhere in between still joins its two halves.
-    if (options.folder !== undefined && placeId !== options.folder) continue
     const created = event.action === "doc.created"
     const listed = open.docs.get(path)
     if (listed) {
@@ -249,19 +249,38 @@ export async function readHomeFeed(
     listedDocs.set(docKey, open.run)
   }
 
+  // A place's sittings list only its own docs. A sitting that worked in
+  // several folders shows in each of them, whole.
+  const runsIn = new Map<string, HomeRun[]>()
+  for (const run of runs) {
+    if (!options.spaceId) {
+      runsIn.set(run.spaceId, [...(runsIn.get(run.spaceId) ?? []), run])
+      continue
+    }
+    const byFolder = new Map<string, HomeRunDoc[]>()
+    for (const doc of run.docs) {
+      const slash = doc.path.indexOf("/")
+      if (slash === -1) continue
+      const folder = doc.path.slice(0, slash)
+      byFolder.set(folder, [...(byFolder.get(folder) ?? []), doc])
+    }
+    for (const [folder, docs] of byFolder) {
+      runsIn.set(folder, [...(runsIn.get(folder) ?? []), { ...run, docs }])
+    }
+  }
+
   return {
-    runs: runs
-      .filter((run) => run.docs.length > 0)
-      // A row's time is when it last touched a doc it lists, which a folder
-      // or a doc listed in a newer row can make earlier than its start.
-      .map((run) => ({ ...run, at: run.docs[0]!.at }))
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .slice(0, options.limit)
-      .map((run) => ({
-        ...run,
-        docs: run.docs.slice(0, RUN_DOCS),
-        more: Math.max(0, run.docs.length - RUN_DOCS),
-      })),
+    runs: newestRuns(runs, options.limit),
+    ...(options.spaceId
+      ? {
+          editors: await editorsIn(
+            events,
+            await documentsIn(options.spaceId),
+            (path) => movedPath(options.spaceId!, path),
+            named
+          ),
+        }
+      : {}),
     places: [...places]
       .map(
         ([id, place]): HomePlace => ({
@@ -270,10 +289,75 @@ export async function readHomeFeed(
           who: place.who.map((actors) => [...actors.values()]),
           actors: [...place.actors.values()],
           lastAt: place.lastAt,
+          runs: newestRuns(
+            runsIn.get(id) ?? [],
+            options.spaceId ? FOLDER_RUNS : SPACE_RUNS
+          ),
         })
       )
       .sort((a, b) => b.lastAt.localeCompare(a.lastAt)),
   }
+}
+
+/** Runs that list something, newest first, with only their first docs named. */
+function newestRuns(runs: readonly HomeRun[], limit: number): HomeRun[] {
+  return (
+    runs
+      .filter((run) => run.docs.length > 0)
+      // A row's time is when it last touched a doc it lists, which a folder
+      // or a doc listed in a newer row can make earlier than its start.
+      .map((run) => ({ ...run, at: run.docs[0]!.at }))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, limit)
+      .map((run) => ({
+        ...run,
+        docs: run.docs.slice(0, RUN_DOCS),
+        more: Math.max(0, run.docs.length - RUN_DOCS),
+      }))
+  )
+}
+
+/** Who last changed each current doc, from events given newest first. */
+async function editorsIn(
+  events: readonly ActivityEvent[],
+  documents: ReadonlyMap<string, NamedDocument>,
+  movedPath: (path: string) => Promise<string | null>,
+  named: (actor: ActivityActor) => ActivityActor
+): Promise<HomeEditors> {
+  const actors: ActivityActor[] = []
+  const indexes = new Map<string, number>()
+  const byPath: Record<string, number> = {}
+  // A busy doc has many events; the path each was noted at resolves once.
+  const resolved = new Set<string>()
+  for (const event of events) {
+    if (event.target.kind !== "doc") continue
+    const recorded = event.target.path
+    if (resolved.has(recorded)) continue
+    let path = recorded
+    let current = documents.get(path)
+    if (!current) {
+      path = (await movedPath(recorded)) ?? recorded
+      current = documents.get(path)
+    }
+    // A doc made later at a deleted doc's path is not the doc this event is
+    // about; an earlier path's own events may still be.
+    if (
+      current?.documentId !== undefined &&
+      event.target.documentId !== undefined &&
+      event.target.documentId !== current.documentId
+    ) {
+      continue
+    }
+    resolved.add(recorded)
+    if (!current || current.archived || Object.hasOwn(byPath, path)) continue
+    let index = indexes.get(event.actor.id)
+    if (index === undefined) {
+      index = actors.push(named(event.actor)) - 1
+      indexes.set(event.actor.id, index)
+    }
+    byPath[path] = index
+  }
+  return { actors, byPath }
 }
 
 /** A person's Home pins as they stand now: moved docs followed, gone ones marked. */
@@ -318,6 +402,7 @@ export async function resolveHomePins(
       status: document.archived ? "archived" : "active",
       title: document.title,
       formatId: document.format.id,
+      ...(document.updatedAt ? { updatedAt: document.updatedAt } : {}),
     }
   }
   const pins = await Promise.all(readable.map((ref) => resolvePin(ref)))

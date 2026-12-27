@@ -26,9 +26,6 @@ homeRouter.get("/", async (c) => {
   const [feed, pins, temporary] = await Promise.all([
     readHomeFeed({
       ...(spaceId ? { spaceId } : {}),
-      ...(spaceId && c.req.query("folder")
-        ? { folder: c.req.query("folder") }
-        : {}),
       limit: Number.isInteger(limitRaw) ? Math.max(1, Math.min(30, limitRaw)) : 8,
       ...(Number.isInteger(offsetRaw) && Math.abs(offsetRaw) <= 14 * 60
         ? { timezoneOffset: offsetRaw }

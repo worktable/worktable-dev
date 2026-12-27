@@ -12,6 +12,7 @@ import {
   FolderOpen,
   History,
   House,
+  LayoutGrid,
   Library as LibraryIcon,
   MessageCircle,
 } from "lucide-react"
@@ -477,6 +478,8 @@ function CrumbIcon({
   const RoleIcon: LucideIcon =
     crumb.role === "home"
       ? House
+      : crumb.role === "spaces"
+        ? LayoutGrid
       : crumb.role === "activity"
         ? History
         : crumb.role === "recent"

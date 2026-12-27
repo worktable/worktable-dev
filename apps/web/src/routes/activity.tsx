@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { Folder, Users } from "lucide-react"
+import { Clock3, Folder, Users } from "lucide-react"
+import { EmptyPlace } from "@/components/empty-place"
 import { useMemo, useState } from "react"
 import type { ActivityEntry } from "@worktable/types"
 import { Checkbox } from "@worktable/ui/components/checkbox"
@@ -264,7 +265,11 @@ function ActivityPage() {
           </button>
         </p>
       ) : entries.length === 0 ? (
-        <p className="mt-8 text-sm text-muted-foreground">Nothing yet.</p>
+        <EmptyPlace
+          icon={Clock3}
+          title="Nothing here yet"
+          description="What you and your agents do shows up here."
+        />
       ) : (
         <div className="mt-4">
           {groupByDay(entries).map((group) => (

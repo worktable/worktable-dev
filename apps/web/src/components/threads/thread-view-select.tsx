@@ -23,10 +23,13 @@ const VIEWS: Record<ThreadListView, string> = {
 export function ThreadViewSelect({
   value,
   onChange,
+  archive = true,
   className,
 }: {
   value: ThreadListView
   onChange: (view: ThreadListView) => void
+  /** Whether the archive is one of the choices. */
+  archive?: boolean
   className?: string
 }) {
   return (
@@ -45,8 +48,12 @@ export function ThreadViewSelect({
             {FILTERS[filter]}
           </SelectItem>
         ))}
-        <SelectSeparator />
-        <SelectItem value="archived">{VIEWS.archived}</SelectItem>
+        {archive && (
+          <>
+            <SelectSeparator />
+            <SelectItem value="archived">{VIEWS.archived}</SelectItem>
+          </>
+        )}
       </SelectContent>
     </Select>
   )

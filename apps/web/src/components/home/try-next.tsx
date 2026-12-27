@@ -184,7 +184,7 @@ function TryNextPanel({
   return (
     <section
       aria-labelledby={headingId}
-      className="order-3 min-w-0 @3xl/page:col-span-2"
+      className="min-w-0"
     >
       <div className="mb-2.5 flex min-h-8 items-center justify-between gap-3">
         <h2

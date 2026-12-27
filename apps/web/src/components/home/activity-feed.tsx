@@ -712,7 +712,9 @@ export function ActivityPanel({
             </button>
           </p>
         ) : entries.length === 0 && live.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing yet.</p>
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            Nothing here yet
+          </p>
         ) : (
           <>
             {live.length > 0 && (

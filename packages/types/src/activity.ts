@@ -251,6 +251,15 @@ export interface HomePlace {
   /** Who worked there, most recent first. */
   actors: ActivityActor[]
   lastAt: string
+  /** The newest sittings there, each listing only the docs in this place. */
+  runs: HomeRun[]
+}
+
+/** Who last changed each doc in one Space, where its history says. */
+export interface HomeEditors {
+  actors: ActivityActor[]
+  /** By doc path, an index into `actors`. */
+  byPath: Record<string, number>
 }
 
 /** A doc one person pinned to their own Home. */
@@ -268,11 +277,15 @@ export interface HomePin extends HomePinRef {
   revision?: string
   /** For an item with a picture, the version its picture is of. */
   picture?: string
+  /** When the doc last changed. */
+  updatedAt?: string
 }
 
 export interface HomeFeed {
   runs: HomeRun[]
   places: HomePlace[]
+  /** In one Space: who last changed each of its docs. */
+  editors?: HomeEditors
   /** The reader's own Home pins; absent in one Space, and for agents. */
   pins?: HomePin[]
   /** Across Spaces: temporary docs, soonest to archive first. */

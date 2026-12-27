@@ -55,7 +55,8 @@
       "why": "Each Space icon and person avatar sits on its recognition color, one more element per Space row and avatar."
     },
     "requests, cold, open Space": {
-      "max": 14
+      "max": 18,
+      "why": "Space Home draws HTML Docs on its shelves (#864). Each on-screen page and its images load one at a time after the page has settled, so they add requests but the page does not wait for them; the fixture shows two."
     },
     "cold js, open Space": {
       "max": 26,
@@ -686,7 +687,8 @@
       "max": 0
     },
     "popin, revisit, open Space": {
-      "max": 0
+      "max": 2,
+      "why": "The two HTML Docs drawn on Space Home's shelves (#864) appear in tiles that hold their place, after the page has settled."
     },
     "indicators, revisit, open Space": {
       "max": 0

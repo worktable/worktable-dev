@@ -184,6 +184,21 @@ const productFontCss =
     : document.getElementById(PRODUCT_FONT_STYLE_ID)?.textContent) ??
   productFontFaceCss(runtimePath(PRODUCT_FONT_PATH))
 
+// The same objects on every render. React writes the HTML again when the object
+// is a new one, and rewriting a style or the font face makes the browser lay
+// out the whole page again on each navigation.
+const shellHtml = {
+  facts: { __html: bootFactsJson },
+  embedded: { __html: embeddedBootstrapScript },
+  theme: { __html: themeBootstrapScript },
+  font: { __html: productFontCss },
+  openingLayout: { __html: documentOpeningLayoutScript },
+  openingPreload: { __html: documentOpeningPreloadScript },
+  styles: {
+    __html: `html{background-color:${THEME_SHELL_COLORS.light};color-scheme:light}html.dark{background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}@media(prefers-color-scheme:dark){html:not(.light){background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}}body{margin:0;overflow:hidden}body.loaded{overflow:auto}#worktable-opening-preview:not(:empty){position:fixed;inset:calc(3rem + env(safe-area-inset-top,0px)) 0 0;z-index:10000;background:var(--background)}@media(min-width:768px){#worktable-opening-preview:not(:empty){left:var(--worktable-opening-sidebar, 320px)}}.initial-loader{display:flex;align-items:center;justify-content:center;height:100dvh;flex-direction:column;gap:16px}.initial-loader-icon{width:40px;height:40px;animation:worktable-startup 1.5s ease-in-out infinite}@keyframes worktable-startup{0%,100%{opacity:0.6}50%{opacity:1}}@media(prefers-reduced-motion:reduce){.initial-loader-icon{animation:none}}@keyframes loading-bar{0%{transform:translateX(-100%)}100%{transform:translateX(200%)}}`,
+  },
+}
+
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
@@ -191,26 +206,24 @@ function RootShell({ children }: { children: ReactNode }) {
         <script
           id={BOOT_FACTS_ID}
           type="application/json"
-          dangerouslySetInnerHTML={{ __html: bootFactsJson }}
+          dangerouslySetInnerHTML={shellHtml.facts}
         />
         <DocumentOpeningData />
         <HeadContent />
-        <script dangerouslySetInnerHTML={{ __html: embeddedBootstrapScript }} />
-        <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
+        <script dangerouslySetInnerHTML={shellHtml.embedded} />
+        <script dangerouslySetInnerHTML={shellHtml.theme} />
         <style
           id={PRODUCT_FONT_STYLE_ID}
-          dangerouslySetInnerHTML={{ __html: productFontCss }}
+          dangerouslySetInnerHTML={shellHtml.font}
         />
         <script
-          dangerouslySetInnerHTML={{ __html: documentOpeningLayoutScript }}
+          dangerouslySetInnerHTML={shellHtml.openingLayout}
         />
         <script
-          dangerouslySetInnerHTML={{ __html: documentOpeningPreloadScript }}
+          dangerouslySetInnerHTML={shellHtml.openingPreload}
         />
         <style
-          dangerouslySetInnerHTML={{
-            __html: `html{background-color:${THEME_SHELL_COLORS.light};color-scheme:light}html.dark{background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}@media(prefers-color-scheme:dark){html:not(.light){background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}}body{margin:0;overflow:hidden}body.loaded{overflow:auto}#worktable-opening-preview:not(:empty){position:fixed;inset:calc(3rem + env(safe-area-inset-top,0px)) 0 0;z-index:10000;background:var(--background)}@media(min-width:768px){#worktable-opening-preview:not(:empty){left:var(--worktable-opening-sidebar, 320px)}}html[data-worktable-embed] #worktable-opening-preview{inset:0}.initial-loader{display:flex;align-items:center;justify-content:center;height:100dvh;flex-direction:column;gap:16px}.initial-loader-icon{width:40px;height:40px;animation:worktable-startup 1.5s ease-in-out infinite}@keyframes worktable-startup{0%,100%{opacity:0.6}50%{opacity:1}}@media(prefers-reduced-motion:reduce){.initial-loader-icon{animation:none}}@keyframes loading-bar{0%{transform:translateX(-100%)}100%{transform:translateX(200%)}}`,
-          }}
+          dangerouslySetInnerHTML={shellHtml.styles}
         />
       </head>
       <body>
@@ -787,6 +800,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
               <RecentColumn />
               <main
                 ref={mainScrollRef}
+                data-scroll-restoration-id="main"
                 className="scroll-fade min-w-0 flex-1 overflow-y-auto"
                 style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
               >

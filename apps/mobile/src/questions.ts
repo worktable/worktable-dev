@@ -154,7 +154,8 @@ export function useQuestions(asked: Asked | undefined) {
     question: questions[step]!,
     /** What was chosen here before going on, when going back to it. */
     given: progress.answers[step],
-    answered: (index: number) => progress.answers[index] !== undefined,
+    // One not answered yet comes back from storage as null.
+    answered: (index: number) => !!progress.answers[index],
     text: progress.text[step] ?? "",
     setText: (text: string) =>
       keep(id, { ...progress, text: { ...progress.text, [step]: text } }),

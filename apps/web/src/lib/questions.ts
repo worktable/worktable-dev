@@ -147,7 +147,8 @@ export function useQuestions(asked: AskedQuestions | undefined) {
     question: set.questions[step]!,
     /** What was chosen for this one before going on, when going back to it. */
     given: draft.answers[step],
-    answered: (index: number) => draft.answers[index] !== undefined,
+    // One not answered yet comes back from storage as null.
+    answered: (index: number) => !!draft.answers[index],
     text: draft.text[step] ?? "",
     setText: (text: string) =>
       setDraft(messageId, { ...draft, text: { ...draft.text, [step]: text } }),

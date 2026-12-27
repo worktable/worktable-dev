@@ -27,7 +27,7 @@ export const useStill = () =>
     () => still
   )
 
-const ease = Easing.bezier(0.33, 1, 0.68, 1)
+export const ease = Easing.bezier(0.33, 1, 0.68, 1)
 /**
  * The web app's one motion for a conversation: a row opens and closes in
  * place, its height and opacity together, so nothing around it jumps.

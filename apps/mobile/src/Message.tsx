@@ -396,6 +396,7 @@ export const MessageRow = memo(function MessageRow({
                 </View>
               ) : (
                 <RichMessage
+                  id={m.id}
                   menu={menu}
                   names={names}
                   body={m.body}

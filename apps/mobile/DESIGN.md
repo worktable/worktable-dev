@@ -79,18 +79,25 @@ button moves. Targets are at least 44 across.
 Holding a row opens what can be done with it. Tapping the open tab again goes to
 the top of its list.
 
+Holding words selects them, in a message as anywhere else on the phone. What can
+be done with them floats beside them, with Comment first. Holding the rest of a
+message, such as its name, opens what can be done with the message. `SelectWords`
+does this on Android; iPhone still picks the words on a page of their own.
+
 `SwipeTabs` are views of one thing, and they swipe. A filter isn't a tab, and
 the four places at the bottom don't swipe either. Use `Sideways`, or `Shelf` for
 cards, for anything that scrolls sideways: a plain ScrollView grows to fill the
 page, and inside a tab it can lose its swipe to the tabs.
 
-A sheet closes by dragging it down, tapping outside it or going back.
+A sheet closes by pulling it down, tapping outside it or going back. The page
+behind it darkens where it is. Only the sheet moves.
 
 ## Motion
 
-`motion.tsx` has the one curve and the one length, 180 ms. What appears or goes
-in a list opens and folds with `Presence`, so nothing around it jumps. Someone
-who asked their phone for less motion gets none of it.
+`motion.tsx` has the one curve and the one length, 180 ms. A sheet has further to
+go and takes 240. What appears or goes in a list opens and folds with
+`Presence`, so nothing around it jumps. Someone who asked their phone for less
+motion gets none of it.
 
 Haptics are for Done, a reaction and a long press on a message. Nothing else
 buzzes.

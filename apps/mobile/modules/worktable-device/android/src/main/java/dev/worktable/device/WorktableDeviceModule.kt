@@ -33,13 +33,12 @@ class WorktableDeviceModule : Module() {
       }
       runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess { network = callback }
     }
-    View(QuotePassage::class) {
-      Events("onPassage", "onPassageSize")
-      Prop("body") { view: QuotePassage, body: String ->
-        if (view.passage.text.toString() != body) view.passage.text = body
-      }
-      Prop("ink") { view: QuotePassage, color: Int -> view.passage.setTextColor(color) }
-      Prop("highlight") { view: QuotePassage, color: Int -> view.passage.highlightColor = color }
+    View(SelectWords::class) {
+      Events("onWords", "onChoice")
+      Prop("tint") { view: SelectWords, color: Int -> view.tint = color }
+      Prop("kept") { view: SelectWords, kept: Boolean -> view.kept = kept }
+      AsyncFunction("select") { view: SelectWords, id: String -> view.select(id) }
+      AsyncFunction("clear") { view: SelectWords -> view.clear() }
     }
     View(SidewaysArea::class) {}
     View(TextMarks::class) {

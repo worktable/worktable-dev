@@ -29,6 +29,8 @@ import { within } from "./model"
 const md = new MarkdownIt({ html: false, linkify: true })
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false })
 type Props = {
+  /** Once it is sent, its words can be selected by this. */
+  id?: string
   body: string
   path: string
   web: (path: string, title?: string) => void
@@ -300,6 +302,7 @@ function Checkbox({ done }: { done: boolean }) {
 }
 
 export const RichMessage = memo(function RichMessage({
+  id,
   body,
   path,
   web,
@@ -501,6 +504,7 @@ export const RichMessage = memo(function RichMessage({
     const content = (
       <Text
         key={key}
+        nativeID="words"
         onLongPress={menu}
         style={{
           fontFamily: face.heavy ? font.strong : family,
@@ -845,7 +849,7 @@ export const RichMessage = memo(function RichMessage({
     )
   }
   return (
-    <View>
+    <View nativeID={id && "words:" + id}>
       {stack(blocks(plain, 0))}
       {opened && (
         <OpenFile file={opened} path={path} close={() => open(undefined)} />

@@ -109,7 +109,7 @@ class CheckAlerts : JobService() {
 
     fun daily(c: Context) {
       if (c.getSystemService(JobScheduler::class.java).getPendingJob(DAILY) == null)
-        schedule(c, DAILY) { setPeriodic(TimeUnit.DAYS.toMillis(1)) }
+        schedule(c, DAILY) { setPeriodic(TimeUnit.DAYS.toMillis(1)).setPersisted(true) }
     }
     fun soon(c: Context) = schedule(c, SOON) { setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL) }
     fun cancel(c: Context) {

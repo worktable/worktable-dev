@@ -4,11 +4,12 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { z } from "zod"
 import { isHosted } from "../hosted.ts"
 import { participantKey } from "../participant-store.ts"
-import { addPhone, pushKeys, removePhones } from "../phone-store.ts"
+import { addPhone, hasPhones, pushKeys, removePhones } from "../phone-store.ts"
 import { ownerSignIn } from "../session-store.ts"
 import { teamsEnabled } from "../team-database.ts"
 import { isPushPublicKey } from "../web-push.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
+import { wsManager } from "../ws.ts"
 
 // How a phone signs up for notifications (phone-store.ts), for the person
 // signed in on it and nobody else.
@@ -67,13 +68,17 @@ pushRouter.put("/phone", async (c) => {
   const memberId = identity.team?.memberId
   if (teamsEnabled() && !(session && memberId))
     return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
+  const person = participantKey(identity)
+  const first = !hasPhones(person)
   const phone = await addPhone({
     ...parsed.data,
-    person: participantKey(identity),
+    person,
     ...(session && memberId
       ? { member: { id: memberId, sessionId: session } }
       : { signIn: await ownerSignIn() }),
   })
+  // Threads they have open read again, to say from now on what was read there.
+  if (first) wsManager.sendToPerson(person, { type: "thread_update" })
   setCookie(c, PHONE_COOKIE, phone.id, {
     httpOnly: true,
     sameSite: "Lax",

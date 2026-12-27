@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.provider.Settings
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -32,7 +31,10 @@ internal object ThreadAlerts {
   private const val CHECKED = "checked"
   /** The server key this phone is registered with Google for. */
   private const val KEY = "key"
-  private const val AT = "at"
+  /** With a thread after it: when what the phone last heard of it was sent. */
+  private const val HEARD = "heard:"
+  /** The Worktable stops trying to deliver a push after this long. */
+  private val KEPT = TimeUnit.DAYS.toMillis(3)
 
   private val worker = Executors.newSingleThreadExecutor()
   @Volatile private var inFront = false
@@ -231,15 +233,14 @@ internal object ThreadAlerts {
     val p = prefs(c)
     val origin = p.getString(ORIGIN, null) ?: return
     if (Build.VERSION.SDK_INT < 26 || p.getString(STATE, null) == "paused") return
-    // Jobs don't survive a restart of the phone. A message is as good a time.
-    CheckAlerts.daily(c)
     val m = manager(c)
     val thread = push.optString("thread").takeIf { it.startsWith("/") } ?: return
     val at = push.optLong("at")
-    // Google can bring them out of order.
-    val shown = m.activeNotifications.find { it.tag == thread && it.id == MESSAGE }
-      ?.notification?.extras?.getLong(AT) ?: 0
-    if (at < shown) return
+    // Google can bring them out of order, also after one was read or dismissed.
+    if (at < p.getLong(HEARD + thread, 0)) return
+    p.edit().apply {
+      for ((key, value) in p.all) if (key.startsWith(HEARD) && value is Long && value < at - KEPT) remove(key)
+    }.putLong(HEARD + thread, at).apply()
     val kind = push.optString("kind")
     // Read somewhere else, so there is nothing left to say here.
     if (kind == "read") {
@@ -266,8 +267,7 @@ internal object ThreadAlerts {
     // Names and words show only once the phone is unlocked.
     val message = if (title.isEmpty() || text.isEmpty()) built(what, "")
       else built(title, text).setSubText(name.takeIf { it != title })
-    m.notify(thread, MESSAGE, message.addExtras(Bundle().apply { putLong(AT, at) })
-      .setWhen(at).setShowWhen(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+    m.notify(thread, MESSAGE, message.setWhen(at).setShowWhen(true).setVisibility(Notification.VISIBILITY_PRIVATE)
       .setPublicVersion(built(what, "").build()).build())
   }
 }

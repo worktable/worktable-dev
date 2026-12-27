@@ -80,6 +80,10 @@ export function getRouter() {
 }
 
 declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** Opens the Threads page on a new thread. */
+    newThread?: boolean
+  }
   interface Register {
     router: ReturnType<typeof getRouter>;
   }

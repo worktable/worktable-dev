@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react"
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { ArrowRight } from "lucide-react"
+import { ArrowRight, FileText } from "lucide-react"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { WorktableAppIcon } from "@/components/worktable-app-icon"
+import { EmptyPlace } from "@/components/empty-place"
 import { FadeRow } from "@/components/fade-row"
 import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
 import { CardByline, DocCard, PinChip } from "@/components/home/doc-card"
@@ -158,7 +159,7 @@ function HomePage() {
     feed.data !== undefined
 
   const unpin = (pin: { spaceId: string; path: string }) =>
-    void homePins.unpin(pin).catch((error: unknown) => {
+    homePins.unpin(pin).catch((error: unknown) => {
       console.error("Failed to unpin from Home:", error)
       toast.error("Couldn’t unpin. Try again.")
     })
@@ -243,7 +244,11 @@ function HomePage() {
         // Quiet for two weeks: what came last, wherever it was.
         <>
           {runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing yet.</p>
+            <EmptyPlace
+              icon={FileText}
+              title="Nothing here yet"
+              description="What you and your agents make shows up here."
+            />
           ) : (
             <LatestRuns
               runs={runs}
@@ -338,7 +343,7 @@ function Pin({
   space: SpaceView | undefined
   /** Small, where room is short. */
   chip: boolean
-  onUnpin: () => void
+  onUnpin: () => Promise<unknown>
 }) {
   const doc = {
     spaceId: pin.spaceId,

@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router"
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import type { ActivityActor, HomeRun, HomeRunDoc } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
-import { MoreButton } from "@/components/home/home-cards"
+import { MoreButton, Reveal } from "@/components/home/home-cards"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { shortWhen } from "@/lib/activity-format"
+import { showTopOf } from "@/lib/motion"
 import { useActorName } from "@/lib/queries"
 
 /** A person's or agent's picture, at the size its place needs. */
@@ -82,16 +83,17 @@ export function RunRow({
 }) {
   const nameOf = useActorName()
   const [open, setOpen] = useState(false)
+  const row = useRef<HTMLLIElement>(null)
   const lead = leadDoc(run)
   if (!lead) return null
   const rest = run.docs.filter((doc) => doc !== lead)
   const others = rest.length + run.more
   return (
-    <li>
+    <li ref={row} className="scroll-mt-14">
       <Link
         to="/spaces/$spaceId/documents/$"
         params={{ spaceId: run.spaceId, _splat: lead.path }}
-        className="flex items-start gap-3.5 rounded-xl px-2.5 py-2.5 transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="flex items-start gap-3.5 rounded-xl press-row px-2.5 py-2.5 outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <ActorAvatar actor={run.actor} className="mt-0.5 size-9 text-xs" />
         <span className="min-w-0 flex-1">
@@ -121,14 +123,14 @@ export function RunRow({
       </Link>
       {others > 0 && (
         <div className="pr-2.5 pb-2 pl-[3.75rem]">
-          {open && (
-            <ul className="-mx-2.5 pb-2">
+          <Reveal open={open} className="-mx-2.5">
+            <ul className="pb-2">
               {rest.map((doc) => (
                 <li key={doc.path}>
                   <Link
                     to="/spaces/$spaceId/documents/$"
                     params={{ spaceId: run.spaceId, _splat: doc.path }}
-                    className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-sm text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg press-row px-2.5 text-sm text-foreground outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <DocumentFormatIcon
                       formatId={doc.formatId}
@@ -145,11 +147,14 @@ export function RunRow({
                 </li>
               )}
             </ul>
-          )}
+          </Reveal>
           <MoreButton
             count={others}
             open={open}
-            onToggle={() => setOpen((value) => !value)}
+            onToggle={() => {
+              if (open) showTopOf(row.current)
+              setOpen(!open)
+            }}
           />
         </div>
       )}

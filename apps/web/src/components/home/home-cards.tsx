@@ -2,6 +2,10 @@ import { lazy, Suspense, useState, type ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
 import type { ActivityActor, DocumentSummary } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+} from "@worktable/ui/components/collapsible"
 import { cn } from "@worktable/ui/lib/utils"
 import { HelpIcon } from "@/components/help/help"
 import { useActorName } from "@/lib/queries"
@@ -32,16 +36,37 @@ export function MoreButton({
       size="xs"
       aria-expanded={open}
       onClick={onToggle}
-      className={cn("rounded-full px-3 tabular-nums", className)}
+      className={cn(
+        "rounded-full px-3 tabular-nums [-webkit-tap-highlight-color:transparent] active:bg-surface-hover",
+        className
+      )}
     >
       {open ? "Show Less" : `${count} More`}
       <ChevronDown
         className={cn(
-          "text-muted-foreground transition-transform",
+          "text-muted-foreground transition-transform duration-250",
           open && "rotate-180"
         )}
       />
     </Button>
+  )
+}
+
+/** The rest of a list, which slides open and shut. */
+export function Reveal({
+  open,
+  className,
+  children,
+}: {
+  open: boolean
+  /** The panel's own, such as room at its sides for its rows' hover. */
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <Collapsible open={open}>
+      <CollapsibleContent className={className}>{children}</CollapsibleContent>
+    </Collapsible>
   )
 }
 

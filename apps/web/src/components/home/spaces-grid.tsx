@@ -25,7 +25,7 @@ export function SpacesGrid({
           <Link
             to="/spaces/$spaceId"
             params={{ spaceId: space.id }}
-            className="flex flex-col items-center gap-1.5 rounded-xl text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex press-tile flex-col items-center gap-1.5 rounded-xl text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <SpaceIcon
               space={space}

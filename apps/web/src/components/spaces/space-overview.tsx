@@ -10,7 +10,14 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { ArrowRight, ChevronRight, Folder, Plus } from "lucide-react"
+import {
+  ArrowRight,
+  ChevronRight,
+  FileText,
+  Folder,
+  Plus,
+  SearchX,
+} from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import type {
   ActivityActor,
@@ -26,6 +33,7 @@ import { recognitionColor } from "@worktable/types/recognition"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
+import { EmptyPlace } from "@/components/empty-place"
 import { FadeRow } from "@/components/fade-row"
 import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
 import { SwipeTabs } from "@/components/swipe-tabs"
@@ -47,6 +55,7 @@ import { DocumentFormatIcon } from "@/components/document-format-icon"
 import {
   FileRow,
   FileRows,
+  FileRowsSkeleton,
   FileTable,
   FindField,
   RecordChips,
@@ -352,7 +361,7 @@ export function SpaceOverview({
                       ? "Archived"
                       : "Missing"
                 }
-                onUnpin={canEdit ? () => void unpin(pin.path) : undefined}
+                onUnpin={canEdit ? () => unpin(pin.path) : undefined}
               />
             ))}
           </FadeRow>
@@ -372,7 +381,13 @@ export function SpaceOverview({
       </button>
     </p>
   )
-  const nothing = <p className="text-sm text-muted-foreground">Nothing yet.</p>
+  const nothing = (
+    <EmptyPlace
+      icon={FileText}
+      title="Nothing here yet"
+      description="What you and your agents make shows up here."
+    />
+  )
   const allActivity = (
     <Link
       to="/activity"
@@ -615,7 +630,7 @@ function PhoneTabs({
         {
           value: "threads",
           label: "Threads",
-          content: <Suspense fallback={null}>{threads}</Suspense>,
+          content: <Suspense fallback={<LatestSkeleton />}>{threads}</Suspense>,
         },
       ]}
     />
@@ -648,9 +663,9 @@ function PhoneFiles({
         )
       ).slice(0, FOUND_ROWS)
     : null
-  if (loading) return <LatestSkeleton />
+  if (loading) return <FileRowsSkeleton />
   if (documents.length === 0) {
-    return <p className="text-sm text-muted-foreground">Nothing yet.</p>
+    return <EmptyPlace icon={Folder} title="No files yet" />
   }
   return (
     <div className="space-y-2">
@@ -662,7 +677,7 @@ function PhoneFiles({
       {!found ? (
         list
       ) : found.length === 0 ? (
-        <p className="py-3 text-sm text-muted-foreground">Nothing found.</p>
+        <EmptyPlace icon={SearchX} title="Nothing found" />
       ) : (
         <ul className="divide-y divide-border/60">
           {found.map((document) => {

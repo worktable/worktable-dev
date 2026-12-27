@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { ChevronRight, Clock3, Folder } from "lucide-react"
-import { lazy, Suspense, useState } from "react"
+import { lazy, Suspense, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
@@ -13,6 +13,7 @@ import {
 import { activityQueryKeys } from "@/lib/activity"
 import { documentQueryKeys } from "@/lib/documents-queries"
 import { setDocumentLifetime } from "@/lib/lifetime"
+import { leave } from "@/lib/motion"
 import { datedSegment } from "@/lib/tree"
 
 const ArchivingSheet = lazy(() => import("./archiving-sheet"))
@@ -67,7 +68,7 @@ export function archivingGroups(items: ArchivingItem[]): ArchivingGroup[] {
 /** Keeps every doc in a group, then refreshes the lists that show them. */
 function useKeepGroup() {
   const queryClient = useQueryClient()
-  return async (group: ArchivingGroup) => {
+  return async (group: ArchivingGroup, row: HTMLElement | null) => {
     const paths = group.items.map((item) => item.document.path)
     let failed = 0
     // A few at a time: a folder can hold many.
@@ -79,6 +80,7 @@ function useKeepGroup() {
       )
       failed += results.filter((result) => result.status === "rejected").length
     }
+    const back = failed > 0 ? undefined : await leave(row)
     await Promise.all([
       queryClient.invalidateQueries({
         queryKey: documentQueryKeys.list(group.spaceId),
@@ -86,6 +88,7 @@ function useKeepGroup() {
       }),
       queryClient.invalidateQueries({ queryKey: activityQueryKeys.all }),
     ])
+    window.setTimeout(() => back?.(), 150)
     if (failed > 0) toast.error("Couldn’t keep everything. Try again.")
     else
       toast.success(
@@ -106,9 +109,13 @@ export function ArchivingRow({
 }) {
   const keep = useKeepGroup()
   const [keeping, setKeeping] = useState(false)
+  const row = useRef<HTMLLIElement>(null)
   const name = "min-w-0 flex-1 truncate hover:text-primary-text"
   return (
-    <li className="flex min-h-10 min-w-0 items-center gap-2.5 text-[0.8125rem]">
+    <li
+      ref={row}
+      className="flex min-h-10 min-w-0 items-center gap-2.5 text-[0.8125rem]"
+    >
       {group.folder ? (
         <Folder className="size-4 shrink-0 text-primary/60" />
       ) : (
@@ -147,7 +154,7 @@ export function ArchivingRow({
         disabled={keeping}
         onClick={() => {
           setKeeping(true)
-          void keep(group).finally(() => setKeeping(false))
+          void keep(group, row.current).finally(() => setKeeping(false))
         }}
       >
         Keep

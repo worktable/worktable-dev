@@ -1,5 +1,6 @@
 import { Link, Navigate, useParams, useRouterState } from "@tanstack/react-router"
-import { ChevronLeft, ChevronRight, Folder, FolderOpen, Plus, X } from "lucide-react"
+import { ChevronLeft, ChevronRight, Folder, FolderOpen, Plus, SearchX, X } from "lucide-react"
+import { EmptyPlace } from "@/components/empty-place"
 import {
   createContext,
   useContext,
@@ -694,9 +695,11 @@ function NarrowFolderPage({
       {!loading && (
         <nav aria-label={label} data-perf="folder-list" className="mt-3">
           {shown.length === 0 ? (
-            <p className="py-3 text-sm text-muted-foreground">
-              {wanted ? "Nothing found." : "Nothing here yet."}
-            </p>
+            wanted ? (
+              <EmptyPlace icon={SearchX} title="Nothing found" />
+            ) : (
+              <EmptyPlace icon={FolderOpen} title="Nothing here yet" />
+            )
           ) : (
             <RowMenus.Provider value={canEdit ? rowMenus : null}>
               <ul className="divide-y divide-border/60">

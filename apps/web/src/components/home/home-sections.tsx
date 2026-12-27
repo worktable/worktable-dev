@@ -12,17 +12,23 @@ import { COMMENT_HASH_PREFIX } from "@worktable/types/constants"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { ThreadLink } from "@/components/home/activity-feed"
-import { MoreButton, sectionHeading, Tip } from "@/components/home/home-cards"
+import {
+  MoreButton,
+  Reveal,
+  sectionHeading,
+  Tip,
+} from "@/components/home/home-cards"
 import { ActorAvatar } from "@/components/home/home-latest"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
+import { leave, showTopOf } from "@/lib/motion"
 import { useActorName, useSpaces, useWorkspace } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
 import { openSettings } from "@/lib/settings-open"
 
 const itemClass =
-  "group/row relative flex items-center transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-surface-hover"
+  "group/row relative flex items-center transition-colors hover:bg-surface-hover"
 
 // ── Pending ────────────────────────────────────────────────
 
@@ -50,9 +56,10 @@ function PendingRow({
   item: PendingItem
   spaceName?: string
   /** Lets the item go without answering it. */
-  onDone: (id: string) => void
+  onDone: (id: string, row: HTMLElement | null) => Promise<void>
 }) {
   const nameOf = useActorName()
+  const [leaving, setLeaving] = useState(false)
   const { data: workspace } = useWorkspace()
   // Requests, comments and agents asking to join say who.
   const from = "from" in item ? item.from : null
@@ -109,7 +116,7 @@ function PendingRow({
     (item.kind === "threadRequest" && !item.guestReviews) ||
     item.kind === "commentRequest"
   const className =
-    "flex min-w-0 flex-1 items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    "flex min-w-0 flex-1 press-row items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   const children = (
     <>
       {from ? (
@@ -197,10 +204,22 @@ function PendingRow({
           <button
             type="button"
             aria-label="Done"
-            onClick={() => onDone(item.id)}
+            aria-disabled={leaving}
+            onClick={(event) => {
+              if (leaving) return
+              setLeaving(true)
+              void onDone(item.id, event.currentTarget.closest("li")).finally(
+                () => setLeaving(false)
+              )
+            }}
             // The pad around it makes a finger's target of 44px, so a near
             // miss does not open the row.
-            className="relative flex size-9 cursor-pointer items-center justify-center rounded-[10px] border border-card-border bg-card text-muted-foreground outline-none before:absolute before:-inset-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:size-8"
+            className={cn(
+              "relative flex size-9 press-tile cursor-pointer items-center justify-center rounded-[10px] border outline-none before:absolute before:-inset-1 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:size-8",
+              leaving
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-card-border bg-card text-muted-foreground hover:text-foreground"
+            )}
           >
             <Check className="size-4" />
           </button>
@@ -251,10 +270,18 @@ export function PendingSection({
 }) {
   const pending = usePending(spaceId)
   const markDone = useMarkPendingDone(spaceId)
-  const done = (id: string) =>
-    markDone.mutate(id, {
-      onError: () => toast.error("Couldn’t save. Try again."),
-    })
+  const done = async (id: string, row: HTMLElement | null) => {
+    // The last one takes the section with it.
+    const last = items.length === 1 && !gettingStarted
+    const back = await leave(last ? section.current : row)
+    try {
+      await markDone.mutateAsync(id)
+    } catch {
+      toast.error("Couldn’t save. Try again.")
+    } finally {
+      back()
+    }
+  }
   const { data: spaces } = useSpaces()
   const [showAll, setShowAll] = useState(false)
   const names = new Map((spaces ?? []).map((space) => [space.id, space.name]))
@@ -283,12 +310,35 @@ export function PendingSection({
     )
   }
   if (items.length === 0 && !failed && !gettingStarted) return null
-  const shown = showAll ? items : items.slice(0, PENDING_ROWS)
+  const extra = items.length - PENDING_ROWS
+  const lastShown = gettingStarted
+    ? -1
+    : showAll || extra <= 0
+      ? items.length - 1
+      : PENDING_ROWS - 1
+  const row = (item: PendingItem, index: number) => (
+    <li
+      key={item.id}
+      className={cn(
+        itemClass,
+        index === 0 && "rounded-t-2xl",
+        index === lastShown && "rounded-b-2xl"
+      )}
+    >
+      <PendingRow
+        item={item}
+        onDone={done}
+        spaceName={
+          spaceId || !item.spaceId ? undefined : names.get(item.spaceId)
+        }
+      />
+    </li>
+  )
   return (
     <section
       ref={section}
       aria-labelledby="pending-heading"
-      className={cn("min-w-0", className)}
+      className={cn("min-w-0 scroll-mt-14", className)}
     >
       <div className="mb-2.5 flex items-center gap-1.5">
         <h2 id="pending-heading" className={sectionHeading}>
@@ -317,26 +367,33 @@ export function PendingSection({
         </p>
       ) : (
         <>
-          <ul className="divide-y divide-border/70 rounded-2xl card-surface">
-            {shown.map((item) => (
-              <li key={item.id} className={itemClass}>
-                <PendingRow
-                  item={item}
-                  onDone={done}
-                  spaceName={
-                    spaceId || !item.spaceId
-                      ? undefined
-                      : names.get(item.spaceId)
-                  }
-                />
-              </li>
-            ))}
+          <div className="divide-y divide-border/70 rounded-2xl card-surface">
+            {items.length > 0 && (
+              <ul className="divide-y divide-border/70">
+                {items.slice(0, PENDING_ROWS).map(row)}
+              </ul>
+            )}
+            {extra > 0 && (
+              <Reveal open={showAll}>
+                <ul className="divide-y divide-border/70">
+                  {items
+                    .slice(PENDING_ROWS)
+                    .map((item, index) => row(item, index + PENDING_ROWS))}
+                </ul>
+              </Reveal>
+            )}
             {gettingStarted && (
-              <li className={itemClass}>
+              <div
+                className={cn(
+                  itemClass,
+                  "rounded-b-2xl",
+                  items.length === 0 && "rounded-t-2xl"
+                )}
+              >
                 <Link
                   to="/spaces/$spaceId"
                   params={{ spaceId: gettingStarted.space.id }}
-                  className="flex min-w-0 flex-1 items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  className="flex min-w-0 flex-1 items-center gap-3.5 rounded-[inherit] press-row p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 >
                   <span className="flex size-9 shrink-0 items-center justify-center">
                     <ProgressRing
@@ -355,14 +412,17 @@ export function PendingSection({
                     </span>
                   </span>
                 </Link>
-              </li>
+              </div>
             )}
-          </ul>
-          {items.length > PENDING_ROWS && (
+          </div>
+          {extra > 0 && (
             <MoreButton
-              count={items.length - PENDING_ROWS}
+              count={extra}
               open={showAll}
-              onToggle={() => setShowAll((value) => !value)}
+              onToggle={() => {
+                if (showAll) showTopOf(section.current)
+                setShowAll(!showAll)
+              }}
               className="mt-2.5"
             />
           )}

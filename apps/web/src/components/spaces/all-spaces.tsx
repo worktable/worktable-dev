@@ -35,7 +35,7 @@ export function AllSpaces() {
                 to="/spaces/$spaceId"
                 params={{ spaceId: space.id }}
                 aria-label={space.name}
-                className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                className="absolute -inset-x-2 inset-y-0 rounded-lg press-row outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               />
               <SpaceIcon space={space} size="lg" />
               <span className="min-w-0 flex-1">

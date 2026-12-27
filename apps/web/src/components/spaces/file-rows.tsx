@@ -23,12 +23,17 @@ const FILE_ROWS = 60
 function RowLink({
   spaceId,
   file,
+  wide = false,
 }: {
   spaceId: string
   file: Pick<SpaceFile, "path" | "name" | "count">
+  /** Past the row's own edges, where the row has no room at its sides. */
+  wide?: boolean
 }) {
-  const className =
-    "absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+  const className = cn(
+    "absolute inset-0 rounded-lg press-row outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    wide && "-inset-x-2"
+  )
   return file.count !== undefined ? (
     <Link
       to="/spaces/$spaceId/folders/$"
@@ -197,7 +202,7 @@ export function FileRow({
 }) {
   return (
     <div className="relative flex min-h-[3.25rem] min-w-0 items-center gap-3 py-1.5">
-      <RowLink spaceId={spaceId} file={{ path, name, count }} />
+      <RowLink spaceId={spaceId} file={{ path, name, count }} wide />
       {icon}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
@@ -263,6 +268,26 @@ export function FileRows({
   )
 }
 
+/** The find field and rows of a folder that is on its way. */
+export function FileRowsSkeleton() {
+  return (
+    <div aria-hidden className="animate-pulse">
+      <div className="mb-2 h-11 rounded-xl bg-muted" />
+      <div className="divide-y divide-border/60">
+        {["w-2/5", "w-3/5", "w-1/3", "w-1/2", "w-2/5", "w-1/2"].map(
+          (width, index) => (
+            <div key={index} className="flex h-[3.25rem] items-center gap-3">
+              <div className="size-[1.125rem] rounded bg-muted" />
+              <div className={cn("h-3.5 rounded bg-muted", width)} />
+              <div className="ml-auto size-5 rounded-full bg-muted" />
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  )
+}
+
 /** Narrows a list to what someone types. */
 export function FindField({
   label,
@@ -306,7 +331,7 @@ export function RecordChips({
           key={collection.id}
           to="/spaces/$spaceId/records/$"
           params={{ spaceId, _splat: collection.id }}
-          className="inline-flex h-9 max-w-full items-center gap-2 rounded-lg border border-border px-3 text-[0.8125rem] text-foreground transition-colors hover:border-foreground/15 hover:bg-surface-hover"
+          className="inline-flex h-9 max-w-full press-tile items-center gap-2 rounded-lg border border-border px-3 text-[0.8125rem] text-foreground hover:border-foreground/15 hover:bg-surface-hover"
         >
           <Database className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate">{collection.name}</span>

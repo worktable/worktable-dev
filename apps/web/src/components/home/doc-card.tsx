@@ -20,6 +20,7 @@ import { Tip } from "@/components/home/home-cards"
 import { ActorAvatar } from "@/components/home/home-latest"
 import { useTheme } from "@/components/theme-provider"
 import { shortWhen } from "@/lib/activity-format"
+import { leave } from "@/lib/motion"
 import { useActorName } from "@/lib/queries"
 import { spaceAccessKey } from "@/lib/team-access"
 import { BASE_URL } from "@/lib/http"
@@ -385,7 +386,7 @@ export function DocCard({
   uncounted?: number
   /** An archived or missing doc: shown, not opened. */
   disabled?: string
-  onUnpin?: () => void
+  onUnpin?: Unpin
   className?: string
 }) {
   const others = (more?.length ?? 0) + uncounted > 0 && (
@@ -398,7 +399,7 @@ export function DocCard({
     <PinMenu onUnpin={onUnpin}>
       <div
         className={cn(
-          "group relative flex h-46 min-w-0 flex-col rounded-xl card-surface-interactive card-surface",
+          "group relative flex h-46 min-w-0 press-tile flex-col rounded-xl card-surface-interactive card-surface",
           preview ? "p-2 pb-3" : "p-3.5 pb-3",
           className
         )}
@@ -482,15 +483,32 @@ export function DocCardsSkeleton({
 
 // ── Pins ───────────────────────────────────────────────────
 
+/** Settles once the pin is gone, or could not be removed. */
+type Unpin = () => Promise<unknown>
+
+/** The pin closes up, or the whole section with the last one. */
+async function unpinFrom(pin: HTMLElement | null, unpin: Unpin) {
+  const last = pin?.parentElement?.childElementCount === 1
+  const back = await leave(
+    last ? pin.closest("section") : pin,
+    last ? "height" : "width"
+  )
+  await unpin()
+  // Once the list without it has rendered; a pin still there comes back.
+  window.setTimeout(back, 150)
+}
+
 /** Shown on hover where a pointer can hover, and by keyboard. */
-function UnpinButton({ onUnpin }: { onUnpin: () => void }) {
+function UnpinButton({ onUnpin }: { onUnpin: Unpin }) {
   return (
     <span className="absolute top-2 right-2 hidden opacity-0 transition-opacity group-hover:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:hover)]:flex">
       <Tip label="Unpin">
         <button
           type="button"
           aria-label="Unpin"
-          onClick={onUnpin}
+          onClick={(event) =>
+            void unpinFrom(event.currentTarget.closest("[data-pin]"), onUnpin)
+          }
           className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-card-border bg-card text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <PinOff className="size-3.5" />
@@ -511,13 +529,14 @@ function PinMenu({
   onUnpin,
   children,
 }: {
-  onUnpin?: () => void
+  onUnpin?: Unpin
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const start = useRef({ x: 0, y: 0 })
   const held = useRef(false)
+  const pin = useRef<HTMLDivElement>(null)
   const clear = () => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
@@ -530,7 +549,7 @@ function PinMenu({
   useEffect(() => clear, [])
   if (!onUnpin) return children
   return (
-    <div className="relative min-w-0 shrink-0">
+    <div ref={pin} data-pin className="relative min-w-0 shrink-0">
       <div
         onPointerDown={(event) => {
           held.current = false
@@ -575,7 +594,9 @@ function PinMenu({
           className="pointer-events-none absolute inset-x-0 bottom-0 h-0"
         />
         <DropdownMenuContent align="start" className="w-40">
-          <DropdownMenuItem onClick={onUnpin}>
+          <DropdownMenuItem
+            onClick={() => void unpinFrom(pin.current, onUnpin)}
+          >
             <PinOff className="mr-2 size-4" />
             Unpin
           </DropdownMenuItem>
@@ -595,11 +616,11 @@ export function PinChip({
   doc: CardDoc
   tint: CSSProperties
   disabled?: string
-  onUnpin?: () => void
+  onUnpin?: Unpin
 }) {
   return (
     <PinMenu onUnpin={onUnpin}>
-      <div className="group relative flex h-[3.25rem] min-w-0 items-center gap-2.5 rounded-xl card-surface-interactive card-surface py-1.5 pr-3 pl-1.5">
+      <div className="group relative flex h-[3.25rem] min-w-0 press-tile items-center gap-2.5 rounded-xl card-surface-interactive card-surface py-1.5 pr-3 pl-1.5">
         {!disabled && (
           <Link
             to="/spaces/$spaceId/documents/$"

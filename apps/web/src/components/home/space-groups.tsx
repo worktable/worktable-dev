@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { ArrowRight } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type {
   ActivityActor,
   HomePlace,
@@ -8,7 +8,7 @@ import type {
   HomeRunDoc,
 } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
-import { MoreButton, Tracker } from "@/components/home/home-cards"
+import { MoreButton, Reveal, Tracker } from "@/components/home/home-cards"
 import {
   ActorAvatar,
   leadDoc,
@@ -18,6 +18,7 @@ import {
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import type { SpaceView } from "@/lib/api"
 import { useIsNew } from "@/lib/home-visit"
+import { showTopOf } from "@/lib/motion"
 import { useActorName } from "@/lib/queries"
 
 /** Docs under each Space before More, one from each of its newest sittings. */
@@ -75,7 +76,7 @@ function DocRow({
       <Link
         to="/spaces/$spaceId/documents/$"
         params={{ spaceId, _splat: doc.path }}
-        className="block rounded-lg px-2.5 py-[0.4375rem] transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="block rounded-lg press-row px-2.5 py-[0.4375rem] outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="flex items-start gap-3">
           <span
@@ -130,12 +131,26 @@ function SpaceGroup({
   order: number
 }) {
   const [open, setOpen] = useState(false)
+  const section = useRef<HTMLElement>(null)
   const { shown, rest, uncounted } = groupDocs(runs, limit)
   const others = rest.length + uncounted
-  const added = open ? rest.slice(0, MORE_DOCS) : []
+  const added = rest.slice(0, MORE_DOCS)
   const further = others - added.length
+  const row = (item: GroupDoc) => (
+    <DocRow
+      key={item.doc.path}
+      {...item}
+      spaceId={space.id}
+      isNew={isNew(space.id, item.doc, item.actor)}
+    />
+  )
   return (
-    <section aria-label={space.name} style={{ order }} className="min-w-0">
+    <section
+      ref={section}
+      aria-label={space.name}
+      style={{ order }}
+      className="min-w-0 scroll-mt-4"
+    >
       <div
         className={cn("mb-1 flex items-center", compact ? "gap-3" : "gap-2")}
       >
@@ -144,7 +159,7 @@ function SpaceGroup({
           params={{ spaceId: space.id }}
           tabIndex={-1}
           aria-hidden
-          className="shrink-0"
+          className="shrink-0 press-tile"
         >
           <SpaceIcon
             space={space}
@@ -176,22 +191,21 @@ function SpaceGroup({
       </div>
       {/* Docs line up under the Space's name. */}
       <div className={compact ? "pl-[3.25rem]" : "pl-11"}>
-        <ul className="-mx-2.5">
-          {[...shown, ...added].map((item) => (
-            <DocRow
-              key={item.doc.path}
-              {...item}
-              spaceId={space.id}
-              isNew={isNew(space.id, item.doc, item.actor)}
-            />
-          ))}
-        </ul>
+        <ul className="-mx-2.5">{shown.map(row)}</ul>
+        {added.length > 0 && (
+          <Reveal open={open} className="-mx-2.5">
+            <ul>{added.map(row)}</ul>
+          </Reveal>
+        )}
         {others > 0 && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1.5">
             <MoreButton
               count={others}
               open={open}
-              onToggle={() => setOpen((value) => !value)}
+              onToggle={() => {
+                if (open) showTopOf(section.current)
+                setOpen(!open)
+              }}
             />
             {open && further > 0 && (
               <Link

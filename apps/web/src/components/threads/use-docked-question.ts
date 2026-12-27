@@ -15,6 +15,7 @@ const NONE: ThreadMessage[] = []
 /**
  * The oldest question the thread still asks the reader, for above its message
  * box, and the messages with it taken out of them until it is answered.
+ * `undocked` has it among them, for when the box writes to someone else.
  */
 export function useDockedQuestion(
   location: ThreadLocation,
@@ -54,13 +55,13 @@ export function useDockedQuestion(
       : undefined
   )
   const openId = open?.id
-  const shown = useMemo(() => {
+  const undocked = useMemo(() => {
     if (!messages.some(messageQuestion)) return messages
-    const list = messages.flatMap((message): ThreadMessage[] => {
+    const list = messages.map((message): ThreadMessage => {
       const asked = messageQuestion(message)
-      if (!asked) return [message]
-      if (message.id === openId) return []
-      return [{ ...message, body: questionMessage(asked, { choices: false }) }]
+      return asked
+        ? { ...message, body: questionMessage(asked, { choices: false }) }
+        : message
     })
     // An answer shows at once, while it can still be taken back.
     for (const message of messages) {
@@ -81,6 +82,11 @@ export function useDockedQuestion(
       } as ThreadMessage)
     }
     return list
-  }, [messages, openId, closed, data])
-  return { questions, messages: shown }
+  }, [messages, closed, data])
+  const shown = useMemo(
+    () =>
+      openId ? undocked.filter((message) => message.id !== openId) : undocked,
+    [undocked, openId]
+  )
+  return { questions, messages: shown, undocked }
 }

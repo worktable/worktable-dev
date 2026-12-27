@@ -21,7 +21,11 @@ export function DockedQuestion({
   const place = `${messageId}:${step}`
   const folded = foldedAt === place
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
+    <div
+      // It stands in for its row, so having it in view counts as read.
+      id={`thread-message-${messageId}`}
+      className="mx-auto w-full max-w-3xl px-4 sm:px-6"
+    >
       <div className="relative animate-in overflow-hidden rounded-2xl card-surface duration-200 fade-in-0 slide-in-from-bottom-3 motion-reduce:animate-none">
         <button
           type="button"

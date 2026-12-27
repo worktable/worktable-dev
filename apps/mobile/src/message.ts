@@ -84,7 +84,7 @@ export function outgoingRequest(job: Job) {
     body,
     to: job.to?.id,
     attachmentIds: job.draft.files.map((f) => f.file!.id),
-    inReplyTo: reply?.id,
+    inReplyTo: reply?.id ?? job.inReplyTo,
     responseTo: job.apart
       ? null
       : reply
@@ -92,7 +92,9 @@ export function outgoingRequest(job: Job) {
           ? reply.id
           : null
         : undefined,
-    responseIdentityId: job.responder ?? null,
+    // Someone named in a thread that exists says who is asked.
+    responseIdentityId:
+      job.responder ?? (job.thread && job.to ? undefined : null),
     idempotencyKey: job.key,
     answering: job.answering,
   }

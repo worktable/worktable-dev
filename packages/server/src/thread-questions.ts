@@ -1,4 +1,5 @@
 import {
+  ThreadQuestionLinkSchema,
   answerMessage,
   documentReferenceHref,
   parseDocumentReference,
@@ -11,6 +12,7 @@ import {
   type ThreadQuestionLink,
 } from "@worktable/types"
 import { documentAt } from "./document-query.ts"
+import { mcpContentUrl } from "./mcp/chat-links.ts"
 import { requireParticipant, resolveParticipant } from "./participant-store.ts"
 import { canAccessSpace } from "./team-policy.ts"
 import {
@@ -47,7 +49,9 @@ export async function askInThread(
   }: Omit<PostThreadInput, "body" | "question" | "answers"> & {
     to: string
     questions: AskedQuestion[]
-  }
+  },
+  /** Where this Worktable's own links point, as the agent is given them. */
+  origin?: string
 ): Promise<ThreadPostResult> {
   const person = await requireParticipant(post.to)
   if (person.kind !== "human")
@@ -57,7 +61,7 @@ export async function askInThread(
     )
   const question = {
     questions: await Promise.all(
-      questions.map((asked) => storedQuestion(identity, asked))
+      questions.map((asked) => storedQuestion(asked, origin))
     ),
   }
   return postThreadMessage(identity, {
@@ -68,8 +72,8 @@ export async function askInThread(
 }
 
 async function storedQuestion(
-  identity: ThreadIdentity,
-  { kind, question, context, choices, recommended, link }: AskedQuestion
+  { kind, question, context, choices, recommended, link }: AskedQuestion,
+  origin?: string
 ): Promise<ThreadQuestion> {
   if (kind === "review" && !link)
     throw new ThreadError(
@@ -100,7 +104,7 @@ async function storedQuestion(
     context,
     ...(offered ? { choices: offered } : {}),
     ...(index === undefined ? {} : { recommended: index }),
-    ...(link ? { link: await questionLink(identity, link) } : {}),
+    ...(link ? { link: await questionLink(link, origin) } : {}),
   }
 }
 
@@ -130,19 +134,28 @@ export async function withdrawQuestion(
   return { threadId: stored.id, revision: stored.revision, withdrawn: changed }
 }
 
+/** The path of a link into this Worktable; another one's Docs are web pages. */
+function pathHere(link: string, origin: string | undefined): string | undefined {
+  if (link.startsWith("/") && !link.startsWith("//")) return link
+  if (!origin) return undefined
+  const { href, searchParams } = new URL(link)
+  // Over Worktable Link the path travels in the address.
+  const to = searchParams.get("to")
+  if (to && mcpContentUrl(origin, to) === href) return to
+  const home = mcpContentUrl(origin, "/")
+  return href.startsWith(home) ? href.slice(home.length - 1) : undefined
+}
+
 /** A Doc of this Worktable by its address there, or any other web page. */
 async function questionLink(
-  identity: ThreadIdentity,
-  link: string
+  link: string,
+  origin: string | undefined
 ): Promise<ThreadQuestionLink> {
-  let url: URL | undefined
-  try {
-    url = new URL(link, "http://worktable.invalid")
-  } catch {
-    // Refused below with what a link may be.
-  }
+  const path = URL.canParse(link, "http://worktable.invalid")
+    ? pathHere(link, origin)
+    : undefined
   const [, space, encoded] =
-    url?.pathname.match(/\/spaces\/([^/]+)\/documents\/(.+)$/) ?? []
+    path?.match(/^\/spaces\/([^/]+)\/documents\/([^?#]+)/) ?? []
   if (space && encoded) {
     const spaceId = decodeURIComponent(space)
     const { path } = parseDocumentReference(encoded)
@@ -152,26 +165,22 @@ async function questionLink(
         : undefined
     if (document)
       return {
-        title: document.title,
+        title: document.title.slice(0, 200),
         href: documentReferenceHref(spaceId, document.path),
       }
   }
-  if (
-    !url ||
-    url.host === "worktable.invalid" ||
-    !["http:", "https:"].includes(url.protocol)
-  )
+  const url = URL.canParse(link) ? new URL(link) : undefined
+  const page = ThreadQuestionLinkSchema.safeParse({
+    title:
+      url && `${url.host}${url.pathname === "/" ? "" : url.pathname}`.slice(0, 200),
+    href: url?.href,
+  })
+  if (!url || !["http:", "https:"].includes(url.protocol) || !page.success)
     throw new ThreadError(
       "FORBIDDEN",
       "link must be a Doc's urlToSendInChat or a web address."
     )
-  return {
-    title: `${url.host}${url.pathname === "/" ? "" : url.pathname}`.slice(
-      0,
-      200
-    ),
-    href: url.href,
-  }
+  return page.data
 }
 
 /**

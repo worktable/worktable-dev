@@ -69,6 +69,37 @@ test("messages leave in the order they were written, and one lost on the way is 
   outbox.close()
 })
 
+test("an answer can be taken back for a moment, and goes at once when the app is put away or something follows it", async () => {
+  const { outbox, log } = harness()
+  const answer = (key, more) =>
+    job(key, { closes: "msg_q", until: Date.now() + 60_000, ...more })
+  outbox.add(answer("undone"))
+  await settle()
+  assert.equal(outbox.remove("undone")?.key, "undone")
+  outbox.add(answer("left"))
+  await settle()
+  assert.deepEqual(log.posted, [])
+  // It is on the phone by now, so closing the app doesn't lose it.
+  assert.deepEqual(
+    log.saved.map((item) => item.key),
+    ["left"]
+  )
+  outbox.hurry()
+  await settle()
+  outbox.add(answer("first"))
+  outbox.add(job("second"))
+  await settle()
+  await settle()
+  assert.deepEqual(log.posted, ["left", "first", "second"])
+  outbox.add(answer("later", { until: Date.now() + 30 }))
+  await settle()
+  assert.equal(log.posted.length, 3)
+  await new Promise((done) =>
+    outbox.subscribe(() => log.posted.at(-1) === "later" && done())
+  )
+  outbox.close()
+})
+
 test("a sent message is reported with the files its upload gave it", async () => {
   const sent = []
   const outbox = new Outbox({

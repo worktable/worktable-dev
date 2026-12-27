@@ -56,9 +56,11 @@ import { Search } from "./Search"
 import { Space } from "./Space"
 import { Destination } from "./Threads"
 import { ConversationView } from "./Conversation"
+import { ItemScreen } from "./Item"
 import { useKeepNewThreadDrafts } from "./drafts"
 import { noteOpened } from "./visit"
 import type { Routes, Screen } from "./navigation"
+import { dropAnswers } from "./questions"
 
 const Stack = createNativeStackNavigator<Routes>()
 /** Nothing to see, and there whatever screen is open. */
@@ -212,6 +214,7 @@ function Phone() {
           onPress: async () => {
             try {
               await forget()
+              dropAnswers()
               setLink(undefined)
               setConnection(undefined)
               setAddress("")
@@ -421,6 +424,7 @@ function Phone() {
               route.params.job ? { animation: "none" } : {}
             }
           />
+          <Stack.Screen name="Item" component={ItemScreen} />
           <Stack.Screen name="Notes" component={NotesScreen} />
           <Stack.Screen name="Space" component={Space} />
           <Stack.Screen

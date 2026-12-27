@@ -1,5 +1,6 @@
 import { Fragment, useState, type ComponentProps, type ReactNode } from "react"
 import {
+  ActivityIndicator,
   Animated,
   Platform,
   Pressable,
@@ -14,6 +15,7 @@ import {
 } from "react-native"
 import { requireNativeView } from "expo"
 import type { LucideIcon } from "lucide-react-native"
+import ArrowUp from "lucide-react-native/icons/arrow-up"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import SearchIcon from "lucide-react-native/icons/search"
 import X from "lucide-react-native/icons/x"
@@ -156,6 +158,50 @@ export function Action({
       {!compact && (
         <Text style={[layout.body, { color, lineHeight: 20 }]}>{label}</Text>
       )}
+    </Pressable>
+  )
+}
+
+/** Sends what is written beside it. */
+export function SendKey({
+  disabled,
+  busy = false,
+  onPress,
+  onLongPress,
+}: {
+  disabled: boolean
+  busy?: boolean
+  onPress: () => void
+  onLongPress?: () => void
+}) {
+  const c = useColors()
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Send"
+      disabled={disabled}
+      accessibilityState={{ disabled }}
+      onLongPress={onLongPress}
+      onPress={onPress}
+      style={({ pressed }) => [layout.target, { opacity: pressed ? 0.65 : 1 }]}
+    >
+      <View
+        style={{
+          width: 38,
+          height: 38,
+          borderRadius: 19,
+          justifyContent: "center",
+          alignItems: "center",
+          backgroundColor: c.key.face,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >
+        {busy ? (
+          <ActivityIndicator color={c.contrast} />
+        ) : (
+          <ArrowUp size={21} color={c.contrast} />
+        )}
+      </View>
     </Pressable>
   )
 }

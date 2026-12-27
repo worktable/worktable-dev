@@ -57,6 +57,7 @@ card, 24 for a sheet.
 | The rest of a list                      | `More` in place, `Onward` to a page |
 | Things to do with what was held         | `Sheet` with `Choice`               |
 | Picking one of several                  | `Sheet` with `Option`               |
+| An agent's question, wherever it shows  | `QuestionCard`, `AnswerBox`         |
 | Loading, nothing there, something wrong | `Busy`, `Empty`, `Failure`          |
 
 **Buttons.** `primary` is the web app's cobalt key, and there is at most one in

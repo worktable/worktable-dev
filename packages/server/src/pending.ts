@@ -269,7 +269,9 @@ export async function markPendingDone(
   identity: TokenIdentity,
   id: string,
   /** The Space whose list showed it; an archived Space lists only there. */
-  spaceId?: string
+  spaceId?: string,
+  /** The item's `at` when it was shown. What was asked since still waits. */
+  through?: string
 ): Promise<PendingDoneResult> {
   // Only a person lets a request go this way: an agent's requests carry
   // deliveries and holds that end with its reply.
@@ -287,6 +289,7 @@ export async function markPendingDone(
         ? { kind: "space", spaceId: item.spaceId }
         : { kind: "worktable" },
       threadId: item.threadId,
+      ...(through ? { through } : {}),
     })
     // Done lets go of the whole thread: replies to the reader there too.
     await settleRepliesIn(identity, { threadId: item.threadId })

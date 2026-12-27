@@ -78,6 +78,7 @@ interface OutgoingMessage {
     | "thread_guests_changed"
     | "visitor_comments_changed"
     | "storage_counted"
+    | "pending_changed"
     | "error"
     | "subscribed"
   revision?: number
@@ -519,7 +520,8 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
   switch (msg.type) {
     case "thread_guests_changed":
     case "visitor_comments_changed":
-      // This private event must use sendToPeopleWithAccess exclusively.
+    case "pending_changed":
+      // These private events are sent to people by name, never broadcast.
       return false
     // People's own settings and sharing; agents have no use for either.
     case "share_policy_changed":

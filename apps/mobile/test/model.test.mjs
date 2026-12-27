@@ -126,7 +126,10 @@ test("open the specific message or comment, preserving personal and Space locati
     "thread:thr_1"
   )
   assert.equal(requests[0].actorId, "ptc_atlas")
-  assert.equal(requests[0].detail, "Play Daylight? See Set list")
+  assert.equal(
+    pending({ items: [{ ...items[0], guestReviews: 0 }] })[0].asks,
+    "Play Daylight? See Set list"
+  )
   assert.deepEqual(
     requests.map((i) => i.path),
     [
@@ -376,7 +379,7 @@ test("a request from a newer server still shows, and an agent asking to join ope
   })
   assert.equal(join.path, "/settings/agents")
   assert.equal(unknown.title, "New")
-  assert.equal(lost.what, "No reply from Atlas")
+  assert.equal(lost.asks, "No reply from Atlas")
 })
 
 test("only the page itself speaks to the app", () => {

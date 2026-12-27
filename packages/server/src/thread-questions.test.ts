@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "bun:test"
+import { afterEach, beforeEach, expect, it, setSystemTime } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import {
@@ -15,6 +15,7 @@ import { setAppDirOverride } from "./app-storage.ts"
 import { ownerIdentity } from "./auth.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
+import { writeSpace } from "./store.ts"
 import { pendingRouter } from "./routes/activity.ts"
 import { threadsRouter } from "./routes/threads.ts"
 import type { RequestPrincipal } from "./token-store.ts"
@@ -48,6 +49,7 @@ beforeEach(async () => {
     scopes: [...DEFAULT_AGENT_TOKEN_SCOPES],
     principal: atlas,
     surface: "preview",
+    urlOrigin: "http://127.0.0.1:7480",
   })
   client = new Client({ name: "questions-test", version: "1" })
   const [near, far] = InMemoryTransport.createLinkedPair()
@@ -55,6 +57,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  setSystemTime()
   await client.close()
   if (preview === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
   else process.env.WORKTABLE_MCP_PREVIEW = preview
@@ -181,4 +184,56 @@ it("keeps what an agent only says out of the Inbox, and a question it takes back
   })
   expect(await waiting()).toEqual([])
   expect((await answer(asked, [{ choice: 0 }])).status).toBe(409)
+})
+
+it("lets go of what was shown, not of what was asked since", async () => {
+  const first = await ask("Hold the batch?")
+  const [shown] = await waiting()
+  setSystemTime(new Date(Date.now() + 1_000))
+  const later = await ask("Fire the glaze?", first.threadId)
+  await http("/api/pending/done", { id: shown!.id, at: shown!.at })
+  expect(await waiting()).toMatchObject([
+    { messageId: later.messageId, count: 1 },
+  ])
+})
+
+it("shows a review however long its Doc's title is, and only this Worktable's Docs as Docs", async () => {
+  const now = new Date().toISOString()
+  await writeSpace({
+    type: "worktable.space",
+    version: 1,
+    id: "studio",
+    name: "Studio",
+    createdAt: now,
+    updatedAt: now,
+    createdBy: "test",
+    settings: {},
+  })
+  await agent("worktable_docs_write", {
+    spaceId: "studio",
+    docPath: "kiln",
+    lifetime: "durable",
+    content: `# ${"Glaze ".repeat(50)}`,
+  })
+  const path = "/spaces/studio/documents/kiln"
+  const links = []
+  for (const link of [
+    `http://127.0.0.1:7480${path}`,
+    path,
+    `https://elsewhere.example${path}`,
+  ]) {
+    await agent("worktable_ask", {
+      to: person,
+      questions: [
+        { kind: "review", question: "Right?", context: "The glaze log.", link },
+      ],
+      idempotencyKey: `review-${++key}`,
+    })
+    const item = (await waiting())[0]
+    links.push(
+      item?.kind === "threadRequest" && item.question?.questions[0]?.link?.href
+    )
+    await http("/api/pending/done", { id: item?.id })
+  }
+  expect(links).toEqual([path, path, `https://elsewhere.example${path}`])
 })

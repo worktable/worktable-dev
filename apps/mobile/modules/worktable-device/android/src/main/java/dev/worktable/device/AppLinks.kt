@@ -39,7 +39,7 @@ internal fun linkSettings(activity: Activity) {
 // Use the default browser, or let the person pick one without offering this app.
 internal fun openBrowser(activity: Activity, url: String) {
   val link = URI(url)
-  require(link.scheme == "https" && link.host != null && link.rawUserInfo == null)
+  require(link.scheme in setOf("https", "http") && link.host != null && link.rawUserInfo == null)
   val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
     .addCategory(Intent.CATEGORY_BROWSABLE).resolveActivity(activity.packageManager)
   val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)

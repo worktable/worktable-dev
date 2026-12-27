@@ -516,13 +516,14 @@ export const OutgoingRow = memo(function OutgoingRow({
   actions: MessageActions
 }) {
   const c = useColors()
-  // A send that takes a moment needs no comment.
-  const [slow, setSlow] = useState(() => Date.now() - job.at > 2500)
+  // A send that takes a moment needs no comment, nor one that waits for Undo.
+  const due = (job.until ?? job.at) + 2500
+  const [slow, setSlow] = useState(() => Date.now() > due)
   useEffect(() => {
     if (slow) return
-    const timer = setTimeout(() => setSlow(true), 2500)
+    const timer = setTimeout(() => setSlow(true), due - Date.now())
     return () => clearTimeout(timer)
-  }, [slow])
+  }, [slow, due])
   const body = useMemo(
     () => messageBody({ ...job.draft, files: [] }),
     [job.draft]

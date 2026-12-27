@@ -1,5 +1,11 @@
 import type { PersonalNavigation } from "../../../packages/types/src/personal-navigation.ts"
+import type { PendingItem } from "../../../packages/types/src/activity.ts"
 import { markdownPlainText } from "../../../packages/types/src/markdown.ts"
+import {
+  ThreadQuestionSetSchema,
+  type ThreadQuestionSet,
+} from "../../../packages/types/src/thread-questions.ts"
+import { itemWords, type ItemWords } from "../../web/src/lib/inbox-words.ts"
 
 export type Page = "Home" | "Inbox" | "Threads" | "Spaces" | "Notes"
 export type Kind =
@@ -16,8 +22,6 @@ export type Row = {
   doneId?: string
   actor?: string
   actorId?: string
-  /** What the actor did, after their name; or what happened, without one. */
-  what?: string
   color?: string
   symbol?: string
   /** The group a Space names, for people who haven't arranged their own. */
@@ -254,100 +258,109 @@ export function threads(value: unknown): Row[] {
   })
 }
 
-const proposed = (change: unknown) =>
-  change === "update"
-    ? "proposed updating"
-    : change === "remove"
-      ? "proposed removing"
-      : "proposed adding"
+/** One thing in the Inbox, in the words the web app has for it. */
+export type Waiting = Row & {
+  id: string
+  /** Who it is from. */
+  who: string
+  /** The thread, Doc or library it belongs to. */
+  place?: string
+  /** What is asked, or what happened. */
+  asks: string
+  /** What opening it opens. */
+  opens: string
+  /** Someone wrote to this person, who can answer or let it go here. */
+  here: boolean
+  /** An agent wrote it, and goes on with the reply. */
+  fromAgent?: boolean
+  question?: ThreadQuestionSet
+  /** The message whose words the list has, when it isn't the oldest. */
+  wordsId?: string
+  annotationId?: string
+  /** Something went wrong, rather than someone asking. */
+  failed?: boolean
+  /** In History, how it ended. */
+  answered?: boolean
+}
 
-export function pending(value: unknown): Row[] {
+export function pending(value: unknown): Waiting[] {
   return list(record(value).items).map((p) => {
-    const at = Date.parse(string(p.at))
+    const from = record(p.from)
+    const detail = preview(p.excerpt)
+    const words = itemWords(
+      { ...p, from, excerpt: detail } as unknown as PendingItem,
+      (actor) => string(actor.name)
+    ) as ItemWords | undefined
+    const base = {
+      id: string(p.id),
+      at: Date.parse(string(p.at)),
+      who: string(words?.who),
+      place: string(words?.place) || undefined,
+      asks: string(words?.title),
+      opens: words?.opens ?? "Open",
+      here: false,
+      detail,
+      actor: string(from.name),
+      actorId: string(from.id),
+      spaceId: string(p.spaceId) || undefined,
+      answered: p.outcome === "answered",
+    }
     switch (p.kind) {
       case "threadRequest":
-      case "deliveryFailed":
+      case "deliveryFailed": {
+        const asked = p.kind === "threadRequest" && !p.guestReviews
+        const question = ThreadQuestionSetSchema.safeParse(p.question)
         return {
+          ...base,
           title: string(p.threadTitle) || "Thread",
           kind: p.guestReviews ? "review" : "thread",
-          at,
           threadId: string(p.threadId),
-          spaceId: string(p.spaceId) || undefined,
           messageId: string(p.messageId),
-          doneId:
-            p.kind === "threadRequest" && !p.guestReviews
-              ? string(p.id)
-              : undefined,
-          actor: string(record(p.from).name),
-          actorId: string(record(p.from).id),
-          what:
-            p.kind === "deliveryFailed"
-              ? (p.unconfirmed ? "No reply from " : "Not delivered to ") +
-                (string(p.agentName) || "an agent")
-              : p.guestReviews
-                ? "needs review"
-                : "asked you",
-          detail: p.kind === "deliveryFailed" ? "" : preview(p.excerpt),
+          doneId: asked ? base.id : undefined,
+          here: asked,
+          fromAgent: from.kind === "agent",
+          wordsId: string(p.excerptMessageId) || undefined,
+          question: question.success ? question.data : undefined,
+          failed: p.kind === "deliveryFailed",
           path: threadPath(p.threadId, p.spaceId, p.messageId),
         }
+      }
       case "visitorComments":
       case "visitorCommentsPaused":
-      case "commentRequest":
+      case "commentRequest": {
+        const asked = p.kind === "commentRequest"
         return {
+          ...base,
           title: string(p.docTitle) || string(p.docPath),
           kind: "comment",
-          doneId: p.kind === "commentRequest" ? string(p.id) : undefined,
-          actor: string(record(p.from).name),
-          actorId: string(record(p.from).id),
-          spaceId: string(p.spaceId),
-          at,
-          what:
-            p.kind === "commentRequest"
-              ? "commented"
-              : p.kind === "visitorCommentsPaused"
-                ? "Visitor comments paused"
-                : typeof p.count === "number" && p.count > 1
-                  ? p.count + " visitor comments"
-                  : "Visitor comment",
-          detail: preview(p.excerpt),
+          doneId: asked ? base.id : undefined,
+          here: asked,
+          annotationId: string(p.annotationId),
           path:
             documentPath(p.spaceId, p.docPath) +
-            (p.kind === "commentRequest"
-              ? "#comment-" + segment(p.annotationId)
-              : "#visitors"),
+            (asked ? "#comment-" + segment(p.annotationId) : "#visitors"),
         }
+      }
       case "skillProposal":
         return {
+          ...base,
           title: string(p.skillTitle) || string(p.skillName),
           kind: "request",
-          at,
-          what: [string(p.agentName) || "An agent", proposed(p.change)].join(
-            " "
-          ),
-          detail: "",
           path:
             "/library/" + string(p.entryId).split("/").map(segment).join("/"),
         }
       case "agentJoinRequest":
         return {
+          ...base,
           title: string(p.agentName),
           kind: "request",
-          at,
-          actor: string(record(p.from).name),
-          actorId: string(record(p.from).id),
-          what: "asked to add this agent",
-          detail: "",
           path: "/settings/agents",
         }
       // A newer server may ask for something this app hasn't heard of.
-      default:
-        return {
-          title: string(p.title) || "Something needs you",
-          kind: "request",
-          at,
-          detail: "",
-          path: "/",
-        }
+      default: {
+        const title = string(p.title) || "Something needs you"
+        return { ...base, title, asks: title, kind: "request", path: "/" }
+      }
     }
   })
 }
@@ -524,18 +537,18 @@ export function destination(path: string) {
 export const cloudOrigin = "https://app.worktable.cloud"
 const notification = "dev.worktable.mobile.trial://open/"
 
-export function webLink(raw: string) {
-  if (!/^https:\/\/[^/]+/i.test(raw) || /[\\\u0000-\u001f]/.test(raw)) return
+/** A page for the browser. It may be plain http, like a preview at home. */
+export function pageLink(raw: string) {
+  if (!/^https?:\/\/[^/]+/i.test(raw) || /[\\\u0000-\u001f]/.test(raw)) return
   try {
     const url = new URL(raw)
-    if (
-      url.protocol === "https:" &&
-      url.hostname &&
-      !url.username &&
-      !url.password
-    )
-      return url
+    if (url.hostname && !url.username && !url.password) return url
   } catch {}
+}
+
+export function webLink(raw: string) {
+  const url = pageLink(raw)
+  return url?.protocol === "https:" ? url : undefined
 }
 
 export function linkedTarget(raw: string) {

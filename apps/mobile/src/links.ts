@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Linking, Platform } from "react-native"
 import { Alert } from "./alert"
 import { device } from "./device"
-import { incomingPath, incomingTitle, linkedTarget, webLink } from "./model"
+import { incomingPath, incomingTitle, linkedTarget, pageLink } from "./model"
 
 export type PendingLink = { url: string }
 
@@ -30,7 +30,7 @@ export function useIncomingLink() {
 }
 
 export function browser(url: string) {
-  if (!webLink(url)) return
+  if (!pageLink(url)) return
   const open =
     Platform.OS === "android" ? device.openBrowser(url) : Linking.openURL(url)
   void open.catch(() => Alert.alert("Couldn’t open link"))
@@ -52,7 +52,7 @@ export async function openLink(
     if (id === linked.id) path = linked.path
   }
   if (!active() || (path && visit(path, title))) return
-  const url = webLink(raw)
+  const url = pageLink(raw)
   if (!url) return
   Alert.alert(
     "Open in browser?",

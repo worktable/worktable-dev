@@ -21,7 +21,6 @@ import {
 import { getDocumentAsync } from "expo-document-picker"
 import X from "lucide-react-native/icons/x"
 import Plus from "lucide-react-native/icons/plus"
-import ArrowUp from "lucide-react-native/icons/arrow-up"
 import Camera from "lucide-react-native/icons/camera"
 import ImagePlus from "lucide-react-native/icons/image-plus"
 import Paperclip from "lucide-react-native/icons/paperclip"
@@ -49,10 +48,10 @@ import {
   useKeyboard,
   Photo,
   RowLink,
+  SendKey,
   layout as s,
   useColors,
 } from "./ui"
-import { font } from "./theme"
 import { request } from "./device"
 import { base, usePeople, useSession, type Participant } from "./session"
 import {
@@ -67,6 +66,9 @@ import { hasContent, useDraft } from "./drafts"
 import { dropFiles, keepFile, useOutgoing, useSending } from "./sending"
 import { Queued } from "./Queued"
 import { FilePreview } from "./FilePreview"
+import { answersInWords, takeWords } from "./Docked"
+import type { Questions } from "./questions"
+import { answerPlaceholder } from "../../web/src/lib/question-words"
 import { useSearch, type Hit } from "./search"
 
 type Intent =
@@ -87,6 +89,8 @@ type Props = {
   /** What sending depends on isn't known yet. Writing never waits for it. */
   waiting?: boolean
   autoFocus?: boolean
+  /** What stands above it, waiting for an answer. */
+  asked?: Questions
   seed?: Note
   intent?: Intent
   clearIntent?: () => void
@@ -102,6 +106,7 @@ export function Composer({
   agent,
   waiting = false,
   autoFocus = false,
+  asked: questions,
   seed,
   intent,
   clearIntent,
@@ -200,6 +205,13 @@ export function Composer({
       return store.set({ error: "Choose who should reply again." })
     const key = randomUUID()
     void impactAsync(ImpactFeedbackStyle.Light).catch(() => {})
+    // Words alone answer the question above. A message that carries more is an
+    // ordinary reply, which answers everything that waits.
+    if (questions && !hold && answersInWords(draft)) {
+      questions.answer({ text: draft.text.trim() }, takeWords(store))
+      sent(key)
+      return
+    }
     outbox.add({
       key,
       at: Date.now(),
@@ -210,6 +222,7 @@ export function Composer({
       responder: recipient?.defaultIdentityId || asked?.id || agent?.id,
       answering: answering(read),
       draft: { ...draft, text: draft.text.trim() },
+      closes: hold ? undefined : questions?.message,
       ...(hold
         ? {
             apart: true,
@@ -341,11 +354,9 @@ export function Composer({
     />
   )
   const submit = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Send"
+    <SendKey
       disabled={!ready}
-      accessibilityState={{ disabled: !ready }}
+      busy={busy}
       onLongPress={
         canHold
           ? () => {
@@ -355,26 +366,7 @@ export function Composer({
           : undefined
       }
       onPress={() => send()}
-      style={({ pressed }) => [s.target, { opacity: pressed ? 0.65 : 1 }]}
-    >
-      <View
-        style={{
-          width: 38,
-          height: 38,
-          borderRadius: 19,
-          justifyContent: "center",
-          alignItems: "center",
-          backgroundColor: c.key.face,
-          opacity: ready ? 1 : 0.5,
-        }}
-      >
-        {busy ? (
-          <ActivityIndicator color={c.contrast} />
-        ) : (
-          <ArrowUp size={21} color={c.contrast} />
-        )}
-      </View>
-    </Pressable>
+    />
   )
   return (
     <View style={{ paddingHorizontal: 12, paddingBottom: 9, paddingTop: 6 }}>
@@ -572,11 +564,7 @@ export function Composer({
             left: 49,
             right: 49,
             opacity: 0,
-            fontFamily: font.medium,
-            letterSpacing: 0.28,
-            includeFontPadding: false,
-            fontSize: 16,
-            lineHeight: 23,
+            ...s.writing,
           }}
           pointerEvents="none"
         >
@@ -592,26 +580,24 @@ export function Composer({
             value={draft.text}
             editable={!loading}
             placeholder={
-              agent || recipient || startedWith
-                ? "Message " +
-                  (agent?.name ?? recipient?.name ?? startedWith) +
-                  "…"
-                : recipient === null
-                  ? "Start a thread…"
-                  : choices.length > 1
-                    ? "Message or @ an agent"
-                    : "Reply in this thread…"
+              questions
+                ? answerPlaceholder(questions.question)
+                : agent || recipient || startedWith
+                  ? "Message " +
+                    (agent?.name ?? recipient?.name ?? startedWith) +
+                    "…"
+                  : recipient === null
+                    ? "Start a thread…"
+                    : choices.length > 1
+                      ? "Message or @ an agent"
+                      : "Reply in this thread…"
             }
             placeholderTextColor={c.muted}
             style={[
               s.fill,
+              s.writing,
               {
                 color: c.ink,
-                fontFamily: font.medium,
-                letterSpacing: 0.28,
-                includeFontPadding: false,
-                fontSize: 16,
-                lineHeight: 23,
                 paddingHorizontal: expanded ? 12 : 2,
                 paddingVertical: 9,
                 minHeight: 44,

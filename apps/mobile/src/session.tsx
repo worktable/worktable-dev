@@ -39,7 +39,9 @@ import {
   withThreadPayload,
 } from "../../../packages/types/src/thread-updates"
 import { device, request, RequestError } from "./device"
+import { flushHeld } from "./held"
 import { homeSections, pending, type Row } from "./model"
+import { useClosed } from "./questions"
 import {
   base,
   refresh,
@@ -237,8 +239,17 @@ export function useSpaces() {
 }
 export function usePending() {
   const q = useRead<{ items: unknown[]; total: number }>("pending")
-  const rows = useMemo(() => (q.data ? pending(q.data) : []), [q.data])
-  return { ...q, rows }
+  const closed = useClosed()
+  const all = useMemo(() => (q.data ? pending(q.data) : []), [q.data])
+  const rows = useMemo(
+    () =>
+      all.filter(
+        (row) => !closed.has(row.id) && !closed.has(row.messageId ?? "")
+      ),
+    [all, closed]
+  )
+  const total = (q.data?.total ?? 0) - (all.length - rows.length)
+  return { ...q, rows, total }
 }
 export function useThreads() {
   return useRead<{ threads: ThreadListItem[] }>(threadList)
@@ -290,7 +301,8 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
     refresh(cache, "workspace")
   } else if (type === "spaces_changed") refresh(cache, "spaces", homeFeed)
   else if (type === "navigation_changed") refresh(cache, "workspace")
-  else if (type === "visitor_comments_changed") refresh(cache, "pending")
+  else if (type === "visitor_comments_changed" || type === "pending_changed")
+    refresh(cache, "pending")
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return
   if (!threadId) {
     // Something changed for every thread, the ones read before included.
@@ -460,6 +472,7 @@ function Stream({
     const app = AppState.addEventListener("change", (state) => {
       if (state === "background") {
         missed = true
+        sending.outbox.hurry()
         disconnect()
       }
       if (state === "active") {
@@ -558,6 +571,7 @@ export function Session({
   }, [seen, sending, client])
   useEffect(
     () => () => {
+      flushHeld()
       sending.outbox.close()
       client.clear()
     },

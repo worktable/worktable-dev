@@ -1,0 +1,81 @@
+import { useSyncExternalStore } from "react"
+import { AppState } from "react-native"
+import { Alert } from "./alert"
+import { notice } from "./Notice"
+
+/** How long something sent with one tap can be taken back. */
+export const HOLD = 5000
+
+type Held = {
+  /** What it closes: gone from every list while it waits. */
+  id: string
+  /** What is said until it goes. */
+  said: string
+  send: () => Promise<unknown>
+  /** Puts things back as they were after Undo, or when it can't be sent. */
+  back?: () => void
+  /** Shows it again after Undo. A failure leaves someone where they are. */
+  undone?: () => void
+  problem: string
+}
+let waiting: { held: Held; timer: ReturnType<typeof setTimeout> } | undefined
+let closed: ReadonlySet<string> = new Set()
+const listeners = new Set<() => void>()
+function change(id: string, on: boolean) {
+  const next = new Set(closed)
+  if (on) next.add(id)
+  else next.delete(id)
+  closed = next
+  listeners.forEach((listener) => listener())
+}
+
+/** Sends what waits now: something else was done, or the app is going. */
+export function flushHeld() {
+  if (!waiting) return
+  const { held, timer } = waiting
+  waiting = undefined
+  clearTimeout(timer)
+  void held.send().then(
+    () => change(held.id, false),
+    () => {
+      change(held.id, false)
+      held.back?.()
+      Alert.alert(held.problem)
+    }
+  )
+}
+AppState.addEventListener("change", (state) => {
+  if (state === "background") flushHeld()
+})
+
+/**
+ * Waits a moment for Undo. A message waits in the outbox instead, which keeps
+ * it if the app is closed and sends it once there is a connection.
+ */
+export function holdSend(held: Held, top = false) {
+  flushHeld()
+  change(held.id, true)
+  waiting = { held, timer: setTimeout(flushHeld, HOLD) }
+  notice(
+    held.said,
+    () => {
+      if (waiting?.held !== held) return
+      clearTimeout(waiting.timer)
+      waiting = undefined
+      change(held.id, false)
+      held.back?.()
+      held.undone?.()
+    },
+    top
+  )
+}
+export const useHeld = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    () => closed
+  )

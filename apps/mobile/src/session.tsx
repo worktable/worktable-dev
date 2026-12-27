@@ -44,6 +44,7 @@ import {
   base,
   refresh,
   scopeOf,
+  sharedFiles,
   threadList,
   threadLists,
   type Conversation,
@@ -314,6 +315,7 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
       if (change.data)
         patch((read) => withThreadPayload(read, change.data as Thread))
       else refresh(cache, ...threadLists, "pending")
+      refresh(cache, sharedFiles(path))
       sending.outbox.changed(threadId)
       break
     case "thread_activity": {

@@ -55,9 +55,15 @@ import { Search } from "./Search"
 import { Records, Space } from "./Spaces"
 import { Destination, SpaceThreads } from "./Threads"
 import { ConversationView } from "./Conversation"
+import { useKeepNewThreadDrafts } from "./drafts"
 import type { Routes, Screen } from "./navigation"
 
 const Stack = createNativeStackNavigator<Routes>()
+/** Nothing to see, and there whatever screen is open. */
+function NewThreadDrafts() {
+  useKeepNewThreadDrafts()
+  return null
+}
 const disconnected = { origin: "", workspace: { id: "", name: "Worktable" } }
 function Web({ route }: Screen<"Web">) {
   const { origin } = useSession()
@@ -376,6 +382,7 @@ function Phone() {
       expire={expire}
       changed={changed}
     >
+      <NewThreadDrafts />
       <NavigationContainer
         theme={{
           ...preset,

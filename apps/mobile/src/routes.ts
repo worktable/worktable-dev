@@ -53,6 +53,9 @@ export const base = (space?: string) =>
 export const detail = (t: Pick<Conversation, "id" | "space">) =>
   base(t.space) + "/" + t.id
 
+/** What was shared in the thread at this path. */
+export const sharedFiles = (path: string) => path + "/shared"
+
 export function refresh(client: QueryClient, ...paths: string[]) {
   for (const path of paths)
     void client.invalidateQueries({ queryKey: [path], exact: true })

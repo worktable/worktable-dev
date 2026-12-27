@@ -92,7 +92,7 @@ import {
 } from "./Message"
 import { QuoteSource } from "./RichMessage"
 import { Composer } from "./Composer"
-import { useMoveDraft } from "./drafts"
+import { newThreadDraft } from "./drafts"
 import type { Draft } from "./message"
 import { useEditJob } from "./Queued"
 import { dropFiles, held, useOutgoing, useSending, type Job } from "./sending"
@@ -302,13 +302,12 @@ export function ConversationView({
   const [below, setBelow] = useState(false)
   const navigate = useDestination(nav)
   const editJob = useEditJob()
-  const moveDraft = useMoveDraft()
   const list = useRef<FlatList<Row>>(null)
   const sending = useRef(0)
   const [startedWith] = useState(
     () => jobs.find((job) => job.key === t.job)?.to?.name
   )
-  const draftPath = starting ? base(t.space) + "/new/" + t.job : path
+  const draftPath = starting ? newThreadDraft(base(t.space), t.job!) : path
 
   // The thread this screen was waiting for exists now.
   useEffect(() => {
@@ -316,7 +315,6 @@ export function ConversationView({
     return arrived(({ job, result }) => {
       if (job.key !== t.job) return
       setFirst(result.message)
-      moveDraft(draftPath, base(t.space) + "/" + result.threadId)
       nav.setParams({ id: result.threadId, job: undefined })
     })
   }, [starting, t.job, arrived])

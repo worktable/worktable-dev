@@ -19,7 +19,7 @@ import {
 import { request } from "./device"
 import { FilePreview } from "./FilePreview"
 import { documentPath } from "./model"
-import { useRead, useSession, type Conversation } from "./session"
+import { sharedFiles, useRead, useSession, type Conversation } from "./session"
 import { RenameThread, ThreadChoices } from "./ThreadActions"
 import { TypingDots } from "./motion"
 import { useFile } from "./RichMessage"
@@ -50,7 +50,7 @@ function SharedFiles({
   follow: (path: string, title?: string) => void
 }) {
   const { origin } = useSession()
-  const q = useRead<ThreadSharedItem[]>(path + "/shared")
+  const q = useRead<ThreadSharedItem[]>(sharedFiles(path))
   async function doc(item: ThreadSharedItem & { kind: "doc" }) {
     try {
       const found = await request<{ spaceId: string; path: string }>(

@@ -5,7 +5,7 @@ import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { type Draft, empty } from "./message"
 import { useSession } from "./session"
-import { keepFile, threadsFolder } from "./sending"
+import { keepFile, threadsFolder, useSending } from "./sending"
 import { photoUri, savedOrigin } from "./device"
 import type { Note } from "./model"
 
@@ -120,23 +120,45 @@ function draftKey({ origin, workspace }: ReturnType<typeof useSession>) {
       path,
     ])
 }
-/** Carry what someone is writing to the place it belongs from now on. */
-export function useMoveDraft() {
+/** Where someone writes in a thread that is still on its way. */
+export const newThreadDraft = (root: string, job: string) =>
+  root + "/new/" + job
+/**
+ * Once a new thread exists, carry what someone wrote under its first message
+ * into it, whatever screen is open by then.
+ */
+export function useKeepNewThreadDrafts() {
   const cache = useQueryClient(),
-    session = useSession()
-  return (from: string, to: string) => {
-    const key = draftKey(session)
-    const old = storeFor(cache, key(from)),
-      next = storeFor(cache, key(to))
-    const { draft } = old.snapshot()
-    // The place is new, so nothing is saved there to wait for. A field that
-    // waited would lose its focus, and the keyboard with it.
-    next.set({ draft, loading: false })
-    if (!hasContent(draft)) return
-    old.set({ draft: empty() })
-    next.persist()
-    old.persist()
-  }
+    session = useSession(),
+    { arrived } = useSending()
+  useEffect(
+    () =>
+      arrived(({ job, result }) => {
+        if (job.thread) return
+        const key = draftKey(session)
+        const old = storeFor(cache, key(newThreadDraft(job.root, job.key)))
+        const next = storeFor(cache, key(job.root + "/" + result.threadId))
+        if (!old.snapshot().loading) return moveDraft(old, next)
+        // Written before the app last closed, and still being read.
+        const stop = old.subscribe(() => {
+          if (old.snapshot().loading) return
+          stop()
+          moveDraft(old, next)
+        })
+      }),
+    [cache, session, arrived]
+  )
+}
+type Store = ReturnType<typeof draftStore>
+function moveDraft(old: Store, next: Store) {
+  const { draft } = old.snapshot()
+  // The place is new, so nothing is saved there to wait for. A field that
+  // waited would lose its focus, and the keyboard with it.
+  next.set({ draft, loading: false })
+  if (!hasContent(draft)) return
+  old.set({ draft: empty() })
+  next.persist()
+  old.persist()
 }
 export function hasContent(d: Draft) {
   return !!(

@@ -8,7 +8,7 @@ import { setAppDirOverride } from "./app-storage.ts";
 import { setWorkspaceRootOverride } from "./workspace.ts";
 import {
   issueSessionCookie,
-  renewSessionCookie,
+  verifyOwnerSessionCookie,
   SESSION_COOKIE_NAME,
   verifyRawCookieHeader, setOwnerPassword,
 } from "./session-store.ts";
@@ -68,7 +68,7 @@ describe("session cookie signing (single scheme, one verifier)", () => {
   it("renews a session still in use, and not one issued today", async () => {
     const app = new Hono();
     app.get("/", async (c) => {
-      await renewSessionCookie(c);
+      await verifyOwnerSessionCookie(c, { renew: true });
       return c.json({ ok: true });
     });
     const renewed = async (cookie: string) =>

@@ -293,7 +293,16 @@ export async function issueSessionCookie(
 }
 
 /** Verify the owner session cookie on an inbound Context. */
-export async function verifyOwnerSessionCookie(c: Context): Promise<boolean> {
+export async function verifyOwnerSessionCookie(
+  c: Context,
+  options: {
+    /**
+     * Start the week again for someone who is still using Worktable, so only a
+     * session left alone for a week has to sign in. At most once a day.
+     */
+    renew?: boolean
+  } = {}
+): Promise<boolean> {
   // Hosted tenant instances have no owner-session surface: identity arrives
   // only as gateway-issued bearers. A stale cookie (e.g. an app-data dir
   // reused from a non-hosted run) must not authenticate anything, so both
@@ -302,24 +311,15 @@ export async function verifyOwnerSessionCookie(c: Context): Promise<boolean> {
   const value = getCookie(c, SESSION_COOKIE_NAME);
   if (!value) return false;
   const secret = await getSessionSecret();
-  return verifySignedValue(secret, SESSION_COOKIE_NAME, value) !== null;
-}
-
-/**
- * Start the week again for someone who is still using Worktable, so only a
- * session left alone for a week has to sign in. At most once a day.
- */
-export async function renewSessionCookie(c: Context): Promise<void> {
-  const value = getCookie(c, SESSION_COOKIE_NAME);
-  if (!value) return;
-  const secret = await getSessionSecret();
   const payload = verifySignedValue(secret, SESSION_COOKIE_NAME, value);
-  const left = payload ? payload.exp - Math.floor(Date.now() / 1000) : 0;
-  if (payload && left < SESSION_MAX_AGE_SECONDS - 24 * 60 * 60) {
+  if (!payload) return false;
+  const left = payload.exp - Math.floor(Date.now() / 1000);
+  if (options.renew && left < SESSION_MAX_AGE_SECONDS - 24 * 60 * 60) {
     // Under the secret it was checked with: signing out everywhere meanwhile
     // must end this session too.
     await issueSessionCookie(c, secret);
   }
+  return true;
 }
 
 /** Clear the owner session cookie (logout). */

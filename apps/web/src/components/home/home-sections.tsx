@@ -5,7 +5,7 @@ import {
   Library as LibraryIcon,
   MessageSquareText,
 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { HelpIcon, TipCard } from "@/components/help/help"
 import type { PendingItem } from "@worktable/types"
 import { COMMENT_HASH_PREFIX } from "@worktable/types/constants"
@@ -213,6 +213,34 @@ function PendingRow({
 const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1)
 
+const noChange = () => () => {}
+
+/**
+ * How tall Pending stood last time, here or in one Space. It loads on its
+ * own and leads the page, so a cold load holds its place instead of moving
+ * everything under it when it arrives.
+ */
+function usePendingHeight(spaceId?: string) {
+  const key = `worktable-pending-height${spaceId ? `-${spaceId}` : ""}`
+  const read = () => {
+    try {
+      return Number(localStorage.getItem(key)) || 0
+    } catch {
+      return 0
+    }
+  }
+  const height = useSyncExternalStore(noChange, read, () => 0)
+  const remember = (next: number) => {
+    try {
+      if (next > 0) localStorage.setItem(key, String(next))
+      else localStorage.removeItem(key)
+    } catch {
+      // The page still loads; it only moves once when Pending arrives.
+    }
+  }
+  return [height, remember] as const
+}
+
 /** Shown when something is waiting on the reader, or when that is unknown. */
 export function PendingSection({
   spaceId,
@@ -235,10 +263,30 @@ export function PendingSection({
   // Home points to Getting Started until the person is done or unpins it.
   const shortcut = useGettingStartedShortcut(spaces)
   const gettingStarted = !spaceId && shortcut?.progress.next ? shortcut : null
+  const section = useRef<HTMLElement>(null)
+  const [expectedHeight, rememberHeight] = usePendingHeight(spaceId)
+  const loaded = pending.data !== undefined
+  useEffect(() => {
+    if (loaded && !showAll) rememberHeight(section.current?.offsetHeight ?? 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its key only
+  }, [loaded, showAll, items.length, Boolean(gettingStarted), spaceId])
+  if (pending.isPending && expectedHeight > 0) {
+    return (
+      <section
+        aria-hidden
+        className={cn("flex min-w-0 flex-col", className)}
+        style={{ height: expectedHeight }}
+      >
+        <h2 className={cn(sectionHeading, "mb-2.5")}>Pending</h2>
+        <div className="flex-1 animate-pulse rounded-2xl bg-muted" />
+      </section>
+    )
+  }
   if (items.length === 0 && !failed && !gettingStarted) return null
   const shown = showAll ? items : items.slice(0, PENDING_ROWS)
   return (
     <section
+      ref={section}
       aria-labelledby="pending-heading"
       className={cn("min-w-0", className)}
     >

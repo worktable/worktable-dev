@@ -221,10 +221,9 @@ test("temporary documents stay aside until kept, and pinned documents lead the S
   expect(sooner.ok()).toBe(true)
 
   await page.goto(`${harness.webUrl}/`)
-  // One sitting reads as one row: its newest doc, with the rest behind More.
+  // With room to spare, everything from one sitting shows.
   const recent = page.getByRole("region", { name: "Latest" })
   await expect(recent.getByRole("link", { name: "Untitled" })).toBeVisible()
-  await recent.getByRole("button", { name: "1 More" }).click()
   await expect(
     recent.getByRole("link", { name: /Product brief/i })
   ).toBeVisible()
@@ -263,10 +262,7 @@ test("temporary documents stay aside until kept, and pinned documents lead the S
       }
     }).observe(document.body, { childList: true, subtree: true })
   })
-  // On its title: the middle of the row can be the row's own More button.
-  await recent
-    .getByRole("link", { name: "Untitled", exact: true })
-    .click({ position: { x: 60, y: 14 } })
+  await recent.getByRole("link", { name: "Untitled" }).click()
   await expect(page).toHaveURL(/\/spaces\/organize\/documents\/untitled$/)
   await expect(
     page.getByRole("button", { name: /^Temporary\. Archives / })

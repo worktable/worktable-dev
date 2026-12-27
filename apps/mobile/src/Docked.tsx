@@ -5,6 +5,7 @@ import ChevronUp from "lucide-react-native/icons/chevron-up"
 import { noteHint } from "../../web/src/lib/question-words"
 import { useDraft } from "./drafts"
 import type { Draft } from "./message"
+import { useRoom } from "./KeyboardRoom"
 import { FadeIn } from "./motion"
 import { QuestionCard } from "./Question"
 import type { Questions } from "./questions"
@@ -35,16 +36,15 @@ export function takeWords(store: ReturnType<typeof useDraft>["store"]) {
 export function Docked({
   questions,
   path,
-  room,
   follow,
 }: {
   questions: Questions
   /** Where the message box keeps its draft. */
   path: string
-  /** How tall the thread is, which the question never fills. */
-  room: number
   follow: (path: string, title?: string) => void
 }) {
+  // How tall the thread is, which the question never fills.
+  const room = useRoom()
   const c = useColors()
   const { draft, store } = useDraft(path)
   const { step, question } = questions

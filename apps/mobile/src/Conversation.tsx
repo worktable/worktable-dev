@@ -98,6 +98,7 @@ import { QuoteSource } from "./RichMessage"
 import { inPlace, SelectWords, type WordSelection } from "./SelectWords"
 import { Composer } from "./Composer"
 import { Docked } from "./Docked"
+import { KeyboardRoom } from "./KeyboardRoom"
 import { useClosed, useQuestions } from "./questions"
 import {
   messageQuestion,
@@ -320,11 +321,18 @@ export function ConversationView({
   const [plain, showPlain] = useState<string>()
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
-  /** How tall the thread is between its bar and the keyboard. */
-  const [room, setRoom] = useState(0)
   const follow = useFollow(nav)
   const editJob = useEditJob()
   const list = useRef<FlatList<Row>>(null)
+  const hidden = useRef(0)
+  /** Puts a message halfway up what the keyboard leaves in sight. */
+  const jump = (index: number, animated: boolean) =>
+    list.current?.scrollToIndex({
+      index,
+      animated,
+      viewPosition: 0.55,
+      viewOffset: -0.55 * hidden.current,
+    })
   const sending = useRef(0)
   const [startedWith] = useState(
     () => jobs.find((job) => job.key === t.job)?.to?.name
@@ -500,11 +508,7 @@ export function ConversationView({
     if (target === askingId) return mark(target)
     if (index >= 0) {
       const timer = setTimeout(() => {
-        list.current?.scrollToIndex({
-          index,
-          animated: false,
-          viewPosition: 0.55,
-        })
+        jump(index, false)
         mark(target)
       }, 100)
       return () => clearTimeout(timer)
@@ -833,195 +837,209 @@ export function ConversationView({
   return (
     <>
       {heading}
-      <View
-        style={[s.fill, { backgroundColor: c.chat }]}
-        onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
-      >
-        {!rows.length && !questions ? (
-          <Opening />
-        ) : (
-          <View style={s.fill}>
-            <SelectWords
-              ref={words}
-              kept={!!comment}
-              change={({ id, text }) => {
-                const message = messageOf(id)
-                if (message) annotate((now) => now && { message, quote: text })
-              }}
-              comment={({ id, text }) => {
-                const message = messageOf(id)
-                if (message) annotate({ message, quote: text })
-              }}
-              more={(id) => {
-                const message = messageOf(id)
-                if (message) actions.menu(message)
-              }}
-            >
-              <FlatList
-                ref={list}
-                data={rows}
-                renderItem={render}
-                keyExtractor={(row) => row.key}
-                inverted
-                initialNumToRender={12}
-                maxToRenderPerBatch={8}
-                windowSize={11}
-                keyboardDismissMode={
-                  Platform.OS === "ios" ? "interactive" : "on-drag"
-                }
-                keyboardShouldPersistTaps="handled"
-                scrollEventThrottle={64}
-                onScroll={({ nativeEvent }) => {
-                  setAway(nativeEvent.contentOffset.y > 500)
-                  setBelow(nativeEvent.contentOffset.y > 4)
-                  place(nativeEvent.contentOffset.y < 60)
-                }}
-                // The list keeps its place as it grows, except for what was
-                // just sent from here.
-                onContentSizeChange={() => {
-                  if (Date.now() - sending.current < 1500)
-                    list.current?.scrollToOffset({ offset: 0, animated: true })
-                }}
-                onScrollToIndexFailed={({ index, averageItemLength }) => {
-                  list.current?.scrollToOffset({
-                    offset: index * averageItemLength,
-                    animated: false,
+      <View style={[s.fill, { backgroundColor: c.chat }]}>
+        <KeyboardRoom
+          hidden={hidden}
+          list={
+            !rows.length && !questions ? (
+              <Opening />
+            ) : (
+              <View style={s.fill}>
+                <SelectWords
+                  ref={words}
+                  kept={!!comment}
+                  change={({ id, text }) => {
+                    const message = messageOf(id)
+                    if (message)
+                      annotate((now) => now && { message, quote: text })
+                  }}
+                  comment={({ id, text }) => {
+                    const message = messageOf(id)
+                    if (message) annotate({ message, quote: text })
+                  }}
+                  more={(id) => {
+                    const message = messageOf(id)
+                    if (message) actions.menu(message)
+                  }}
+                >
+                  <FlatList
+                    ref={list}
+                    data={rows}
+                    renderItem={render}
+                    keyExtractor={(row) => row.key}
+                    inverted
+                    initialNumToRender={12}
+                    maxToRenderPerBatch={8}
+                    windowSize={11}
+                    // Touching the thread or reading back leaves the keyboard open.
+                    // An iPhone has no other way to put it away.
+                    keyboardDismissMode={
+                      Platform.OS === "ios" ? "interactive" : "none"
+                    }
+                    keyboardShouldPersistTaps={
+                      Platform.OS === "ios" ? "handled" : "always"
+                    }
+                    scrollEventThrottle={64}
+                    onScroll={({ nativeEvent }) => {
+                      setAway(nativeEvent.contentOffset.y > 500)
+                      setBelow(nativeEvent.contentOffset.y > 4)
+                      place(nativeEvent.contentOffset.y < 60)
+                    }}
+                    // The list keeps its place as it grows, except for what was
+                    // just sent from here.
+                    onContentSizeChange={() => {
+                      if (Date.now() - sending.current < 1500)
+                        list.current?.scrollToOffset({
+                          offset: 0,
+                          animated: true,
+                        })
+                    }}
+                    onScrollToIndexFailed={({ index, averageItemLength }) => {
+                      list.current?.scrollToOffset({
+                        offset: index * averageItemLength,
+                        animated: false,
+                      })
+                      setTimeout(() => mark(undefined), 250)
+                    }}
+                    // Earlier messages are there before someone reaches the end.
+                    onEndReachedThreshold={1.5}
+                    onEndReached={() => {
+                      if (!target && !q.isError) void earlier()
+                    }}
+                    maintainVisibleContentPosition={{
+                      minIndexForVisible: 0,
+                      autoscrollToTopThreshold: 60,
+                    }}
+                    contentContainerStyle={{
+                      flexGrow: 1,
+                      justifyContent: "flex-end",
+                      paddingHorizontal: 16,
+                      paddingBottom: 16,
+                      paddingTop: 16,
+                    }}
+                    ListFooterComponent={
+                      read?.hasOlder ? (
+                        <View style={{ height: 48, justifyContent: "center" }}>
+                          {paging && <ActivityIndicator color={c.muted} />}
+                        </View>
+                      ) : undefined
+                    }
+                    ListHeaderComponent={
+                      <>
+                        {agents.map((member) => (
+                          <Working
+                            key={member.id}
+                            member={member}
+                            look={look(member.id)}
+                            open={working.has(member.id)}
+                            answered={
+                              rows[0]?.message?.authorMemberId === member.id
+                            }
+                            first={!rows.length}
+                            onPress={actions.details}
+                          />
+                        ))}
+                      </>
+                    }
+                  />
+                </SelectWords>
+                {/* What goes on below fades out above the composer. */}
+                {below && (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 32,
+                      experimental_backgroundImage: `linear-gradient(to bottom, ${c.chat}00, ${c.chat})`,
+                    }}
+                  />
+                )}
+                {away && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Jump to Latest"
+                    onPress={() =>
+                      list.current?.scrollToOffset({
+                        offset: 0,
+                        animated: true,
+                      })
+                    }
+                    style={({ pressed }) => ({
+                      position: "absolute",
+                      alignSelf: "center",
+                      bottom: 10,
+                      width: 44,
+                      height: 44,
+                      borderRadius: 22,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: pressed ? c.press : c.raised,
+                      borderWidth: 1,
+                      borderColor: c.edge,
+                      elevation: 3,
+                    })}
+                  >
+                    <ArrowDown size={20} color={c.ink} />
+                  </Pressable>
+                )}
+              </View>
+            )
+          }
+          bar={
+            comment ? (
+              <Comment
+                name={nameOf(comment.message)}
+                quote={comment.quote}
+                close={() => annotate(undefined)}
+                save={(text) => {
+                  Keyboard.dismiss()
+                  act({
+                    comment: {
+                      key: randomUUID(),
+                      messageId: comment.message.id,
+                      author: nameOf(comment.message),
+                      quote: comment.quote,
+                      text,
+                    },
                   })
-                  setTimeout(() => mark(undefined), 250)
-                }}
-                // Earlier messages are there before someone reaches the end.
-                onEndReachedThreshold={1.5}
-                onEndReached={() => {
-                  if (!target && !q.isError) void earlier()
-                }}
-                maintainVisibleContentPosition={{
-                  minIndexForVisible: 0,
-                  autoscrollToTopThreshold: 60,
-                }}
-                contentContainerStyle={{
-                  flexGrow: 1,
-                  justifyContent: "flex-end",
-                  paddingHorizontal: 16,
-                  paddingBottom: 16,
-                  paddingTop: 16,
-                }}
-                ListFooterComponent={
-                  read?.hasOlder ? (
-                    <View style={{ height: 48, justifyContent: "center" }}>
-                      {paging && <ActivityIndicator color={c.muted} />}
-                    </View>
-                  ) : undefined
-                }
-                ListHeaderComponent={
-                  <>
-                    {agents.map((member) => (
-                      <Working
-                        key={member.id}
-                        member={member}
-                        look={look(member.id)}
-                        open={working.has(member.id)}
-                        answered={
-                          rows[0]?.message?.authorMemberId === member.id
-                        }
-                        first={!rows.length}
-                        onPress={actions.details}
-                      />
-                    ))}
-                  </>
-                }
-              />
-            </SelectWords>
-            {/* What goes on below fades out above the composer. */}
-            {below && (
-              <View
-                pointerEvents="none"
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 32,
-                  experimental_backgroundImage: `linear-gradient(to bottom, ${c.chat}00, ${c.chat})`,
+                  annotate(undefined)
                 }}
               />
-            )}
-            {away && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Jump to Latest"
-                onPress={() =>
-                  list.current?.scrollToOffset({ offset: 0, animated: true })
-                }
-                style={({ pressed }) => ({
-                  position: "absolute",
-                  alignSelf: "center",
-                  bottom: 10,
-                  width: 44,
-                  height: 44,
-                  borderRadius: 22,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: pressed ? c.press : c.raised,
-                  borderWidth: 1,
-                  borderColor: c.edge,
-                  elevation: 3,
-                })}
-              >
-                <ArrowDown size={20} color={c.ink} />
-              </Pressable>
-            )}
-          </View>
-        )}
-        {comment ? (
-          <Comment
-            name={nameOf(comment.message)}
-            quote={comment.quote}
-            close={() => annotate(undefined)}
-            save={(text) => {
-              Keyboard.dismiss()
-              act({
-                comment: {
-                  key: randomUUID(),
-                  messageId: comment.message.id,
-                  author: nameOf(comment.message),
-                  quote: comment.quote,
-                  text,
-                },
-              })
-              annotate(undefined)
-            }}
-          />
-        ) : (
-          <>
-            {questions && (
-              <Docked
-                key={questions.message}
-                questions={questions}
-                path={draftPath}
-                room={room}
-                follow={follow}
-              />
-            )}
-            <Composer
-              space={t.space}
-              asked={questions}
-              path={draftPath}
-              agent={agent}
-              startedWith={read ? undefined : startedWith}
-              read={read}
-              // Who a message asks depends on both.
-              waiting={!read || !people.data}
-              autoFocus={starting}
-              seed={t.note}
-              intent={intent}
-              clearIntent={() => act(undefined)}
-              sent={() => {
-                sending.current = Date.now()
-                list.current?.scrollToOffset({ offset: 0, animated: false })
-              }}
-            />
-          </>
-        )}
+            ) : (
+              <>
+                {questions && (
+                  <Docked
+                    key={questions.message}
+                    questions={questions}
+                    path={draftPath}
+                    follow={follow}
+                  />
+                )}
+                <Composer
+                  space={t.space}
+                  asked={questions}
+                  path={draftPath}
+                  agent={agent}
+                  startedWith={read ? undefined : startedWith}
+                  read={read}
+                  // Who a message asks depends on both.
+                  waiting={!read || !people.data}
+                  autoFocus={starting}
+                  seed={t.note}
+                  intent={intent}
+                  clearIntent={() => act(undefined)}
+                  sent={() => {
+                    sending.current = Date.now()
+                    list.current?.scrollToOffset({ offset: 0, animated: false })
+                  }}
+                />
+              </>
+            )
+          }
+        />
       </View>
       {menu?.kind === "details" && read && (
         <ThreadSheet
@@ -1198,14 +1216,7 @@ export function ConversationView({
                 const index = rows.findIndex(
                   (row) => row.message?.id === chosen.id
                 )
-                if (index >= 0)
-                  requestAnimationFrame(() =>
-                    list.current?.scrollToIndex({
-                      index,
-                      viewPosition: 0.55,
-                      animated: true,
-                    })
-                  )
+                if (index >= 0) requestAnimationFrame(() => jump(index, true))
               }}
             />
           )}

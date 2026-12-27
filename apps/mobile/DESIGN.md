@@ -93,6 +93,13 @@ page, and inside a tab it can lose its swipe to the tabs.
 A sheet closes by pulling it down, tapping outside it or going back. The page
 behind it darkens where it is. Only the sheet moves.
 
+## Keyboard
+
+A page with a box to write in under something that scrolls puts both in a
+`KeyboardRoom`. They move up with the keyboard as one, and nothing is laid out
+again. On Android, touching or scrolling what is behind the box leaves the
+keyboard open. Any other page gets shorter by it.
+
 ## Motion
 
 `motion.tsx` has the one curve and the one length, 180 ms. A sheet has further to

@@ -3,15 +3,13 @@ package dev.worktable.mobile.trial
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.View
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 
+import dev.worktable.device.Keyboard
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
@@ -21,12 +19,7 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
-    // The app draws behind the system bars, so Android no longer makes room for
-    // the keyboard. Following its real height can't leave a gap behind it.
-    ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(android.R.id.content)) { view, insets ->
-      view.setPadding(0, 0, 0, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
-      insets
-    }
+    Keyboard.follow(findViewById(android.R.id.content))
   }
 
   /** A link opened while the app is still starting is the one it starts with. */

@@ -50,7 +50,7 @@ import {
 import { readWorkspaceStorageLayoutAt } from "./workspace-storage-v2.ts"
 import { BoundedFileReadError } from "./bounded-file.ts"
 import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
-import { commentReplyAnswers, commentWaitsOnSomeone } from "./annotation-requests.ts"
+import { commentReplyAnswers, commentBelongsInIndex } from "./annotation-requests.ts"
 import { addRequests, requestsAfterDone, requestsAfterReply, type CommentReplier } from "./annotation-requests.ts"
 import {
   noteCommentChanged,
@@ -642,7 +642,7 @@ export async function openCommentsWithRequests(
     const page = await listAnnotations(spaceId, { includeResolved: true, limit: 500, offset })
     for (const annotation of page.annotations) {
       const place = legacyPlace(annotation)
-      if (place && commentWaitsOnSomeone(annotation)) {
+      if (place && commentBelongsInIndex(annotation)) {
         waiting.push({ annotation, place })
       }
     }

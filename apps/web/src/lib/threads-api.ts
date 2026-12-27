@@ -1,6 +1,7 @@
 import type {
   AgentPlatformId,
   ParticipantRef,
+  ThreadAnswer,
   ThreadLocation,
   ThreadMessage,
   ThreadPostResponse,
@@ -20,6 +21,9 @@ export type ThreadParticipant = ParticipantRef & {
   platform?: AgentPlatformId
   icon?: string | null
 }
+/** What a browser still sends on once its page is gone is limited to 64 KB. */
+const KEEPALIVE_LIMIT = 60_000
+
 type ThreadManagementResult = { threadId: string; revision: number }
 
 export function threadScopeContains(
@@ -143,6 +147,8 @@ export function postThreadReply(
     privateToAgent?: true
     attachmentIds?: string[]
     idempotencyKey: string
+    /** A participant to ask, where the reply names no identity. */
+    to?: string
     notifyIdentityIds?: string[]
     responseIdentityId?: string | null
     inReplyTo?: string
@@ -158,6 +164,20 @@ export function postThreadReply(
       method: "POST",
       body: JSON.stringify(input),
     }
+  )
+}
+
+/** Sent on even as the page goes, so a tap just before leaving still counts. */
+export function answerThreadQuestions(
+  location: ThreadLocation,
+  threadId: string,
+  messageId: string,
+  input: { answers: ThreadAnswer[]; idempotencyKey: string }
+): Promise<ThreadPostResponse> {
+  const body = JSON.stringify(input)
+  return fetchJSON(
+    `${threadBase(location)}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/answer`,
+    { method: "POST", body, keepalive: body.length < KEEPALIVE_LIMIT }
   )
 }
 

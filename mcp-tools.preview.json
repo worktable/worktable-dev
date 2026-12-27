@@ -14205,7 +14205,7 @@
   {
     "name": "worktable_threads_update",
     "title": "Update a Worktable thread",
-    "description": "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Rename only when asked to change a title; to name a thread you answer, pass title with your reply. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
+    "description": "Rename a thread, assign who replies to one of its messages with assignResponse, react to a message with messageId and emoji, or take back a question you asked with withdraw. Rename only when asked to change a title; to name a thread you answer, pass title with your reply. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -14297,6 +14297,10 @@
         "remove": {
           "type": "boolean",
           "description": "true takes your reaction with this emoji off."
+        },
+        "withdraw": {
+          "description": "The message you asked with worktable_ask that no longer needs an answer.",
+          "type": "string"
         }
       },
       "required": [
@@ -14342,6 +14346,9 @@
               "$ref": "#/definitions/ThreadMessage"
             }
           ]
+        },
+        "withdrawn": {
+          "type": "boolean"
         },
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
@@ -16467,6 +16474,494 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "worktable_ask",
+    "title": "Ask a person",
+    "description": "Ask a person something. It goes in their Inbox and in the thread. Use it when you can't go on well without their answer, or when you made something they should look at before you go further. Not for progress, finished work, or anything you can reasonably decide yourself. If the person is talking with you in this conversation, ask them here instead. A question written in an ordinary message can be missed. They may read it hours later on a phone without opening the thread, so each question has to make sense on its own. Afterwards finish whatever doesn't depend on the answer, then stop: the answer comes to you as a message.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The person to ask."
+        },
+        "location": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "worktable"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "space"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "spaceId"
+              ]
+            }
+          ]
+        },
+        "spaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "description": "The thread it belongs to. Omit to start one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "description": "A short, specific topic for a new thread.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "responseTo": {
+          "description": "The assigned message you are working on, if this answers it for now.",
+          "type": "string",
+          "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+        },
+        "deliveryLeaseId": {
+          "description": "Delivery-owned authorization for replying as the exact requested identity.",
+          "type": "string",
+          "pattern": "^lease_[A-Za-z0-9_-]{12,}$"
+        },
+        "questions": {
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "question",
+                  "review"
+                ],
+                "description": "question: you need an answer. review: you made something and want it looked at."
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "One short, direct question."
+              },
+              "context": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "description": "What they need to know to answer without opening anything else: what this is about, what you found, and what changes with the answer. A few plain sentences."
+              },
+              "choices": {
+                "description": "Likely answers, when there are clear ones. They can always write their own.",
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120,
+                      "description": "The answer in a few words."
+                    },
+                    "note": {
+                      "description": "What happens if they pick it.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "recommended": {
+                "description": "The label of the choice you would pick, if you have a view.",
+                "type": "string"
+              },
+              "link": {
+                "description": "The Doc's urlToSendInChat, or the page, the question is about. Required for a review.",
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "kind",
+              "question",
+              "context"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Only questions that need separate answers. Put the one that matters most first."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "to",
+        "questions",
+        "idempotencyKey"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/definitions/ThreadLocation"
+        },
+        "spaceId": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CanonicalId"
+            }
+          ]
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "createdThread": {
+          "type": "boolean"
+        },
+        "activity": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThreadActivity"
+            }
+          ]
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ThreadMessage"
+          }
+        },
+        "timedOut": {
+          "type": "boolean"
+        },
+        "notices": {
+          "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
+          "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
+        }
+      },
+      "required": [
+        "threadId",
+        "location",
+        "messageId",
+        "cursor",
+        "createdThread",
+        "replies",
+        "timedOut"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {},
+      "definitions": {
+        "ThreadLocation": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "worktable"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "space"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "spaceId"
+              ],
+              "additionalProperties": {}
+            }
+          ]
+        },
+        "CanonicalId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$"
+        },
+        "ThreadActivity": {
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+            },
+            "participantId": {
+              "type": "string",
+              "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+            },
+            "identityId": {
+              "type": "string",
+              "pattern": "^idt_[A-Za-z0-9_-]{12,}$"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "working",
+                "receiving",
+                "replied",
+                "failed"
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "receivedCharacters": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "updatedAt": {
+              "type": "string"
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "retryable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "messageId",
+            "participantId",
+            "state",
+            "revision",
+            "attempts",
+            "updatedAt"
+          ],
+          "additionalProperties": {}
+        },
+        "ThreadMessage": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+            },
+            "sequence": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "authorIdentityId": {
+              "type": "string",
+              "pattern": "^idt_[A-Za-z0-9_-]{12,}$"
+            },
+            "authorMemberId": {
+              "type": "string",
+              "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+            },
+            "notifyIdentityIds": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^idt_[A-Za-z0-9_-]{12,}$"
+              }
+            },
+            "responseRequest": {
+              "type": "object",
+              "properties": {
+                "identityId": {
+                  "type": "string",
+                  "pattern": "^idt_[A-Za-z0-9_-]{12,}$"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "responded",
+                    "withdrawn"
+                  ]
+                },
+                "respondedBy": {
+                  "type": "string",
+                  "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                },
+                "resolvedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identityId",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            "creationIntent": {
+              "type": "object",
+              "properties": {
+                "notifyIdentityIds": {
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^idt_[A-Za-z0-9_-]{12,}$"
+                  }
+                },
+                "responseIdentityId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^idt_[A-Za-z0-9_-]{12,}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "notifyIdentityIds",
+                "responseIdentityId"
+              ],
+              "additionalProperties": false
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000
+            },
+            "inReplyTo": {
+              "type": "string",
+              "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "createdAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "sequence",
+            "authorIdentityId",
+            "authorMemberId",
+            "notifyIdentityIds",
+            "body",
+            "idempotencyKey",
+            "createdAt"
+          ],
+          "additionalProperties": {}
+        }
+      }
+    },
+    "annotations": {
+      "title": "Ask a person",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
     },
     "securitySchemes": [
       {

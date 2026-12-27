@@ -16,6 +16,7 @@ import type {
   SpaceFile,
   Thread,
   ThreadActivity,
+  ThreadAnswer,
   ThreadArchiveFilter,
   ThreadAsk,
   ThreadDeliveryState,
@@ -24,6 +25,7 @@ import type {
   ThreadLocation,
   ThreadMessage,
   ThreadPostResult,
+  ThreadQuestionSet,
   ThreadReadResult,
   ThreadSummary,
   ThreadWaitResult,
@@ -152,7 +154,7 @@ import {
 
 const MAX_WAIT_SECONDS = 25
 const THREAD_MESSAGE_PAGE_SIZE = 100
-type ThreadIdentity = Pick<
+export type ThreadIdentity = Pick<
   TokenIdentity,
   "agent" | "credentialClass" | "principal" | "scopes"
 >
@@ -189,6 +191,10 @@ export interface PostThreadInput {
   expectsReply?: boolean
   /** The message the writer saw as the one they answer (the app sends it). */
   answering?: string
+  /** What the message asks, with its choices (askInThread). */
+  question?: ThreadQuestionSet
+  /** Answers to the questions of the message responseTo names. */
+  answers?: ThreadAnswer[]
   waitSeconds?: number
 }
 
@@ -687,7 +693,10 @@ export async function postThreadMessageWithStored(
         ? []
         : ((saved && threadBodyMentions(existing)[saved.id]) ??
           bodyMentions(
-            input.body,
+            // Not the questions an answer quotes.
+            input.answers
+              ? input.answers.map((answer) => answer.text ?? "").join("\n")
+              : input.body,
             existing.identities.filter(
               (candidate) => candidate.status === "active"
             ),
@@ -910,6 +919,8 @@ export async function postThreadMessageWithStored(
           ...(alsoAnswers.length ? { alsoAnswers } : {}),
           expectsReply: input.expectsReply,
           ...(input.answering ? { answering: input.answering } : {}),
+          ...(input.question ? { question: input.question } : {}),
+          ...(input.answers ? { answers: input.answers } : {}),
           ...(input.title !== undefined ? { nameIfUnnamed: input.title } : {}),
           ...(actor.kind === "human"
             ? {
@@ -1038,6 +1049,7 @@ export async function postThreadMessageWithStored(
         responseTo,
         expectsReply: input.expectsReply,
         writtenInApp: writtenInAppByPerson(identity),
+        ...(input.question ? { question: input.question } : {}),
         participants: attentionContext.participants,
         availableParticipants: offered,
       })
@@ -1821,6 +1833,7 @@ export interface ViewerThreadRequest {
   createdAt: string
   excerpt: string
   author: { kind: ParticipantRef["kind"]; id: string; name: string }
+  question?: ThreadQuestionSet
 }
 
 export interface ViewerDeliveryFailure {
@@ -1874,6 +1887,7 @@ export async function listPendingThreadWork(
               messageId: source.messageId,
               createdAt: source.createdAt,
               excerpt: source.excerpt,
+              ...(source.question ? { question: source.question } : {}),
               author: {
                 kind: source.from.kind === "person" ? "human" : source.from.kind,
                 id: source.from.id,

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { DocumentSummary } from "./documents"
+import type { ThreadQuestionSet } from "./thread-questions"
 
 // ============================================================
 // Workspace activity
@@ -147,10 +148,16 @@ export type PendingItem =
       spaceId: string | null
       threadId: string
       threadTitle: string
+      /** Number of open asks grouped under this thread. */
+      count?: number
       /** The oldest message still waiting on the reader. */
       messageId: string
       from: ActivityActor
       excerpt: string
+      /** What that message asks, when an agent asked it with choices. */
+      question?: ThreadQuestionSet
+      /** Only on a request returned by Inbox history. */
+      outcome?: "answered" | "closed"
     }
   | {
       /** A comment sent to the reader. */
@@ -163,6 +170,8 @@ export type PendingItem =
       docTitle?: string
       from: ActivityActor
       excerpt: string
+      /** Only on a request returned by Inbox history. */
+      outcome?: "answered" | "closed"
     }
   | {
       /** A member's agent asking to join, for an owner or admin to approve. */
@@ -183,6 +192,7 @@ export type PendingItem =
       spaceId: string | null
       threadId: string
       threadTitle: string
+      messageId?: string
       agentName: string
       /** The agent took it and went quiet: whether it ran is unknown. */
       unconfirmed?: true

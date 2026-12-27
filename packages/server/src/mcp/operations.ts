@@ -128,6 +128,8 @@ export const OPERATION_DEFINITIONS = {
   "threads.assign_response": tool("threads:write", "workspace"),
   "threads.rename": tool("threads:write", "workspace"),
   "threads.react": tool("threads:write", "workspace"),
+  "threads.ask": tool("threads:write", "workspace"),
+  "threads.withdraw": tool("threads:write", "workspace"),
   "thread_delivery.register_participant": tool("threads:participate", "none"),
   "thread_delivery.claim": tool("threads:participate", "none"),
   "thread_delivery.accept": tool("threads:participate", "none"),
@@ -309,6 +311,8 @@ export const WORKTABLE_TOOL_ROUTES: Record<
     assign_response: "threads.assign_response",
     rename: "threads.rename",
     react: "threads.react",
+    ask: "threads.ask",
+    withdraw: "threads.withdraw",
   },
   worktable_thread_delivery: {
     register_participant: "thread_delivery.register_participant",

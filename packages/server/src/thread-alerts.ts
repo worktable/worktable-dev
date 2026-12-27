@@ -4,6 +4,7 @@ import {
   markdownPlainText,
   mentionAsksByMessage,
   messageAsks,
+  threadQuestions,
   threadLocationKey,
   type Thread,
   type ThreadLocation,
@@ -155,9 +156,9 @@ export function newestForMember(
         kind,
         message: message.id,
         author,
-        excerpt: markdownPlainText(
-          guestMessageForReader(message).body.slice(0, 2_000)
-        ),
+        excerpt:
+          threadQuestions(thread)[message.id]?.questions[0]!.question ??
+          markdownPlainText(guestMessageForReader(message).body.slice(0, 2_000)),
       },
     }
   }

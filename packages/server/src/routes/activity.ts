@@ -1,7 +1,7 @@
 import { Hono } from "hono"
 import { readActivityAgents, readActivityFeed } from "../activity-feed.ts"
 import { requireScope } from "../auth.ts"
-import { listPending, markPendingDone } from "../pending.ts"
+import { listInboxHistory, listPending, markPendingDone } from "../pending.ts"
 import { visitorCommentReader } from "../visitor-comment-access.ts"
 import { wsManager } from "../ws.ts"
 
@@ -60,6 +60,11 @@ pendingRouter.get("/", async (c) =>
         : undefined
     )
   )
+)
+
+// Read-only requests closed in the past 30 days, outside the live count.
+pendingRouter.get("/history", async (c) =>
+  c.json(await listInboxHistory(c.get("identity"), c.req.query("spaceId") || undefined))
 )
 
 // POST /api/pending/done: the reader lets go of something that waits on them

@@ -142,11 +142,11 @@ export const CONCEPTS: readonly Concept[] = [
   },
   {
     id: "pending",
-    name: "Pending",
+    name: "Inbox",
     group: "parts",
     short: "Anything that needs you.",
     full: "Things waiting on you, like a request sent to you or a message that didn't get through.",
-    docs: "concepts/#pending",
+    docs: "concepts/#inbox",
   },
   {
     id: "library",
@@ -390,7 +390,7 @@ export const TIPS = {
     text: "Anything that needs you lands here, like a request sent to you or a message that didn't get through.",
     comesBack: 0,
     priority: 15,
-    where: "Home, Pending",
+    where: "Home, Inbox",
   },
 } as const satisfies Record<string, Tip>
 

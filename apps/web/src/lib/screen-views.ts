@@ -130,6 +130,7 @@ const SCREENS: Record<Exclude<keyof FileRoutesById, "__root__">, AppScreen | nul
   "/connect": "connect",
   // Preview only, until analytics names the screen.
   "/library/$": null,
+  "/inbox": null,
   "/login": null,
   // Recent's list sits beside the page on a wide screen; until analytics
   // names it, its narrow-screen page goes unnamed.

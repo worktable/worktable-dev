@@ -1,199 +1,65 @@
 import { Link } from "@tanstack/react-router"
 import {
   Check,
-  CircleAlert,
-  Library as LibraryIcon,
-  MessageSquareText,
 } from "lucide-react"
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { HelpIcon, TipCard } from "@/components/help/help"
 import type { PendingItem } from "@worktable/types"
-import { COMMENT_HASH_PREFIX } from "@worktable/types/constants"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
-import { ThreadLink } from "@/components/home/activity-feed"
 import {
   MoreButton,
   Reveal,
   sectionHeading,
   Tip,
 } from "@/components/home/home-cards"
-import { ActorAvatar } from "@/components/home/home-latest"
+import {
+  ItemLink,
+  ItemSummary,
+  answeredHere,
+} from "@/components/inbox/inbox-item"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
-import { shortWhen } from "@/lib/activity-format"
 import { leave, showTopOf } from "@worktable/ui/lib/motion"
-import { useActorName, useSpaces, useWorkspace } from "@/lib/queries"
+import { useActorName, useSpaces } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
-import { openSettings } from "@/lib/settings-open"
 
 const itemClass =
   "group/row relative flex items-center transition-colors hover:bg-surface-hover"
 
 // ── Pending ────────────────────────────────────────────────
 
-const PROPOSED: Record<
-  Extract<PendingItem, { kind: "skillProposal" }>["change"],
-  string
-> = {
-  add: "proposed adding",
-  update: "proposed updating",
-  remove: "proposed removing",
-}
-
 /** Pending items shown before the rest fold behind More. */
 const PENDING_ROWS = 3
 
 /**
- * One thing waiting on the reader, in the rhythm of Latest's rows: what was
- * asked, then who asked and where.
+ * One thing waiting on the reader: what is asked, by whom and where. What can
+ * be answered opens in the Inbox; the rest opens where it is acted on.
  */
 function PendingRow({
   item,
-  spaceName,
   onDone,
 }: {
   item: PendingItem
-  spaceName?: string
   /** Lets the item go without answering it. */
   onDone: (id: string, row: HTMLElement | null) => Promise<void>
 }) {
   const nameOf = useActorName()
   const [leaving, setLeaving] = useState(false)
-  const { data: workspace } = useWorkspace()
-  // Requests, comments and agents asking to join say who.
-  const from = "from" in item ? item.from : null
-  // The thread or doc names the row; a message's own words can be long, and
-  // carry their formatting marks.
-  const title =
-    item.kind === "agentJoinRequest"
-      ? item.agentName
-      : item.kind === "threadRequest" || item.kind === "deliveryFailed"
-        ? item.threadTitle
-        : item.kind === "visitorCommentsPaused"
-          ? item.linkLabel || "Untitled link"
-          : item.kind === "skillProposal"
-            ? (item.skillTitle ?? item.skillName)
-            : (item.docTitle ?? item.docPath)
-  const detail =
-    item.kind === "visitorComments"
-      ? item.linkLabel || "Untitled link"
-      : item.kind === "skillProposal"
-        ? (spaceName ??
-          // The Worktable's library goes by the Worktable's name, as the
-          // Library names it, so it never reads as a Space called Worktable.
-          (item.library === "worktable" && workspace?.name
-            ? workspace.name
-            : item.libraryLabel))
-        : spaceName
-  const what =
-    item.kind === "agentJoinRequest"
-      ? "asked to add this agent"
-      : item.kind === "threadRequest"
-        ? item.guestReviews
-          ? "needs review"
-          : "asked you"
-        : item.kind === "commentRequest"
-          ? "commented"
-          : item.kind === "deliveryFailed"
-            ? item.unconfirmed
-              ? `No reply from ${item.agentName}`
-              : `Not delivered to ${item.agentName}`
-            : item.kind === "visitorCommentsPaused"
-              ? "Comments paused"
-              : item.kind === "skillProposal"
-                ? `${item.agentName} ${PROPOSED[item.change]}`
-                : `${item.count} visitor comment${item.count === 1 ? "" : "s"}`
-  const Icon =
-    item.kind === "deliveryFailed"
-      ? CircleAlert
-      : item.kind === "skillProposal"
-        ? LibraryIcon
-        : MessageSquareText
-  // A request can be let go without an answer; the other kinds end where
-  // they are acted on.
-  const canMarkDone =
-    (item.kind === "threadRequest" && !item.guestReviews) ||
-    item.kind === "commentRequest"
   const className =
-    "flex min-w-0 flex-1 press-row items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-  const children = (
-    <>
-      {from ? (
-        <ActorAvatar actor={from} className="size-9 shrink-0 text-xs" />
-      ) : (
-        <span
-          className={cn(
-            "flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-tint",
-            item.kind === "deliveryFailed"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
-        >
-          <Icon className="size-4" />
-        </span>
-      )}
-      <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
-          {title}
-        </span>
-        <span className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-5 text-muted-foreground">
-          {[from ? `${nameOf(from)} ${what}` : what, detail, shortWhen(item.at)]
-            .filter(Boolean)
-            // The dot stays with what is before it when the line breaks.
-            .join("\u00a0· ")}
-        </span>
-      </span>
-    </>
+    "flex min-w-0 flex-1 press-row items-start gap-3 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+  const children = <ItemSummary item={item} nameOf={nameOf} />
+  if (!answeredHere(item))
+    return (
+      <ItemLink item={item} className={className}>
+        {children}
+      </ItemLink>
+    )
+  const link = (
+    <Link to="/inbox" search={{ item: item.id }} className={className}>
+      {children}
+    </Link>
   )
-  // Approved or declined where agents are managed.
-  if (item.kind === "agentJoinRequest") {
-    return (
-      <button
-        type="button"
-        onClick={() => openSettings("agents", item.agentId)}
-        className={cn(className, "cursor-pointer text-left")}
-      >
-        {children}
-      </button>
-    )
-  }
-  if (item.kind === "skillProposal") {
-    return (
-      <Link
-        to="/library/$"
-        params={{ _splat: item.entryId }}
-        className={className}
-      >
-        {children}
-      </Link>
-    )
-  }
-  const link =
-    item.kind === "threadRequest" || item.kind === "deliveryFailed" ? (
-      <ThreadLink
-        spaceId={item.spaceId}
-        threadId={item.threadId}
-        messageId={item.kind === "threadRequest" ? item.messageId : undefined}
-        className={className}
-      >
-        {children}
-      </ThreadLink>
-    ) : (
-      <Link
-        to="/spaces/$spaceId/documents/$"
-        params={{ spaceId: item.spaceId, _splat: item.docPath }}
-        hash={
-          item.kind === "commentRequest"
-            ? `${COMMENT_HASH_PREFIX}${item.annotationId}`
-            : "visitors"
-        }
-        className={className}
-      >
-        {children}
-      </Link>
-    )
-  if (!canMarkDone) return link
   return (
     <>
       {link}
@@ -284,7 +150,6 @@ export function PendingSection({
   }
   const { data: spaces } = useSpaces()
   const [showAll, setShowAll] = useState(false)
-  const names = new Map((spaces ?? []).map((space) => [space.id, space.name]))
   const items = pending.data?.items ?? []
   const failed = pending.isError && !pending.data
   // Home points to Getting Started until the person is done or unpins it.
@@ -304,17 +169,21 @@ export function PendingSection({
         className={cn("flex min-w-0 flex-col", className)}
         style={{ height: expectedHeight }}
       >
-        <h2 className={cn(sectionHeading, "mb-2.5")}>Pending</h2>
+        <h2 className={cn(sectionHeading, "mb-2.5")}>Inbox</h2>
         <div className="flex-1 animate-pulse rounded-2xl bg-muted" />
       </section>
     )
   }
   if (items.length === 0 && !failed && !gettingStarted) return null
-  const extra = items.length - PENDING_ROWS
+  // Home shows the first few and leads to the Inbox for the rest.
+  const extra = spaceId ? items.length - PENDING_ROWS : 0
+  const lastRow = Math.min(items.length, PENDING_ROWS) - 1
   const lastShown = gettingStarted
     ? -1
     : showAll || extra <= 0
-      ? items.length - 1
+      ? spaceId
+        ? items.length - 1
+        : lastRow
       : PENDING_ROWS - 1
   const row = (item: PendingItem, index: number) => (
     <li
@@ -328,9 +197,6 @@ export function PendingSection({
       <PendingRow
         item={item}
         onDone={done}
-        spaceName={
-          spaceId || !item.spaceId ? undefined : names.get(item.spaceId)
-        }
       />
     </li>
   )
@@ -342,9 +208,17 @@ export function PendingSection({
     >
       <div className="mb-2.5 flex items-center gap-1.5">
         <h2 id="pending-heading" className={sectionHeading}>
-          Pending
+          Inbox
         </h2>
-        <HelpIcon entry="pending" label="About Pending" />
+        <HelpIcon entry="pending" label="About Inbox" />
+        {!spaceId && items.length > PENDING_ROWS && (
+          <Link
+            to="/inbox"
+            className="ml-auto text-sm font-medium text-primary-text hover:underline"
+          >
+            See All {items.length}
+          </Link>
+        )}
       </div>
       {/* The first time something lands on Home. */}
       {!spaceId && (
@@ -356,7 +230,7 @@ export function PendingSection({
       )}
       {failed && !gettingStarted ? (
         <p className="text-sm text-muted-foreground">
-          Couldn’t load what’s pending.{" "}
+          Couldn’t load your Inbox.{" "}
           <button
             type="button"
             className="text-primary-text hover:underline"

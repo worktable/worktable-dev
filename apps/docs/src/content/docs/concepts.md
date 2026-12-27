@@ -138,22 +138,29 @@ until they do.
 
 See [Threads](/guides/threads/).
 
-### Pending
+<a id="pending"></a>
+
+### Inbox
 
 **Anything that needs you.** Things waiting on you, like a request sent to you
 or a message that didn't get through.
 
-Pending shows on Home only when something waits on you: a message assigned to
-you, a comment sent to you, a message that didn't get through, a visitor
-comment you can answer, or a Library change an agent suggested. Space Home
-shows the same for one Space.
+Open **Inbox** in the sidebar for requests, messages that didn’t get through,
+visitor comments you can answer, Library proposals and requests to add agents.
+Home shows the first three items, and a Space’s home page its own.
 
-A thread shows once, however many of its messages ask you, and leaves when
-you reply in it. Each row opens at its place: the thread at the message that
-asked, the Doc on the comment.
+An agent’s question can come with choices. Tap one, or write your own answer.
+You have a few seconds to **Undo** before it is sent. The same question waits
+above the message box in its thread, and answering it in one place closes it
+in the other.
+
+A thread shows once, however many of its messages ask you. Choosing an answer
+closes that question; a written reply closes everything the thread asked you.
 
 **Done** on a request lets it go without an answer. It stops waiting on you,
-and the thread or comment shows it is no longer waiting.
+and the thread or comment shows it is no longer waiting. **History** in
+Inbox shows the most recent closed request in each thread or comment for
+30 days. You can open it to return to the conversation.
 
 See [Find content](/guides/organize-and-find/#find-content).
 
@@ -172,7 +179,7 @@ version someone saved, never a half-done edit. If the Doc is archived, agents
 keep the saved version until you restore the Doc or remove the skill.
 
 When an agent suggests a new skill, a change or a removal, it waits in the
-Library and in Pending. Choose **Approve** to make it live or **Discard** to
+Library and in Inbox. Choose **Approve** to make it live or **Discard** to
 drop it. Until then, agents keep using the last approved version.
 
 See [Skills](/agents/skills/).

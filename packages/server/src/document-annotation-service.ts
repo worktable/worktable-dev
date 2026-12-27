@@ -1,5 +1,5 @@
 import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
-import { commentWaitsOnSomeone } from "./annotation-requests.ts"
+import { commentBelongsInIndex } from "./annotation-requests.ts"
 import { commentAccess } from "./team-policy.ts"
 import { noteCommentActivity } from "./activity-log.ts"
 import type { AnnotationWriteGuard } from "./annotation-origin.ts"
@@ -499,7 +499,7 @@ export async function listWaitingCommentsV2(spaceId: string): Promise<
   const owners = await allAnnotationOwners(spaceId, { snapshot: true })
   return owners.flatMap((owner) =>
     owner.annotations.flatMap((annotation) =>
-      commentWaitsOnSomeone(annotation)
+      commentBelongsInIndex(annotation)
         ? [{ annotation, place: commentPlace(owner, annotation) }]
         : []
     )

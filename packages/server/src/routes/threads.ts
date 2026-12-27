@@ -15,6 +15,8 @@ import {
   ReactionLimitError,
   ThreadMessageIdSchema,
   ThreadTitleSchema,
+  ThreadAnswerSchema,
+  MAX_QUESTIONS,
   type ThreadSummary,
 } from "@worktable/types"
 import { hasScope } from "../token-store.ts"
@@ -74,6 +76,7 @@ import {
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { alertsPhoneOf, noteThreadRead } from "../thread-alerts.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
+import { answerThreadQuestions } from "../thread-questions.ts"
 
 const PostThreadSchema = z.object({
   privateToAgent: z.literal(true).optional(),
@@ -100,6 +103,11 @@ const PostThreadSchema = z.object({
   const linked = new Set(threadFilesIn(body).map((file) => file.id))
   return attachmentIds.every((id) => linked.has(id))
 }, "Close any open code block before sending attachments.")
+
+const AnswerSchema = z.object({
+  answers: z.array(ThreadAnswerSchema).min(1).max(MAX_QUESTIONS),
+  idempotencyKey: PostThreadSchema.shape.idempotencyKey,
+})
 
 const ReactSchema = z.object({
   emoji: ReactionEmojiSchema,
@@ -133,7 +141,8 @@ function errorResponse(
         : error.code === "THREAD_NOT_FOUND" ||
             error.code === "PARTICIPANT_NOT_FOUND"
           ? 404
-          : error.code === "TITLE_CONFLICT"
+          : error.code === "TITLE_CONFLICT" ||
+              error.code === "ALREADY_ANSWERED"
             ? 409
             : error.code === "THREAD_STORE_INCOMPLETE"
               ? 503
@@ -786,6 +795,30 @@ threadsRouter.post("/:threadId/messages", async (c) => {
       location: routeLocation(c),
       threadId: c.req.param("threadId"),
       guestAudience: parsed.data.privateToAgent ? "private" : undefined,
+    })
+    return c.json({ ...posted.result, message: posted.message })
+  } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
+// A person answers a message's questions where it was asked or in their Inbox.
+threadsRouter.post("/:threadId/messages/:messageId/answer", async (c) => {
+  const denied = requireThreadScope(c, "threads:write")
+  if (denied) return denied
+  const parsed = AnswerSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message, code: "VALIDATION_ERROR" },
+      400
+    )
+  }
+  try {
+    const posted = await answerThreadQuestions(c.get("identity"), {
+      ...parsed.data,
+      location: routeLocation(c),
+      threadId: c.req.param("threadId"),
+      messageId: c.req.param("messageId"),
     })
     return c.json({ ...posted.result, message: posted.message })
   } catch (error) {

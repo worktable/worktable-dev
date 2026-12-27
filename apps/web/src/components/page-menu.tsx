@@ -14,6 +14,7 @@ import {
   House,
   LayoutGrid,
   Library as LibraryIcon,
+  Inbox,
   MessageCircle,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
@@ -476,7 +477,9 @@ function CrumbIcon({
     return <DocumentNodeIcon node={crumb.node} className={className} />
   }
   const RoleIcon: LucideIcon =
-    crumb.role === "home"
+    crumb.role === "inbox"
+      ? Inbox
+      : crumb.role === "home"
       ? House
       : crumb.role === "spaces"
         ? LayoutGrid

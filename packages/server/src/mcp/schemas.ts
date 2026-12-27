@@ -25,6 +25,8 @@ import {
   START_HERE_LIMIT,
   StartHerePinSchema,
   THREAD_IDENTITY_NAME_MAX_LENGTH,
+  MAX_QUESTIONS,
+  MAX_QUESTION_CHOICES,
   ThreadFileName,
   ThreadFileId,
   ThreadDeliveryStateSchema,
@@ -910,6 +912,94 @@ export const ReactThreadMessageInput = ThreadManagementBaseInput.extend({
   ...ReactionFields,
 })
 
+/** Preview: questions for a person, answered in their Inbox or the thread. */
+export const AskInThreadInput = z.object({
+  to: z.string().min(1).describe("The person to ask."),
+  location: PostThreadInput.shape.location,
+  spaceId: PostThreadInput.shape.spaceId,
+  threadId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("The thread it belongs to. Omit to start one."),
+  title: ThreadTitleSchema.optional().describe(
+    "A short, specific topic for a new thread."
+  ),
+  responseTo: ThreadMessageIdSchema.optional().describe(
+    "The assigned message you are working on, if this answers it for now."
+  ),
+  deliveryLeaseId: PostThreadInput.shape.deliveryLeaseId,
+  questions: z
+    .array(
+      z.strictObject({
+        kind: z
+          .enum(["question", "review"])
+          .describe(
+            "question: you need an answer. review: you made something and want it looked at."
+          ),
+        question: z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .describe("One short, direct question."),
+        context: z
+          .string()
+          .trim()
+          .min(1)
+          .max(2_000)
+          .describe(
+            "What they need to know to answer without opening anything else: what this is about, what you found, and what changes with the answer. A few plain sentences."
+          ),
+        choices: z
+          .array(
+            z.strictObject({
+              label: z
+                .string()
+                .trim()
+                .min(1)
+                .max(120)
+                .describe("The answer in a few words."),
+              note: z
+                .string()
+                .trim()
+                .min(1)
+                .max(300)
+                .optional()
+                .describe("What happens if they pick it."),
+            })
+          )
+          .max(MAX_QUESTION_CHOICES)
+          .optional()
+          .describe(
+            "Likely answers, when there are clear ones. They can always write their own."
+          ),
+        recommended: z
+          .string()
+          .optional()
+          .describe("The label of the choice you would pick, if you have a view."),
+        link: z
+          .string()
+          .max(4_096)
+          .optional()
+          .describe(
+            "The Doc's urlToSendInChat, or the page, the question is about. Required for a review."
+          ),
+      })
+    )
+    .min(1)
+    .max(MAX_QUESTIONS)
+    .describe(
+      "Only questions that need separate answers. Put the one that matters most first."
+    ),
+  idempotencyKey: PostThreadInput.shape.idempotencyKey,
+})
+
+/** Preview: the agent no longer needs the answer it asked for. */
+export const WithdrawQuestionInput = ThreadManagementBaseInput.extend({
+  messageId: ThreadMessageIdSchema,
+})
+
 export const AcceptThreadDeliveryInput = z.object({
   messageId: z.string().min(1),
   leaseId: z.string().min(1),
@@ -1684,6 +1774,8 @@ export const ThreadsWriteInputPreview = z.strictObject({
     actionSchema("rename", RenameThreadInput.shape),
     // Answered on the preview surface only.
     actionSchema("react", ReactThreadMessageInput.shape),
+    actionSchema("ask", AskInThreadInput.shape),
+    actionSchema("withdraw", WithdrawQuestionInput.shape),
   ]),
 })
 

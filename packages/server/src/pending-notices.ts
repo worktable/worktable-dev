@@ -13,6 +13,7 @@
 import { join } from "node:path"
 import type { ThreadLocation } from "@worktable/types"
 import { FingerprintCache, readFileFingerprint } from "./file-fingerprint.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import { agentNamesByPrincipal } from "./agent-connection-store.ts"
 import { readDocumentIdentities } from "./document-query.ts"
 import { cachedParticipantForKey } from "./participant-store.ts"
@@ -445,6 +446,18 @@ export function renderNotices(
         ? "Elsewhere. Mention these to your user; don't switch tasks for them:"
         : "Mention these to your user; don't switch tasks for them unless your user asks:",
       ...elsewhere.map((notice) => line(notice, options.mode))
+    )
+  }
+  // Said beside the request itself, where an agent that would write its
+  // question into the reply reads it in time.
+  if (
+    options.mode === "requested" &&
+    configuredMcpSurface() === "preview" &&
+    notices.some(({ kind }) => kind === "threadRequest" || kind === "comment")
+  ) {
+    lines.push(
+      "",
+      "If you need an answer, or want something looked at before you go on, ask with worktable_ask rather than in the reply."
     )
   }
   const waiting = (options.more ?? 0) + (options.older ?? 0)

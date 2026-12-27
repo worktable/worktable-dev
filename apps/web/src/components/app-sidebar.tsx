@@ -1,3 +1,4 @@
+import { useInboxCount } from "@/lib/activity"
 import { TruncatedText } from "@worktable/ui/components/truncated-text"
 import type { SpaceView } from "@/lib/api"
 import { browserTeamMemberId } from "@/lib/team-context"
@@ -31,6 +32,7 @@ import {
   FolderInput,
   FolderOpen,
   AlertTriangle,
+  Inbox,
   LayoutDashboard,
   Library as LibraryIcon,
   Plus,
@@ -2997,9 +2999,33 @@ export function DocRowMenu({
 
 // ── Main Sidebar Component ───────────────────────────────────
 
-type ShellSection = "home" | "threads" | "activity" | "library" | null
+type ShellSection = "inbox" | "home" | "threads" | "activity" | "library" | null
+
+function InboxLink({ active, onNavigate }: { active: boolean; onNavigate: () => void }) {
+  const count = useInboxCount()
+  return (
+    <Link
+      to="/inbox"
+      onClick={onNavigate}
+      className={`mx-1 mb-0.5 flex items-center gap-2.5 rounded-md px-3 py-2.5 text-sm transition-colors duration-180 ${
+        active
+          ? "bg-sidebar-accent font-medium text-sidebar-primary"
+          : "text-sidebar-item-foreground hover:bg-sidebar-hover hover:text-sidebar-foreground"
+      }`}
+    >
+      <Inbox className="size-4 shrink-0" />
+      <span className="flex-1">Inbox</span>
+      {count ? (
+        <span className="text-xs font-semibold text-primary-text tabular-nums">
+          {count}
+        </span>
+      ) : null}
+    </Link>
+  )
+}
 
 function shellSection(pathname: string): ShellSection {
+  if (pathname === "/inbox") return "inbox"
   if (pathname === "/") return "home"
   if (pathname.startsWith("/threads")) return "threads"
   if (pathname === "/library" || pathname.startsWith("/library/"))
@@ -3324,6 +3350,10 @@ export function AppSidebar() {
             <span>Home</span>
           </Link>
 
+          <InboxLink
+            active={section === "inbox"}
+            onNavigate={handleNavigateHome}
+          />
           <Link
             to="/threads/$"
             params={{ _splat: "" }}

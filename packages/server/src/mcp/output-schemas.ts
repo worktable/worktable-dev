@@ -1327,6 +1327,10 @@ export const PUBLIC_OPERATION_OUTPUT_VARIANTS = {
   "threads.react": [
     ThreadMutationReceiptSchema.extend({ message: PortableThreadMessageSchema }),
   ],
+  "threads.ask": [ThreadPostOutputSchema],
+  "threads.withdraw": [
+    ThreadMutationReceiptSchema.extend({ withdrawn: z.boolean() }),
+  ],
   "thread_delivery.register_participant": [ParticipantRegistrationOutputSchema],
   // A runtime that asks for comments is handed a page of them.
   "thread_delivery.claim": [

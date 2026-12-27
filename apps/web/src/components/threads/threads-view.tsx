@@ -462,6 +462,8 @@ function ThreadDetail({
   // The chat look (preview): mentions decide who's asked, and the thread
   // shows who read, who's working and what failed.
   const chat = threadQuery.data?.places !== undefined
+  // Also without it, a person's phone clears what they have read here.
+  const tellsPlace = chat || threadQuery.data?.tellRead === true
   const placeLocationKey = threadLocationKey(selectedLocation)
   // Places, held turns and open asks, never behind what the socket already
   // showed, whichever read last reached the cache.
@@ -498,7 +500,12 @@ function ThreadDetail({
   const timelineShown =
     Boolean(threadQuery.data) && !threadQuery.isLoading && !threadQuery.isError
   useEffect(() => {
-    if (!chat || !threadId || newestSequence === undefined || !timelineShown)
+    if (
+      !tellsPlace ||
+      !threadId ||
+      newestSequence === undefined ||
+      !timelineShown
+    )
       return
     if (ownPlace !== undefined && ownPlace >= newestSequence) return
     // The newest message's row, as the timeline draws it.
@@ -529,7 +536,7 @@ function ThreadDetail({
     // The location is named by its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    chat,
+    tellsPlace,
     threadId,
     newestId,
     newestSequence,

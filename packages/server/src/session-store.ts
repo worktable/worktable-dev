@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -172,6 +172,18 @@ export async function verifyOwnerPassword(password: string): Promise<boolean> {
 /** The HMAC secret used to sign session cookies, creating it on first use. */
 export async function getSessionSecret(): Promise<string> {
   return (await ensureSession()).secret;
+}
+
+/**
+ * Names the owner's sign-in as it stands. It changes with "sign out
+ * everywhere" and with the password, also from the CLI, so what was given to
+ * a signed-in phone can end with it.
+ */
+export async function ownerSignIn(): Promise<string> {
+  const { secret, passwordHash } = await ensureSession();
+  return createHash("sha256")
+    .update(`${secret}\0${passwordHash ?? ""}`)
+    .digest("base64url");
 }
 
 /**

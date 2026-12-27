@@ -8,6 +8,11 @@ export interface DeviceChange {
   id: string
   data: string
 }
+/**
+ * "old": the server can't send notifications yet. "unavailable": this phone
+ * has no Google Play services to receive them.
+ */
+export type AlertsStatus = "on" | "off" | "blocked" | "old" | "unavailable"
 declare class Device extends NativeModule<{
   change: (event: DeviceChange) => void
   network: (event: { online: boolean }) => void
@@ -34,7 +39,7 @@ declare class Device extends NativeModule<{
     origin: string,
     scope: string,
     action: "on" | "off" | "pause" | "restore" | "status" | "test" | "settings"
-  ): Promise<"on" | "off" | "blocked">
+  ): Promise<AlertsStatus>
   linkHosts(): Promise<Record<string, boolean>>
   linkSettings(): Promise<void>
   openBrowser(url: string): Promise<void>

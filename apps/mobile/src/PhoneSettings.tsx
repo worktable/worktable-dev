@@ -11,7 +11,7 @@ import { Alert } from "./alert"
 import Bell from "lucide-react-native/icons/bell"
 import BellOff from "lucide-react-native/icons/bell-off"
 import Settings from "lucide-react-native/icons/settings"
-import { device } from "./device"
+import { device, type AlertsStatus } from "./device"
 import { cloudOrigin } from "./model"
 import { scopeOf, useSession } from "./session"
 import { Choice, Sheet, layout as s, useColors } from "./ui"
@@ -23,7 +23,7 @@ export function Notifications({ close }: { close: () => void }) {
   const { origin, workspace } = useSession()
   const scope = scopeOf(workspace)
   const c = useColors()
-  const [status, set] = useState<"on" | "off" | "blocked">()
+  const [status, set] = useState<AlertsStatus>()
   const [busy, setBusy] = useState(false)
   const [problem, report] = useState("")
   useEffect(() => {
@@ -82,7 +82,11 @@ export function Notifications({ close }: { close: () => void }) {
             ? "On. Names and messages stay hidden on the lock screen."
             : status === "blocked"
               ? "Android is blocking notifications from Worktable."
-              : "Hear about replies and questions when the app is closed. Android keeps a quiet notification up while it’s on.")}
+              : status === "old"
+                ? "This Worktable needs an update before it can send notifications."
+                : status === "unavailable"
+                  ? "Notifications need Google Play services, which this phone doesn’t have."
+                  : "Hear about replies and questions when the app is closed.")}
       </Text>
       {busy || (!status && !problem) ? (
         <ActivityIndicator style={s.item} color={c.focus} />
@@ -95,7 +99,7 @@ export function Notifications({ close }: { close: () => void }) {
               onPress={() => void run("test")}
             />
           )}
-          {!on && status !== "blocked" && (
+          {(!status || status === "off") && (
             <Choice
               icon={Bell}
               label="Turn On"

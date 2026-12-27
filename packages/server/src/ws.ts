@@ -425,6 +425,20 @@ export class WsManager {
     this.sendToPeople((identity) => participantKey(identity) === personKey, msg)
   }
 
+  /** Whether this person has Worktable open somewhere. */
+  hasPerson(personKey: string): boolean {
+    for (const clients of this.subscriptions.values())
+      for (const { data } of clients)
+        if (
+          !data.credentialRevoked &&
+          data.identity?.principal.type === "human" &&
+          !data.identity.agent &&
+          participantKey(data.identity) === personKey
+        )
+          return true
+    return false
+  }
+
   /** The sockets of every person `matches`, never an agent's. */
   sendToPeople(
     matches: (identity: Pick<TokenIdentity, "agent" | "principal">) => boolean,

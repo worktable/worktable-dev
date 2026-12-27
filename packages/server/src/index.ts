@@ -45,6 +45,8 @@ import { startDerivedSweeps } from "./derived-sweep.ts"
 import { startContentsBackground } from "./contents-background.ts"
 import { startCloudTaskRuntime } from "./cloud-task-runtime.ts"
 import { startAutoReplyNotices } from "./auto-reply.ts"
+import { startThreadAlerts } from "./thread-alerts.ts"
+import { pushRouter } from "./routes/push.ts"
 import { pendingList, savePendingList } from "./pending-list.ts"
 import { saveThreadPlaces } from "./thread-places.ts"
 import { saveSkillSeenMarks } from "./skill-notices.ts"
@@ -605,6 +607,7 @@ app.route("/api/search", searchRouter);
 app.route("/api/recent", recentRouter);
 app.route("/api/activity", activityRouter);
 app.route("/api/pending", pendingRouter);
+app.route("/api/push", pushRouter);
 app.route("/api/home", homeRouter);
 app.route("/api/library", libraryRouter);
 app.route("/.well-known", wellKnownRouter);
@@ -2304,6 +2307,8 @@ export function startServer(
   const stopContentsBackground = workspaceRejected ? () => Promise.resolve() : startContentsBackground();
   const stopCloudTasks = workspaceRejected ? () => Promise.resolve() : startCloudTaskRuntime();
   const stopAutoReplyNotices = startAutoReplyNotices();
+  // Cloud has no sign-in of its own that a phone's notifications could end with.
+  const stopThreadAlerts = workspaceRejected || isHosted() ? () => {} : startThreadAlerts();
   // Index what waits on each person and agent before anyone asks.
   if (!workspaceRejected) timeBootTask("pending list build", pendingList());
   const stopBackupNotifier = startWorkspaceBackupNotifier();
@@ -2410,6 +2415,7 @@ export function startServer(
     const searchWarmupStopping = stopSearchWarmup();
     const grokBotStopping = stopGrokBot();
     stopAutoReplyNotices();
+    stopThreadAlerts();
     stopDerivedSweeps();
     const contentsBackgroundStopping = stopContentsBackground();
     const mcpEventsStopping = stopMcpEvents();

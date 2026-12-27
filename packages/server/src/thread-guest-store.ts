@@ -1,3 +1,4 @@
+import { alertGuestReview } from "./thread-alerts.ts"
 import { createHash, randomBytes } from "node:crypto"
 import type {
   GuestQuestion,
@@ -253,6 +254,7 @@ export async function saveInvite(
     location: inv.location,
     data: notify ? "guest_" + notify : undefined,
   })
+  if (notify) alertGuestReview(inv.personKey, inv.location, inv.thread)
   for (const changed of listeners.get(inv.thread) ?? []) changed(inv)
 }
 

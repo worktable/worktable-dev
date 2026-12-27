@@ -48,10 +48,12 @@ class WorktableDeviceModule : Module() {
       }
       Prop("text") { view: TextMarks, _: String -> view.invalidate() }
     }
-    OnActivityEntersBackground { ThreadAlerts.background(true) }
-    OnActivityEntersForeground { ThreadAlerts.background(false) }
-    AsyncFunction("alerts") { origin: String, scope: String, action: String ->
-      ThreadAlerts.command(requireNotNull(appContext.reactContext), origin, scope, action)
+    OnActivityEntersBackground { ThreadAlerts.visible(false) }
+    OnActivityEntersForeground { ThreadAlerts.visible(true) }
+    AsyncFunction("alerts") { origin: String, scope: String, action: String, promise: Promise ->
+      ThreadAlerts.command(requireNotNull(appContext.reactContext).applicationContext, origin, scope, action) { answer ->
+        answer.fold(promise::resolve) { promise.reject("ERR_ALERTS", "Couldn't change notifications", it) }
+      }
     }
     AsyncFunction("linkHosts") {
       linkHosts(requireNotNull(appContext.reactContext))
@@ -99,10 +101,7 @@ class WorktableDeviceModule : Module() {
       socket = if (origin.isEmpty()) null else events.newWebSocket(
         worktableRequest(origin, "/ws?scope=threads").build(), object : WebSocketListener() {
           private fun emit(data: String) = sendEvent("change", mapOf("id" to id, "data" to data))
-          override fun onMessage(webSocket: WebSocket, text: String) {
-            if (webSocket === socket) ThreadAlerts.foregroundEvent(origin, text)
-            emit(text)
-          }
+          override fun onMessage(webSocket: WebSocket, text: String) = emit(text)
           override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { emit("") }
           override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             webSocket.close(1000, null)
@@ -120,7 +119,7 @@ class WorktableDeviceModule : Module() {
     }
     AsyncFunction("forget") { promise: Promise ->
       socket?.cancel()
-      appContext.reactContext?.let { ThreadAlerts.disable(it) }
+      appContext.reactContext?.let { ThreadAlerts.disable(it.applicationContext) }
       Handler(Looper.getMainLooper()).post {
         WebStorage.getInstance().deleteAllData()
         val cookies = CookieManager.getInstance()

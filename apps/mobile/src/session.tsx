@@ -101,7 +101,7 @@ export function usePlace(
   )?.sequence
   const due =
     shown &&
-    !!read?.places &&
+    !!(read?.places || read?.tellRead) &&
     newest !== undefined &&
     !read.hasNewer &&
     (place ?? 0) < newest

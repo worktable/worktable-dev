@@ -50,9 +50,9 @@ export function Notices() {
       style={{
         position: "absolute",
         // Over the title in a screen's bar, between its buttons, or clear of
-        // the tabs and a thread's composer.
+        // the tabs and a thread's composer. The app starts below the clock.
         ...(said.top
-          ? { top: insets.top + 2, left: 44, right: 100 }
+          ? { top: 2, left: 44, right: 100 }
           : { bottom: insets.bottom + 76, left: 16, right: 16 }),
         alignItems: said.top ? "flex-start" : "center",
         opacity: seen,

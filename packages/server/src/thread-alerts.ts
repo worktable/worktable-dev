@@ -315,6 +315,9 @@ function alertPerson(
     target: alert.message
       ? `${path}?message=${encodeURIComponent(alert.message)}`
       : path,
+    // A phone puts what arrives in order by these: how far in the thread it
+    // goes, then when it was sent.
+    sequence,
     at: Date.now(),
   }
   const send = () =>
@@ -383,6 +386,8 @@ export function noteThreadRead(
         body: {
           kind: "read",
           thread: threadPath(location, threadId),
+          // A deleted thread is read to its end.
+          sequence: Math.min(sequence, Number.MAX_SAFE_INTEGER),
           at: Date.now(),
         },
         read: true,

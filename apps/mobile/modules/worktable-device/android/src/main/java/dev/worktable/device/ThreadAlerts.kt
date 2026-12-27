@@ -31,7 +31,7 @@ internal object ThreadAlerts {
   private const val CHECKED = "checked"
   /** The server key this phone is registered with Google for. */
   private const val KEY = "key"
-  /** With a thread after it: when what the phone last heard of it was sent. */
+  /** With a thread after it: how far the news of it goes, and when that was sent. */
   private const val HEARD = "heard:"
   /** The Worktable stops trying to deliver a push after this long. */
   private val KEPT = TimeUnit.DAYS.toMillis(3)
@@ -228,6 +228,9 @@ internal object ThreadAlerts {
     return PendingIntent.getActivity(c, 0, intent, PendingIntent.FLAG_IMMUTABLE)
   }
 
+  private fun heard(saved: String?): Pair<Long, Long> =
+    saved?.split(' ')?.let { it[0].toLong() to it[1].toLong() } ?: (0L to 0L)
+
   /** What the Worktable sent. Shown once and never stored. */
   fun arrived(c: Context, push: JSONObject) {
     val p = prefs(c)
@@ -237,10 +240,13 @@ internal object ThreadAlerts {
     val thread = push.optString("thread").takeIf { it.startsWith("/") } ?: return
     val at = push.optLong("at")
     // Google can bring them out of order, also after one was read or dismissed.
-    if (at < p.getLong(HEARD + thread, 0)) return
+    // Reading as far as one message says nothing of a newer one.
+    val sequence = push.optLong("sequence")
+    val (heard, heardAt) = heard(p.getString(HEARD + thread, null))
+    if (sequence < heard || sequence == heard && at < heardAt) return
     p.edit().apply {
-      for ((key, value) in p.all) if (key.startsWith(HEARD) && value is Long && value < at - KEPT) remove(key)
-    }.putLong(HEARD + thread, at).apply()
+      for ((key, value) in p.all) if (key.startsWith(HEARD) && heard(value as? String).second < at - KEPT) remove(key)
+    }.putString(HEARD + thread, "$sequence $at").apply()
     val kind = push.optString("kind")
     // Read somewhere else, so there is nothing left to say here.
     if (kind == "read") {

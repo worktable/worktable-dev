@@ -6,7 +6,9 @@ describe("what the mobile app hears of a move", () => {
 
   test("a page's own views, anchors and records stay in it", () => {
     expect(moveFor(doc, doc, false)).toBe("here")
-    expect(moveFor("/spaces/a%20b/records/x/", "/spaces/a b/records/x", true)).toBe("here")
+    expect(
+      moveFor("/spaces/a%20b/records/x/", "/spaces/a b/records/x", true)
+    ).toBe("here")
   })
 
   test("any other page opens in the app, Home and the page's own Space too", () => {
@@ -21,7 +23,13 @@ describe("what the mobile app hears of a move", () => {
 
   test("a page that gives way to the place it was in is gone", () => {
     expect(moveFor(doc, "/spaces/team", true)).toBe("close")
-    expect(moveFor("/spaces/team/records/people/ana", "/spaces/team/records/people", true)).toBe("close")
+    expect(
+      moveFor(
+        "/spaces/team/records/people/ana",
+        "/spaces/team/records/people",
+        true
+      )
+    ).toBe("close")
     expect(moveFor("/settings", "/", true)).toBe("close")
   })
 })

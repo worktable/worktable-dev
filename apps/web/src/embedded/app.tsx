@@ -1,7 +1,6 @@
-// The web app inside the mobile app: one page at a time, and what connects it
-// to the bar and the Back around it. Only the mobile app loads this.
+// The web app inside the mobile app: one page at a time.
 
-import { Outlet, type AnyRouter } from "@tanstack/react-router"
+import { Outlet } from "@tanstack/react-router"
 import { Toaster } from "@worktable/ui/components/sonner"
 import { BillingRoot } from "@/components/billing/billing-root"
 import { BrowserAnalyticsChoice } from "@/components/browser-analytics-choice"
@@ -13,41 +12,7 @@ import { useTheme } from "@/components/theme-provider"
 import { WorkspaceOperationObserver } from "@/components/workspace-operation-observer"
 import { SidebarContext } from "@/hooks/use-sidebar"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
-import type { EmbeddedStart } from "@/lib/embedded"
-import { onOpenSettings, settingsAgent } from "@/lib/settings-open"
-import { showTheme } from "@/lib/theme"
-import { receive, send } from "./bridge"
-import { EmbeddedHeader, runAction } from "./header"
-import { takeNavigation } from "./navigation"
-import { closeTopOverlay, trackOverlays } from "./overlays"
-
-let started = false
-
-/** Connect the page to the app. Call it before anything renders. */
-export function startEmbedded(router: AnyRouter): void {
-  if (started) return
-  started = true
-  const { theme } =
-    (window as Window & { __worktableApp?: Partial<EmbeddedStart> })
-      .__worktableApp ?? {}
-  if (theme === "light" || theme === "dark") showTheme(theme)
-  trackOverlays()
-  takeNavigation(router, router.options.context.queryClient)
-  onOpenSettings((section) => {
-    void router.navigate({
-      to: "/settings",
-      search: { section, agent: settingsAgent() },
-    })
-  })
-  receive((event) => {
-    if (event.type === "action") runAction(event.id)
-    else if (event.type === "theme") showTheme(event.mode)
-    // The app asks only while something is open. Nothing is left to close if
-    // it closed on the way, so the page itself is what goes.
-    else if (event.type === "back" && !closeTopOverlay())
-      send({ type: "close" })
-  })
-}
+import { EmbeddedHeader } from "./header"
 
 // No sidebar here; pages only read whether one is open beside them.
 const NO_SIDEBAR = { open: false, setOpen: () => {}, toggle: () => {} }

@@ -11,9 +11,9 @@ import {
 } from "@worktable/types"
 import {
   RecordDetailBody,
-  recordActions,
   type RecordPeekActions,
 } from "@/components/records/record-peek"
+import { recordActions } from "@/components/records/record-actions"
 import { DocumentReferenceScope } from "@/components/records/field-value"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useSetPageMeta } from "@/hooks/use-page-meta"

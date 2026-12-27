@@ -92,7 +92,8 @@ export function takeNavigation(router: AnyRouter, client: QueryClient): void {
     if (kind !== "page") return false
     // The router decides what stays here, such as an anchor on this page.
     void router.navigate({
-      href: url.pathname.slice(RUNTIME_BASE_PATH.length) + url.search + url.hash,
+      href:
+        url.pathname.slice(RUNTIME_BASE_PATH.length) + url.search + url.hash,
     })
     return true
   }

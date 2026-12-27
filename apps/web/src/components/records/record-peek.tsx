@@ -1,7 +1,7 @@
 import { canEditRecords } from "@/lib/api"
 import { useSpace } from "@/lib/queries"
 import { Fragment, useCallback, useRef, useState } from "react"
-import { Archive, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Hash, Info, Loader2, Maximize2, MoreVertical, ExternalLink, RotateCcw, SearchX, Trash, X } from "lucide-react"
+import { Archive, ChevronDown, ChevronLeft, ChevronRight, FileText, Info, Loader2, Maximize2, MoreVertical, ExternalLink, SearchX, X } from "lucide-react"
 import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { Badge } from "@worktable/ui/components/badge"
@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import type { RecordCollectionSchema, RecordFile } from "@worktable/types"
-import type { PageOverflowAction } from "@/hooks/use-page-meta"
+import { recordActions } from "@/components/records/record-actions"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { DesktopContextPanel } from "@/components/desktop-context-panel"
 import {
@@ -42,8 +42,6 @@ import {
 import { RelativeTime } from "@/lib/time"
 import { useActivityAgents } from "@/lib/activity"
 import { documentsQueryOptions } from "@/lib/documents-queries"
-import { copyText } from "@/lib/clipboard"
-import { toast } from "@worktable/ui/components/sonner"
 import { FieldValue, type ExpandedRecords } from "./field-value"
 import { RecordHistory } from "./record-history"
 import { Popover, PopoverTrigger } from "@worktable/ui/components/popover"
@@ -483,29 +481,6 @@ function RecordDetailHeader({
       </div>
     </header>
   )
-}
-
-/** What can be done with a whole record, for its menu. */
-export function recordActions(record: RecordFile, actions: RecordPeekActions): PageOverflowAction[] {
-  const archived = Boolean(record.archive)
-  return [
-    {
-      id: "copy-id",
-      label: "Copy Record ID",
-      icon: Hash,
-      onSelect: () => {
-        void copyText(record.id).then(
-          () => toast.success("Copied record ID"),
-          () => toast.error("Couldn’t copy the record ID. Try again."),
-        )
-      },
-    },
-    { id: "duplicate", label: "Duplicate", icon: Copy, disabled: actions.readOnly, onSelect: () => actions.onDuplicate(record) },
-    archived
-      ? { id: "restore", label: "Restore", icon: RotateCcw, disabled: actions.readOnly, onSelect: () => actions.onRestore(record.id) }
-      : { id: "archive", label: "Archive", icon: Archive, disabled: actions.readOnly, onSelect: () => actions.onArchive(record.id) },
-    { id: "delete", label: "Delete", icon: Trash, tone: "destructive", separatorBefore: true, disabled: actions.readOnly, onSelect: () => actions.onDelete(record.id) },
-  ]
 }
 
 function RecordActionsMenu({ record, actions }: { record: RecordFile; actions: RecordPeekActions }) {

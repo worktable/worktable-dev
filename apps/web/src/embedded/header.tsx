@@ -32,50 +32,16 @@ import {
   type PageAction,
 } from "@/lib/page-actions"
 import { useSpace } from "@/lib/queries"
-import { send, type EmbeddedAction, type EmbeddedHeader } from "./bridge"
+import { publish, type HeaderAction } from "./actions"
+import type { EmbeddedHeader as Header } from "./bridge"
 import { iconName } from "./rules"
-
-/** What a WebView can't do: it has no tabs and no print. */
-const NOT_HERE = new Set(["open-new-tab", "print-pdf"])
-
-interface HeaderAction extends EmbeddedAction {
-  run: () => void
-}
-
-let actions: HeaderAction[] = []
-let sent = ""
-
-/** Do one of the actions the header last sent. */
-export function runAction(id: string): void {
-  const action = actions.find((candidate) => candidate.id === id)
-  if (!action?.disabled) action?.run()
-}
-
-/** The app hears of what changed, not of every render. */
-function publish(
-  header: Omit<EmbeddedHeader, "actions">,
-  next: HeaderAction[]
-): void {
-  actions = next.filter((action) => !NOT_HERE.has(action.id))
-  const message = {
-    type: "header" as const,
-    ...header,
-    actions: actions.map(({ run: _, ...action }) => action),
-  }
-  const text = JSON.stringify(message)
-  if (text === sent) return
-  sent = text
-  send(message)
-}
 
 const headerAction = (
   id: string,
   action: NonNullable<PageMeta["primaryAction"]>
 ): HeaderAction => ({
   id,
-  label: action.pending
-    ? (action.pendingLabel ?? action.label)
-    : action.label,
+  label: action.pending ? (action.pendingLabel ?? action.label) : action.label,
   icon: action.icon && iconName(action.icon),
   prominent: true,
   disabled: action.disabled || action.pending || undefined,
@@ -93,7 +59,7 @@ const menuAction = (action: PageAction): HeaderAction => ({
 })
 
 function useHeader(own: PageAction[]): {
-  header: Omit<EmbeddedHeader, "actions">
+  header: Omit<Header, "actions">
   actions: HeaderAction[]
 } {
   const crumbs = useBreadcrumbs()
@@ -104,8 +70,7 @@ function useHeader(own: PageAction[]): {
   const inHeader = narrowHeaderAction(meta)
   const page = crumbs[shown]
   // Until the catalog loads, a document's crumb is a guess from its path.
-  const guess =
-    page?.role === "document" && !page.node && !meta?.titleOverride
+  const guess = page?.role === "document" && !page.node && !meta?.titleOverride
   return {
     header: {
       title: guess ? undefined : (page?.label ?? "Worktable"),

@@ -104,7 +104,7 @@ const DesktopHosts = lazy(() =>
   }))
 )
 // Inside the mobile app, one page at a time in place of the shell below.
-const embeddedApp = isEmbedded ? import("@/embedded/app") : null
+const embeddedApp = isEmbedded ? import("@/embedded") : null
 const Onboarding = lazy(() =>
   import("@/components/onboarding/onboarding").then((module) => ({
     default: module.Onboarding,

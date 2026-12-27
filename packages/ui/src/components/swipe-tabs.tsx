@@ -128,10 +128,11 @@ export function SwipeTabs({
   const inRow = () =>
     pages().flatMap((page, position) => (page.hidden ? [] : [position]))
 
-  /** Where the row is, as a place among the tabs: 1.5 is halfway to the third. */
-  const place = useCallback(() => {
+  /** The pages on screen, one or two, and how far it is from one to the other. */
+  const view = useCallback(() => {
     const element = track.current
-    if (!element) return live.current.index
+    const { index } = live.current
+    if (!element) return { from: index, to: index, part: 0 }
     const row = inRow()
     const at = Math.min(
       Math.max(element.scrollLeft / (element.clientWidth || 1), 0),
@@ -139,8 +140,14 @@ export function SwipeTabs({
     )
     const from = row[Math.floor(at)] ?? 0
     const to = row[Math.ceil(at)] ?? from
-    return from + (to - from) * (at - Math.floor(at))
+    return { from, to, part: at - Math.floor(at) }
   }, [])
+
+  /** Where the row is, as a place among the tabs: 1.5 is halfway to the third. */
+  const place = useCallback(() => {
+    const { from, to, part } = view()
+    return from + (to - from) * part
+  }, [view])
 
   /** Every page back in the row, with `at` in view. */
   const stand = useCallback((at: number) => {
@@ -309,8 +316,10 @@ export function SwipeTabs({
       paint(at)
       // A finger can bring in any page beside the one it is on.
       if (live.current.moving && live.current.goal === null) {
+        const { from, to, part } = view()
+        const shown = [part < 0.995 ? from : to, part > 0.005 ? to : from]
         setSeen((before) => {
-          const now = [Math.floor(at + 0.005), Math.ceil(at - 0.005)].flatMap(
+          const now = shown.flatMap(
             (position) => latest.current.tabs[position]?.value ?? []
           )
           return now.every((tab) => before.has(tab))
@@ -344,7 +353,7 @@ export function SwipeTabs({
       element.removeEventListener("touchcancel", up)
       heights.disconnect()
     }
-  }, [lift, order, paint, place, rest, settle])
+  }, [lift, order, paint, place, rest, settle, view])
 
   // The address, or whatever else holds the tabs, names the one shown: they
   // start on it, and move to it when it changes from outside. Tabs that come

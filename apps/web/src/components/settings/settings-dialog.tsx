@@ -396,12 +396,15 @@ function PhoneSettingsPage({
       data-perf="settings-section"
       className="scroll-fade h-full overflow-y-auto overscroll-y-contain px-5 pt-4 pb-6"
     >
-      {section.description ? (
-        <p className="mb-4 text-sm text-muted-foreground">
-          {section.description}
-        </p>
-      ) : null}
-      <SectionBody section={section} active={active} />
+      {/* One element, so the fade follows what loads into it. */}
+      <div>
+        {section.description ? (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {section.description}
+          </p>
+        ) : null}
+        <SectionBody section={section} active={active} />
+      </div>
     </div>
   )
 }

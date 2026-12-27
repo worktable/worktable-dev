@@ -1,0 +1,16 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.worktable.device'
+version = '0.1.0'
+
+android {
+  namespace 'dev.worktable.device'
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation("com.squareup.okhttp3:okhttp:4.9.2")
+}

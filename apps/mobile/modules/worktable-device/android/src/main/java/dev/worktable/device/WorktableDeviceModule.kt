@@ -1,0 +1,134 @@
+package dev.worktable.device
+
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import okhttp3.*
+
+// The embedded editor never has a bridge to this module. Session cookies stay native.
+class WorktableDeviceModule : Module() {
+  private val requests = WorktableRequests()
+  private val client get() = requests.client
+  private val events = requests.client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build()
+  private var network: ConnectivityManager.NetworkCallback? = null
+  @Volatile private var socket: WebSocket? = null
+
+  override fun definition() = ModuleDefinition {
+    Name("WorktableDevice")
+    Events("change", "network")
+    // Android says when a connection returns, which beats waiting out a retry.
+    OnCreate {
+      val manager = appContext.reactContext?.getSystemService(ConnectivityManager::class.java) ?: return@OnCreate
+      val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = sendEvent("network", mapOf("online" to true))
+        override fun onLost(network: Network) = sendEvent("network", mapOf("online" to false))
+      }
+      runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess { network = callback }
+    }
+    View(QuotePassage::class) {
+      Events("onPassage", "onPassageSize")
+      Prop("body") { view: QuotePassage, body: String ->
+        if (view.passage.text.toString() != body) view.passage.text = body
+      }
+      Prop("ink") { view: QuotePassage, color: Int -> view.passage.setTextColor(color) }
+      Prop("highlight") { view: QuotePassage, color: Int -> view.passage.highlightColor = color }
+    }
+    View(TextMarks::class) {
+      // Each mark is its color, radius, reach above and below the baseline, and to its sides.
+      Prop("marks") { view: TextMarks, marks: List<List<Double>> ->
+        view.marks = marks.map { Mark(it[0].toLong().toInt(), it[1].toFloat(), it[2].toFloat(), it[3].toFloat(), it[4].toFloat()) }
+      }
+      Prop("text") { view: TextMarks, _: String -> view.invalidate() }
+    }
+    OnActivityEntersBackground { ThreadAlerts.background(true) }
+    OnActivityEntersForeground { ThreadAlerts.background(false) }
+    AsyncFunction("alerts") { origin: String, scope: String, action: String ->
+      ThreadAlerts.command(requireNotNull(appContext.reactContext), origin, scope, action)
+    }
+    AsyncFunction("linkHosts") {
+      linkHosts(requireNotNull(appContext.reactContext))
+    }
+    AsyncFunction("linkSettings") {
+      linkSettings(requireNotNull(appContext.currentActivity))
+    }
+    AsyncFunction("openBrowser") { url: String ->
+      openBrowser(requireNotNull(appContext.currentActivity), url)
+    }
+    AsyncFunction("openFile") { uri: String ->
+      openFile(requireNotNull(appContext.currentActivity), uri)
+    }
+    AsyncFunction("pdfPages") { uri: String -> pdfPages(uri) }
+    AsyncFunction("pdfPage") { uri: String, index: Int, width: Int ->
+      pdfPage(requireNotNull(appContext.reactContext), uri, index, width)
+    }
+    // Only consult the saved server, never an address from a tapped URL.
+    // The operator response includes account details. Return just the binding.
+    AsyncFunction("linkedDestination") { origin: String ->
+      val req = worktableRequest(origin, "/api/linked").build()
+      client.newCall(req).execute().use { response ->
+        val source = response.body?.source()
+        if (!response.isSuccessful || source == null ||
+            source.request(512L * 1024 + 1)) return@use ""
+        val link = JSONObject(source.readUtf8())
+        if (link.optString("cloudOrigin") == "https://app.worktable.cloud" &&
+            link.optBoolean("enabled")) link.optString("destinationId") else ""
+      }
+    }
+
+    AsyncFunction("call") { origin: String, route: String, method: String, payload: String, epoch: String, promise: Promise ->
+      if (method == "POST" && route == "login") requests.login(origin, payload, promise)
+      else requests.call(origin, route, method, payload, epoch, promise)
+    }
+    AsyncFunction("upload") { origin: String, route: String, uri: String, epoch: String, promise: Promise ->
+      requests.upload(requireNotNull(appContext.reactContext), origin, route, uri, epoch, promise)
+    }
+    AsyncFunction("download") { origin: String, route: String, name: String, promise: Promise ->
+      requests.download(requireNotNull(appContext.reactContext), origin, route, name, promise)
+    }
+
+    AsyncFunction("listen") { origin: String, id: String ->
+      socket?.cancel()
+      socket = if (origin.isEmpty()) null else events.newWebSocket(
+        worktableRequest(origin, "/ws?scope=threads").build(), object : WebSocketListener() {
+          private fun emit(data: String) = sendEvent("change", mapOf("id" to id, "data" to data))
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket === socket) ThreadAlerts.foregroundEvent(origin, text)
+            emit(text)
+          }
+          override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { emit("") }
+          override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            emit("")
+          }
+        })
+    }
+    OnDestroy {
+      socket?.cancel()
+      network?.let { callback ->
+        runCatching {
+          appContext.reactContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
+        }
+      }
+    }
+    AsyncFunction("forget") { promise: Promise ->
+      socket?.cancel()
+      appContext.reactContext?.let { ThreadAlerts.disable(it) }
+      Handler(Looper.getMainLooper()).post {
+        WebStorage.getInstance().deleteAllData()
+        val cookies = CookieManager.getInstance()
+        cookies.removeAllCookies {
+          cookies.flush()
+          promise.resolve(null)
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,85 @@
+import type { NativeStackScreenProps } from "@react-navigation/native-stack"
+import { threadList, type Conversation, type Item } from "./session"
+import type { Page, Note, Row } from "./model"
+
+export type Routes = {
+  Start: { page?: Page } | undefined
+  /** No id yet: a thread whose first message, `job`, is on its way. */
+  Conversation: Conversation & { note?: Note; job?: string; jump?: number }
+  Web: { path: string; title?: string }
+  Capture: { item: Note | null }
+  Notes: undefined
+  Space: { row: Row; folder?: string; create?: boolean }
+  SpaceThreads: { row: Row }
+  Records: { row: Row }
+  Search: { thread?: Conversation; space?: string; threads?: boolean }
+  New: { space?: string; note?: Note; to?: string } | undefined
+  Destination: { note: Note }
+}
+export type Screen<P extends keyof Routes> = NativeStackScreenProps<Routes, P>
+export type Nav = Screen<"Start">["navigation"]
+export function open(nav: Nav, item: Item) {
+  if (item.kind === "thread") nav.push("Conversation", item.value)
+  else nav.push("Web", { path: item.path })
+}
+
+import { destination } from "./model"
+import type { ThreadListItem } from "../../../packages/types/src/threads"
+import { useQueryClient } from "@tanstack/react-query"
+import { homeSections } from "./model"
+
+export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
+  const cache = useQueryClient()
+  return (path: string, title?: string) => {
+    const dest = destination(path)
+    if (!dest) return false
+    switch (dest.kind) {
+      case "thread": {
+        const item = cache
+          .getQueryData<{ threads: ThreadListItem[] }>([threadList])
+          ?.threads.find(
+            (item: ThreadListItem) =>
+              item.id === dest.id &&
+              (item.location.kind === "space"
+                ? item.location.spaceId
+                : undefined) === dest.space
+          )
+        nav.push("Conversation", {
+          id: dest.id,
+          space: dest.space,
+          target: dest.target,
+          title: item?.title || title || "Thread",
+        })
+        break
+      }
+      case "tab":
+        nav.popTo("Start", { page: dest.page })
+        break
+      case "space": {
+        const spaces = cache.getQueryData(["spaces"])
+        const row = spaces
+          ? homeSections(spaces, { runs: [] })[1]?.rows.find(
+              (s) => s.spaceId === dest.id
+            )
+          : undefined
+        // A cold launch can precede the Space list. Space hydrates this row
+        // from the same list when it arrives.
+        nav.push("Space", {
+          row: row ?? {
+            kind: "space",
+            spaceId: dest.id,
+            path: "/spaces/" + dest.id,
+            title: title || "Space",
+            detail: "",
+          },
+          folder: dest.folder,
+        })
+        break
+      }
+      case "page":
+        nav.push("Web", { path, title })
+        break
+    }
+    return true
+  }
+}

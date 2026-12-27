@@ -1,0 +1,9 @@
+<resources>
+  <!-- The app's own background, so nothing flashes before it draws. -->
+  <color name="canvas">#edf0f4</color>
+  <color name="card">#fafbfd</color>
+  <color name="ink">#1d2732</color>
+  <color name="reading">#59616b</color>
+  <color name="action">#0058e8</color>
+  <bool name="light">true</bool>
+</resources>

@@ -9,6 +9,7 @@ const repositoryDocuments = new Set([
   "SECURITY.md",
   "DCO",
   "apps/desktop/README.md",
+  "apps/mobile/README.md",
   "docs/README.md",
   "docs/building.md",
   "docs/development.md",

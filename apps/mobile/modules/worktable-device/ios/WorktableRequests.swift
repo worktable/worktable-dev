@@ -1,0 +1,158 @@
+import CryptoKit
+import Foundation
+import WebKit
+
+private let jsonLimit = 16 * 1024 * 1024
+private let fileLimit = 64 * 1024 * 1024
+
+// Requests the app may make, the same list as Android's. Session cookies stay
+// in native code, so what JavaScript can ask for is spelled out here.
+private enum Routes {
+  static let space = "spaces/[a-zA-Z0-9_-]+"
+  static let threads = "(?:\(space)/)?threads"
+  static let thread = "\(threads)/thr_[a-zA-Z0-9_-]+"
+  static let message = "\(thread)/messages/msg_[a-zA-Z0-9_-]+"
+  static let attachment = "att_[a-f0-9]{32}"
+  static let collection = "\(space)/records/[a-zA-Z0-9_-]+"
+  static let allowed = [
+    "GET": "workspace|spaces|home|pending|search|recent|\(space)/(?:documents(?:/reference)?|records)|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
+    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|\(space)/(?:docs|documents/reference)|\(collection)/query",
+    "PUT": "\(thread)/(?:place|lifetime)|\(message)/assignment|home/pins|profile/navigation",
+    "PATCH": thread,
+    "DELETE": "\(threads)/uploads/\(attachment)",
+  ]
+
+  static func matches(_ route: String, _ pattern: String) -> Bool {
+    let path = String(route.prefix { $0 != "?" })
+    return !path.contains("..") && !path.contains("\\")
+      && path.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
+  }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+                  willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                  completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+}
+
+enum WorktableRequests {
+  // One session keeps connections open between screens. The web view's cookie
+  // store is the only place a sign-in lives, so cookies are set per request.
+  private static let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 20
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.httpMaximumConnectionsPerHost = 8
+    return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+  }()
+
+  static func request(_ origin: String, _ path: String, scheme: String = "https") async throws -> URLRequest {
+    guard let root = URL(string: origin), root.scheme == "https", let host = root.host,
+          root.user == nil, root.password == nil, root.path.isEmpty,
+          root.query == nil, root.fragment == nil,
+          let url = URL(string: scheme + origin.dropFirst(5) + path) else { throw URLError(.badURL) }
+    var request = URLRequest(url: url)
+    request.setValue(origin, forHTTPHeaderField: "Origin")
+    let cookies = await jar.allCookies().filter {
+      ($0.domain == host || ($0.domain.hasPrefix(".") && ("." + host).hasSuffix($0.domain)))
+        && url.path.hasPrefix($0.path)
+    }
+    for (name, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+      request.setValue(value, forHTTPHeaderField: name)
+    }
+    return request
+  }
+
+  static func socket(_ origin: String) async throws -> URLSessionWebSocketTask {
+    session.webSocketTask(with: try await request(origin, "/ws?scope=threads", scheme: "wss"))
+  }
+
+  static func call(_ origin: String, _ route: String, _ method: String,
+                   _ payload: String, _ epoch: String) async throws -> [String: Any] {
+    let login = method == "POST" && route == "login"
+    guard login || Routes.matches(route, Routes.allowed[method] ?? "(?!)") else { throw URLError(.badURL) }
+    var request = try await request(origin, login ? "/auth/login" : "/api/" + route)
+    request.httpMethod = method
+    if !login && !epoch.isEmpty { request.setValue(epoch, forHTTPHeaderField: "X-Worktable-Content-Epoch") }
+    if method != "GET" && method != "DELETE" {
+      request.httpBody = Data(payload.utf8)
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    }
+    let (body, response) = try await session.data(for: request)
+    return try await json(body, response)
+  }
+
+  /** Send one of the app's own files without copying it through JavaScript. */
+  static func upload(_ origin: String, _ route: String, _ uri: String, _ epoch: String) async throws -> [String: Any] {
+    guard Routes.matches(route, "\(Routes.threads)/uploads"), let file = URL(string: uri), file.isFileURL,
+          file.standardizedFileURL.resolvingSymlinksInPath().path
+            .hasPrefix(URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"),
+          let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= fileLimit
+    else { throw URLError(.badURL) }
+    var request = try await request(origin, "/api/" + route)
+    request.httpMethod = "PUT"
+    // A photo on a slow connection can take minutes. Idle time still ends it.
+    request.timeoutInterval = 60
+    request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+    if !epoch.isEmpty { request.setValue(epoch, forHTTPHeaderField: "X-Worktable-Content-Epoch") }
+    let (body, response) = try await session.upload(for: request, fromFile: file)
+    return try await json(body, response)
+  }
+
+  /** Read a file into the app's cache, once for an attachment. */
+  static func download(_ origin: String, _ route: String, _ name: String) async throws -> [String: Any] {
+    let kept = Routes.matches(route, "\(Routes.thread)/files/\(Routes.attachment)")
+    guard kept || Routes.matches(route, "\(Routes.space)/documents/file") else { throw URLError(.badURL) }
+    let files = FileManager.default
+    let key = SHA256.hash(data: Data("\(origin)/\(route)".utf8)).prefix(16)
+      .map { String(format: "%02x", $0) }.joined()
+    let clean = name.replacingOccurrences(of: "[^\\p{L}\\p{N}._ -]", with: "_", options: .regularExpression)
+      .replacingOccurrences(of: "^[. ]+", with: "", options: .regularExpression)
+    let folder = try files.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent("thread-files/\(key)", isDirectory: true)
+    let target = folder.appendingPathComponent(clean.isEmpty ? "File" : String(clean.suffix(120)))
+    if kept && files.fileExists(atPath: target.path) {
+      return ["status": 200, "uri": target.absoluteString]
+    }
+    var request = try await request(origin, "/api/" + route)
+    request.timeoutInterval = 60
+    let (part, response) = try await session.download(for: request)
+    defer { try? files.removeItem(at: part) }
+    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+    guard http.statusCode == 200 else { return ["status": http.statusCode, "uri": ""] }
+    guard let size = try part.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= fileLimit
+    else { throw URLError(.dataLengthExceedsMaximum) }
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
+    try files.moveItem(at: part, to: target)
+    return ["status": 200, "uri": target.absoluteString]
+  }
+
+  private static func json(_ body: Data, _ response: URLResponse) async throws -> [String: Any] {
+    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+    let fine = (200..<300).contains(http.statusCode)
+    guard body.count <= jsonLimit else { throw URLError(.dataLengthExceedsMaximum) }
+    if fine { await keepSession(http) }
+    return ["status": http.statusCode,
+            "data": http.mimeType == "application/json" ? String(decoding: body, as: UTF8.self) : ""]
+  }
+
+  /** Keep the sign-in the server sent back, which an ordinary read can renew. */
+  private static func keepSession(_ response: HTTPURLResponse) async {
+    guard let url = response.url, let fields = response.allHeaderFields as? [String: String] else { return }
+    for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
+      await jar.setCookie(cookie)
+    }
+  }
+
+  @MainActor private static var jar: WKHTTPCookieStore { WKWebsiteDataStore.default().httpCookieStore }
+
+  @MainActor static func forget() async {
+    await WKWebsiteDataStore.default().removeData(
+      ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+  }
+}

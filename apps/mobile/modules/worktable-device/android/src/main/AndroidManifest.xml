@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
+  <application>
+    <service android:name="dev.worktable.device.ThreadAlerts" android:exported="false"
+        android:stopWithTask="false" android:foregroundServiceType="remoteMessaging"/>
+    <receiver android:name="dev.worktable.device.ResumeAlerts" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+      </intent-filter>
+    </receiver>
+    <activity android:name="dev.worktable.device.SaveShareActivity"
+        android:exported="true" android:excludeFromRecents="true"
+        android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+        android:taskAffinity="" android:label="Worktable"
+        android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+        <data android:mimeType="image/*"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

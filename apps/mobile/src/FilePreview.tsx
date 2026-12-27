@@ -1,0 +1,342 @@
+import {
+  parseDelimitedText,
+  delimiterForFilename,
+} from "../../../packages/types/src/delimited-text"
+import { MessageTable } from "./MessageTable"
+import { useEffect, useState, type ReactNode } from "react"
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  PixelRatio,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native"
+import { Alert } from "./alert"
+import { File } from "expo-file-system"
+import { shareAsync } from "expo-sharing"
+import { useQueryClient } from "@tanstack/react-query"
+import FileText from "lucide-react-native/icons/file-text"
+import Share from "lucide-react-native/icons/share"
+import FolderPlus from "lucide-react-native/icons/folder-plus"
+import {
+  Action,
+  Empty,
+  FullScreen,
+  Photo,
+  Top,
+  layout as s,
+  useColors,
+} from "./ui"
+import { notice } from "./Notice"
+import { SpaceChoices } from "./Spaces"
+import { useSpaces, useSession, refresh } from "./session"
+import { device, request } from "./device"
+
+const maxPreview = 128 * 1024
+function TextFile({ name, uri }: { name: string; uri: string }) {
+  const c = useColors()
+  const [text, set] = useState<string | null>()
+  useEffect(() => {
+    try {
+      // Only the part that's shown is read, however long the file is.
+      const file = new File(uri).open()
+      try {
+        const bytes = file.readBytesSync(maxPreview + 1)
+        const value = new TextDecoder().decode(bytes.subarray(0, maxPreview))
+        set(
+          value + (bytes.length > maxPreview ? "\n\n… Preview truncated" : "")
+        )
+      } finally {
+        file.close()
+      }
+    } catch {
+      set(null)
+    }
+  }, [uri])
+  if (text === undefined) return <ActivityIndicator />
+  if (text === null)
+    return <Empty title="Couldn’t read this file" icon={FileText} />
+  if (/\.(csv|tsv)$/i.test(name) && text) {
+    const { header, rows, rowCount } = parseDelimitedText(
+      text,
+      delimiterForFilename(name),
+      { maxRows: 100 }
+    )
+    const data = [header, ...rows],
+      count = Math.max(...data.map((row) => row.length))
+    // Limit mounted native cells even for a file of only separators.
+    const columns = Math.min(20, count),
+      visible = data.slice(0, Math.floor(480 / Math.max(1, columns)))
+    const widths = Array.from({ length: columns }, (_, i) =>
+      Math.min(21, Math.max(5, ...visible.map((r) => r[i]?.length || 0)))
+    )
+    return (
+      <ScrollView
+        style={s.fill}
+        contentContainerStyle={{ padding: 16, gap: 14 }}
+      >
+        <MessageTable
+          widths={widths}
+          rows={visible.map((row, index) =>
+            widths.map((_, i) => (
+              <Text
+                selectable
+                key={i}
+                style={[
+                  index ? s.detail : s.label,
+                  { color: c.reading, fontSize: 14 },
+                ]}
+              >
+                {row[i]}
+              </Text>
+            ))
+          )}
+        />
+        {(columns < count || visible.length <= rowCount) && (
+          <Text style={[s.caption, { color: c.muted }]}>
+            Showing the first {visible.length - 1} rows and {columns} columns
+          </Text>
+        )}
+      </ScrollView>
+    )
+  }
+  return (
+    <ScrollView style={s.fill} contentContainerStyle={{ padding: 18 }}>
+      <Text selectable style={[s.detail, { color: c.reading }]}>
+        {text || "Empty file"}
+      </Text>
+    </ScrollView>
+  )
+}
+
+function PdfPage({
+  uri,
+  index,
+  shape,
+  width,
+  open,
+}: {
+  uri: string
+  index: number
+  shape: number
+  width: number
+  open: (page: string) => void
+}) {
+  const c = useColors()
+  const [page, set] = useState<string>()
+  useEffect(() => {
+    let current = true
+    // Sharp enough to read when it is opened and zoomed.
+    const pixels = Math.min(2400, Math.round(PixelRatio.get() * width * 2))
+    void device.pdfPage(uri, index, pixels).then(
+      (drawn) => current && set(drawn),
+      () => {}
+    )
+    return () => {
+      current = false
+    }
+  }, [uri, index, width])
+  return (
+    <Pressable
+      accessibilityRole="imagebutton"
+      accessibilityLabel={`Page ${index + 1}`}
+      disabled={!page}
+      onPress={() => page && open(page)}
+      style={{
+        width,
+        height: width / shape,
+        borderRadius: 6,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.line,
+        backgroundColor: "#fff",
+        overflow: "hidden",
+      }}
+    >
+      {page && <Image source={{ uri: page }} style={s.fill} />}
+    </Pressable>
+  )
+}
+function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
+  const width = Math.min(useWindowDimensions().width - 24, 800)
+  const [pages, set] = useState<number[] | null>()
+  const [zoomed, zoom] = useState<string>()
+  useEffect(() => {
+    let current = true
+    device.pdfPages(uri).then(
+      (found) => current && set(found.length ? found : null),
+      // One with a password, for example. Another app may ask for it.
+      () => current && set(null)
+    )
+    return () => {
+      current = false
+    }
+  }, [uri])
+  if (pages === undefined) return <ActivityIndicator style={s.fill} />
+  if (pages === null) return fallback
+  return (
+    <>
+      <FlatList
+        data={pages}
+        keyExtractor={(_, index) => String(index)}
+        contentContainerStyle={{
+          padding: 12,
+          paddingBottom: 40,
+          gap: 12,
+          alignItems: "center",
+        }}
+        initialNumToRender={2}
+        windowSize={5}
+        renderItem={({ item, index }) => (
+          <PdfPage
+            uri={uri}
+            index={index}
+            shape={item}
+            width={width}
+            open={zoom}
+          />
+        )}
+      />
+      {zoomed && <Photo uri={zoomed} close={() => zoom(undefined)} />}
+    </>
+  )
+}
+
+function SaveToSpace({ path, done }: { path: string; done: () => void }) {
+  const { origin, workspace } = useSession()
+  const cache = useQueryClient(),
+    spaces = useSpaces()
+  const [saving, set] = useState(false)
+  async function save(spaceId: string, space: string) {
+    if (saving) return
+    set(true)
+    try {
+      await request(
+        origin,
+        path + "/save",
+        "POST",
+        { spaceId },
+        workspace.contentEpoch
+      )
+      refresh(
+        cache,
+        "spaces/" + encodeURIComponent(spaceId) + "/documents",
+        "home"
+      )
+      done()
+      notice(`Saved to ${space}`)
+    } catch {
+      Alert.alert("Couldn’t save the file")
+    } finally {
+      set(false)
+    }
+  }
+  if (saving || spaces.isPending) return <ActivityIndicator />
+  if (spaces.isError)
+    return <Action label="Try Again" onPress={spaces.refetch} />
+  return (
+    <ScrollView>
+      {spaces.rows.some((row) => !row.readOnly) ? (
+        <SpaceChoices
+          editable
+          pick={(row) => void save(row.spaceId!, row.title)}
+        />
+      ) : (
+        <Empty title="No Spaces available" icon={FolderPlus} />
+      )}
+    </ScrollView>
+  )
+}
+export function FilePreview({
+  name,
+  uri,
+  path,
+  loading,
+  retry,
+  close,
+}: {
+  name: string
+  uri?: string
+  path?: string
+  loading?: boolean
+  retry?: () => void
+  close: () => void
+}) {
+  const [choose, setChoose] = useState(false)
+  const c = useColors()
+  async function share() {
+    try {
+      if (uri) await shareAsync(uri)
+    } catch {
+      Alert.alert("Couldn’t share this file.")
+    }
+  }
+  async function open() {
+    if (!uri) return
+    if (Platform.OS !== "android") return share()
+    try {
+      await device.openFile(uri)
+    } catch {
+      Alert.alert("No app on this phone opens this file.")
+    }
+  }
+  const other = (
+    <View style={s.center}>
+      <FileText size={42} color={c.muted} />
+      <Text style={[s.title, { color: c.ink }]}>{name}</Text>
+      {uri && <Action primary label="Open" onPress={() => void open()} />}
+    </View>
+  )
+  return (
+    <FullScreen close={choose ? () => setChoose(false) : close}>
+      <Top
+        title={choose ? "Save to Space" : name}
+        sub={choose ? name : undefined}
+        back={choose ? () => setChoose(false) : close}
+        right={
+          choose ? null : (
+            <View style={s.row}>
+              {path && (
+                <Action
+                  compact
+                  icon={FolderPlus}
+                  label="Save to Space"
+                  onPress={() => setChoose(true)}
+                />
+              )}
+              {uri && (
+                <Action
+                  compact
+                  icon={Share}
+                  label="Share file"
+                  onPress={share}
+                />
+              )}
+            </View>
+          )
+        }
+      />
+      {choose && path ? (
+        <SaveToSpace path={path} done={close} />
+      ) : loading ? (
+        <ActivityIndicator style={s.fill} />
+      ) : retry ? (
+        <Action label="Try Again" onPress={retry} />
+      ) : uri &&
+        /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
+          name
+        ) ? (
+        <TextFile name={name} uri={uri} />
+      ) : uri && /\.pdf$/i.test(name) ? (
+        <PdfFile uri={uri} fallback={other} />
+      ) : (
+        other
+      )}
+    </FullScreen>
+  )
+}

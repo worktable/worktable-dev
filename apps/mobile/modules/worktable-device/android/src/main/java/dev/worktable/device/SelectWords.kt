@@ -568,14 +568,14 @@ class SelectWords(context: Context, appContext: AppContext) : ExpoView(context, 
 
   // Drawn over the messages, and again whenever they move under it.
 
-  private var drawn: List<PointF?> = emptyList()
+  private var drawn: List<Any?> = emptyList()
   private var watching: ViewTreeObserver? = null
   private val moves = ViewTreeObserver.OnPreDrawListener {
     if (message != null) {
       if (blocks.any { !it.same() }) clear()
       else {
         show()
-        val now = listOf(start?.let { foot(it, false)?.first }, finish?.let { foot(it, true)?.first })
+        val now = listOf(start?.let { foot(it, false)?.first }, finish?.let { foot(it, true)?.first }, hiddenByKeyboard())
         if (now != drawn) {
           drawn = now
           invalidate()

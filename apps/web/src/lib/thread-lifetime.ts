@@ -8,7 +8,6 @@ import {
   type ThreadLifetimeChoice,
   type ThreadLifetimeResult,
   type ThreadLifetimeState,
-  type ThreadListItem,
   type ThreadLocation,
   type ThreadReadResult,
 } from "@worktable/types"
@@ -32,18 +31,7 @@ function setThreadLifetime(
   )
 }
 
-/** The threads a view shows, from the list it reads. */
-export function threadsInView(
-  threads: ThreadListItem[],
-  view: ThreadListView
-): ThreadListItem[] {
-  if (view === "all" || view === "archived") return threads
-  const withPeople = view === "people"
-  return threads.filter(
-    (thread) =>
-      thread.members.some((member) => member.kind === "human") === withPeople
-  )
-}
+export { threadsInView } from "@worktable/types"
 
 /**
  * The view a list beside an open thread shows: the one asked for, or, when

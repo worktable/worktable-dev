@@ -101,7 +101,8 @@ import type { AddComment } from "./thread-feedback"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
-import { failureCounts, useWorkingMembers, waitingAsks } from "./chat-state"
+import { failureCounts, waitingAsks } from "@worktable/types"
+import { useWorkingMembers } from "./chat-state"
 
 // The chat look's styles come with this code rather than as a stylesheet of
 // their own, which every page's entry would have to list. The app renders

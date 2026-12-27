@@ -14,6 +14,7 @@ import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RecentRouteImport } from './routes/recent'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as LibrarySplatRouteImport } from './routes/library/$'
 import { Route as SpacesSpaceIdRouteImport } from './routes/spaces/$spaceId'
 import { Route as ThreadsSplatRouteImport } from './routes/threads/$'
@@ -48,6 +49,11 @@ const LoginRoute = LoginRouteImport.update({
 const RecentRoute = RecentRouteImport.update({
   id: '/recent',
   path: '/recent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LibrarySplatRoute = LibrarySplatRouteImport.update({
@@ -113,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/connect': typeof ConnectRoute
   '/login': typeof LoginRoute
   '/recent': typeof RecentRoute
+  '/settings': typeof SettingsRoute
   '/library/$': typeof LibrarySplatRoute
   '/spaces/$spaceId': typeof SpacesSpaceIdRouteWithChildren
   '/threads/$': typeof ThreadsSplatRoute
@@ -130,6 +137,7 @@ export interface FileRoutesByTo {
   '/connect': typeof ConnectRoute
   '/login': typeof LoginRoute
   '/recent': typeof RecentRoute
+  '/settings': typeof SettingsRoute
   '/library/$': typeof LibrarySplatRoute
   '/spaces/$spaceId': typeof SpacesSpaceIdRouteWithChildren
   '/threads/$': typeof ThreadsSplatRoute
@@ -148,6 +156,7 @@ export interface FileRoutesById {
   '/connect': typeof ConnectRoute
   '/login': typeof LoginRoute
   '/recent': typeof RecentRoute
+  '/settings': typeof SettingsRoute
   '/library/$': typeof LibrarySplatRoute
   '/spaces/$spaceId': typeof SpacesSpaceIdRouteWithChildren
   '/threads/$': typeof ThreadsSplatRoute
@@ -167,6 +176,7 @@ export interface FileRouteTypes {
     | '/connect'
     | '/login'
     | '/recent'
+    | '/settings'
     | '/library/$'
     | '/spaces/$spaceId'
     | '/threads/$'
@@ -184,6 +194,7 @@ export interface FileRouteTypes {
     | '/connect'
     | '/login'
     | '/recent'
+    | '/settings'
     | '/library/$'
     | '/spaces/$spaceId'
     | '/threads/$'
@@ -201,6 +212,7 @@ export interface FileRouteTypes {
     | '/connect'
     | '/login'
     | '/recent'
+    | '/settings'
     | '/library/$'
     | '/spaces/$spaceId'
     | '/threads/$'
@@ -219,6 +231,7 @@ export interface RootRouteChildren {
   ConnectRoute: typeof ConnectRoute
   LoginRoute: typeof LoginRoute
   RecentRoute: typeof RecentRoute
+  SettingsRoute: typeof SettingsRoute
   LibrarySplatRoute: typeof LibrarySplatRoute
   SpacesSpaceIdRoute: typeof SpacesSpaceIdRouteWithChildren
   ThreadsSplatRoute: typeof ThreadsSplatRoute
@@ -259,6 +272,13 @@ declare module '@tanstack/react-router' {
       path: '/recent'
       fullPath: '/recent'
       preLoaderRoute: typeof RecentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/library/$': {
@@ -365,6 +385,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectRoute: ConnectRoute,
   LoginRoute: LoginRoute,
   RecentRoute: RecentRoute,
+  SettingsRoute: SettingsRoute,
   LibrarySplatRoute: LibrarySplatRoute,
   SpacesSpaceIdRoute: SpacesSpaceIdRouteWithChildren,
   ThreadsSplatRoute: ThreadsSplatRoute,

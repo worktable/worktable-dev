@@ -41,7 +41,7 @@ function seedHash(seed: string): number {
 
 /** A stable color for something nobody has chosen a color for yet. */
 export function defaultRecognitionColor(seed: string): RecognitionColor {
-  return HUES[seedHash(seed) % HUES.length];
+  return HUES[seedHash(seed) % HUES.length]!;
 }
 
 /**
@@ -76,7 +76,7 @@ export function spreadRecognitionColor(
   };
   const widest = Math.max(...fewest.map(apart));
   const candidates = fewest.filter((hue) => apart(hue) === widest);
-  return candidates[seedHash(seed) % candidates.length];
+  return candidates[seedHash(seed) % candidates.length]!;
 }
 
 /** The chosen color when it is one of ours, otherwise the default for `seed`. */
@@ -85,6 +85,18 @@ export function recognitionColor(
   seed: string
 ): RecognitionColor {
   return isRecognitionColor(chosen) ? chosen : defaultRecognitionColor(seed);
+}
+
+/** Initials used by person and agent avatars. */
+export function participantInitials(name: string): string {
+  // Each word's first letter or digit, so "Ada (Claude)" is AC, not A(.
+  const letters = name
+    .trim()
+    .split(/\s+/)
+    .flatMap((word) => word.match(/[\p{L}\p{N}]/u) ?? []);
+  return (
+    (letters[0] ?? "") + (letters.length > 1 ? (letters.at(-1) ?? "") : "")
+  ).toUpperCase();
 }
 
 /** Image types a Worktable logo or a person's photo may be stored as. */

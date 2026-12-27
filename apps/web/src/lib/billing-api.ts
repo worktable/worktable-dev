@@ -1,3 +1,4 @@
+import { leavePage } from "./leave-page"
 import { runtimePath } from "./runtime-path"
 import {
   BillingStatus as BillingStatusSchema,
@@ -134,5 +135,5 @@ export async function openCloudBillingPortal(): Promise<void> {
 }
 
 export function downloadCloudWorkspace(): void {
-  window.location.assign(runtimePath("/api/workspace/export"))
+  leavePage(runtimePath("/api/workspace/export"))
 }

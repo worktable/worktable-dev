@@ -54,7 +54,12 @@ import type {
   ThreadListItem,
   AgentConnectionInventory,
 } from "@worktable/types"
-import { isStoredThreadArchived, threadLocationKey } from "@worktable/types"
+import {
+  isStoredThreadArchived,
+  withListActivity,
+  withThreadActivity,
+  withThreadPayload,
+} from "@worktable/types"
 
 /** Delivery activity changes only a Grok Bot's status. */
 function refreshGrokConnections(queryClient: QueryClient): void {
@@ -240,29 +245,6 @@ function threadDetailId(queryKey: QueryKey, spaceId: string): string | null {
     : null
 }
 
-export function shouldReplaceThreadSummaryActivity(
-  current: ThreadActivity | undefined,
-  incoming: ThreadActivity,
-  messages: ThreadReadResult["thread"]["messages"],
-  latestMessageId?: string
-): boolean {
-  if (!current) return true
-  if (current.messageId === incoming.messageId) {
-    return incoming.revision >= current.revision
-  }
-  if (current.messageId === latestMessageId) return false
-  if (incoming.messageId === latestMessageId) return true
-  const sequence = (messageId: string) =>
-    messages.find((message) => message.id === messageId)?.sequence
-  const currentSequence = sequence(current.messageId)
-  const incomingSequence = sequence(incoming.messageId)
-  return (
-    currentSequence !== undefined &&
-    incomingSequence !== undefined &&
-    incomingSequence >= currentSequence
-  )
-}
-
 export function applyThreadActivityToQueries(
   queryClient: QueryClient,
   location: ThreadLocation,
@@ -279,61 +261,24 @@ export function applyThreadActivityToQueries(
     return
   }
 
-  queryClient.setQueryData<ThreadReadResult>(detailKey, (current) => {
-    if (!current) return current
-    const previous = current.activities.find(
-      (item) =>
-        item.messageId === activity.messageId &&
-        item.identityId === activity.identityId
-    )
-    const nextActivity =
-      previous && previous.revision > activity.revision ? previous : activity
-    const activities = current.activities
-      .filter(
-        (item) =>
-          item.messageId !== activity.messageId ||
-          item.identityId !== activity.identityId
-      )
-      .concat(nextActivity)
-      .sort((a, b) => {
-        const sequence = (messageId: string) =>
-          current.thread.messages.find((message) => message.id === messageId)
-            ?.sequence ?? Number.MAX_SAFE_INTEGER
-        return sequence(a.messageId) - sequence(b.messageId)
-      })
-    return {
-      ...current,
-      activities,
-      activity: activities.at(-1),
-    }
-  })
+  queryClient.setQueryData<ThreadReadResult>(detailKey, (current) =>
+    current ? withThreadActivity(current, activity) : current
+  )
   const detail = queryClient.getQueryData<ThreadReadResult>(detailKey)
   for (const queryKey of listKeys) {
     queryClient.setQueryData<{ threads: ThreadListItem[] }>(
       queryKey,
       (current) =>
-        current
-          ? {
-              ...current,
-              threads: current.threads.map((thread) =>
-                thread.id === threadId &&
-                threadLocationKey(thread.location) ===
-                  threadLocationKey(location)
-                  ? {
-                      ...thread,
-                      activity: shouldReplaceThreadSummaryActivity(
-                        thread.activity,
-                        activity,
-                        detail?.thread.messages ?? [],
-                        thread.lastMessage.id
-                      )
-                        ? activity
-                        : thread.activity,
-                    }
-                  : thread
-              ),
-            }
-          : current
+        current && {
+          ...current,
+          threads: withListActivity(
+            current.threads,
+            location,
+            threadId,
+            activity,
+            detail?.thread.messages
+          ),
+        }
     )
   }
 }
@@ -349,23 +294,7 @@ export function applyThreadPayload(
 ): void {
   queryClient.setQueryData<ThreadReadResult>(
     threadQueryKeys.detail(location, thread.id),
-    (current) => {
-      if (!current || thread.revision < current.thread.revision) return current
-      const messages = thread.messages.filter(
-        (message) => message.sequence >= current.oldestCursor
-      )
-      const firstSequence = thread.messages[0]?.sequence
-      return {
-        ...current,
-        thread: { ...thread, messages },
-        messages,
-        cursor: messages.at(-1)?.sequence ?? current.cursor,
-        hasOlder:
-          firstSequence !== undefined &&
-          firstSequence < (messages[0]?.sequence ?? Number.POSITIVE_INFINITY),
-        hasNewer: false,
-      }
-    }
+    (current) => (current ? withThreadPayload(current, thread) : current)
   )
 }
 

@@ -244,9 +244,36 @@ function threadListItem({
   lastMessage,
   ...summary
 }: ThreadSummary): ThreadListItem {
+  const { answers, responseRequest } = lastMessage
+  // One that asks someone else is for them, not a reply, unless it names the
+  // message it answers (repliedIdentity).
+  const replies =
+    !!answers &&
+    (!responseRequest ||
+      responseRequest.identityId === answers.identityId ||
+      lastMessage.inReplyTo === answers.messageId)
+  const to = new Set(
+    [
+      responseRequest?.identityId,
+      replies ? answers.identityId : undefined,
+      ...lastMessage.notifyIdentityIds,
+    ].flatMap(
+      (id) =>
+        summary.identities.find((identity) => identity.id === id)?.memberId ??
+        []
+    )
+  )
+  to.delete(lastMessage.authorMemberId)
   return {
     ...summary,
-    lastMessage: { id: lastMessage.id, excerpt: listExcerpt(lastMessage) },
+    lastMessage: {
+      id: lastMessage.id,
+      excerpt: listExcerpt(lastMessage),
+      ...(lastMessage.guestDelivery
+        ? {}
+        : { authorMemberId: lastMessage.authorMemberId }),
+      toMemberIds: [...to],
+    },
   }
 }
 

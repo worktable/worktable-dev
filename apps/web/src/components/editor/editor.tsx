@@ -732,6 +732,33 @@ function EditorInner({
     return initMermaidTouchHandler(editorContainerRef.current)
   }, [])
 
+  // The empty page under the text is part of the page: writing starts there.
+  const writeAtEnd = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement
+    const text = editor.domElement
+    if (
+      !editable ||
+      !text ||
+      !target.matches(
+        ".worktable-editor-scroll-root, .worktable-editor-content, .bn-container"
+      ) ||
+      event.clientY < text.getBoundingClientRect().bottom ||
+      window.getSelection()?.type === "Range"
+    )
+      return
+    // The editor's own last line, unless the text already ends in an empty one.
+    const line = text.querySelector(
+      ":scope > .bn-block-group > .bn-trailing-block"
+    )
+    const last = editor.document.at(-1)
+    if (line)
+      line.dispatchEvent(new MouseEvent("mousedown", { cancelable: true }))
+    else if (last) {
+      editor.setTextCursorPosition(last, "end")
+      editor.focus()
+    }
+  }
+
   return (
     <div
       ref={setEditorScrollRef}
@@ -759,7 +786,10 @@ function EditorInner({
       onPasteCapture={markGesture}
       onCutCapture={markGesture}
       onDropCapture={markGesture}
-      onClick={followReadOnlyLink}
+      onClick={(event) => {
+        followReadOnlyLink(event)
+        writeAtEnd(event)
+      }}
       onAuxClick={followReadOnlyLink}
     >
       <div

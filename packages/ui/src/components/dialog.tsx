@@ -4,11 +4,15 @@ import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
 import { cn } from "@worktable/ui/lib/utils"
+import { OverlayContainer } from "@worktable/ui/lib/overlay-container"
+import { useOverlayRoot } from "@worktable/ui/lib/overlays"
 import { Button } from "@worktable/ui/components/button"
 import { XIcon } from "lucide-react"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  return (
+    <DialogPrimitive.Root data-slot="dialog" {...useOverlayRoot(props)} />
+  )
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -58,7 +62,10 @@ function DialogContent({
         )}
         {...props}
       >
-        {children}
+        {/* Above any drawer it opened from, so nothing here goes back into it. */}
+        <OverlayContainer.Provider value={null}>
+          {children}
+        </OverlayContainer.Provider>
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"

@@ -11,12 +11,14 @@ import {
 } from "@worktable/types"
 import {
   RecordDetailBody,
+  recordActions,
   type RecordPeekActions,
 } from "@/components/records/record-peek"
 import { DocumentReferenceScope } from "@/components/records/field-value"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useSetPageMeta } from "@/hooks/use-page-meta"
 import { canEditRecords } from "@/lib/api"
+import { isEmbedded } from "@/lib/embedded"
 import { queryKeys, useSpace, useRecordCollectionHealth } from "@/lib/queries"
 import { readRecord } from "@/lib/records-api"
 import { useRecordMutations } from "@/lib/records-queries"
@@ -46,11 +48,13 @@ function FullRecordPage() {
   const mutations = useRecordMutations(spaceId, collectionId)
   const [deleteTarget, setDeleteTarget] = useState<RecordFile | null>(null)
   const scrollRef = useScrollFade<HTMLDivElement>(8, { top: false })
-  const back = () =>
+  const toCollection = (replace: boolean) =>
     void navigate({
       to: "/spaces/$spaceId/records/$",
       params: { spaceId, _splat: collectionId },
+      replace,
     })
+  const back = () => toCollection(false)
   const actions = useMemo<RecordPeekActions>(
     () => ({
       readOnly: !canEdit,
@@ -111,20 +115,25 @@ function FullRecordPage() {
     <DocumentReferenceScope spaceId={spaceId} paths={documentPaths}>
       <FullRecordPageMeta
         record={recordQuery.data}
+        actions={actions}
         collectionName={health?.schema?.name ?? collectionId}
         schema={health?.schema}
       />
       <div
         ref={scrollRef}
+        data-page-inset
         className="scroll-fade h-full overflow-y-auto px-3 py-4 sm:px-6 sm:py-6 lg:px-8"
       >
-        <div className="mx-auto mb-3 max-w-6xl">
+        <div data-page-back className="mx-auto mb-3 max-w-6xl">
           <Button variant="ghost" size="sm" onClick={back}>
             <ArrowLeft className="mr-2 size-4" />
             Back to collection
           </Button>
         </div>
-        <article className="mx-auto min-h-[calc(100%-3rem)] max-w-6xl overflow-hidden card-surface rounded-2xl">
+        <article
+          data-page-card
+          className="mx-auto min-h-[calc(100%-3rem)] max-w-6xl overflow-hidden card-surface rounded-2xl"
+        >
           <RecordDetailBody
             key={recordQuery.data.id}
             spaceId={spaceId}
@@ -157,7 +166,8 @@ function FullRecordPage() {
             if (!deleteTarget) return
             try {
               await mutations.remove.mutateAsync(deleteTarget.id)
-              back()
+              // Back must not lead to a record that is gone.
+              toCollection(true)
             } catch {
               // Toasted by the mutation (the 409 message names restricting records).
             } finally {
@@ -172,10 +182,12 @@ function FullRecordPage() {
 
 function FullRecordPageMeta({
   record,
+  actions,
   collectionName,
   schema,
 }: {
   record: RecordFile
+  actions: RecordPeekActions
   collectionName: string
   schema?: RecordCollectionSchema
 }) {
@@ -190,9 +202,11 @@ function FullRecordPageMeta({
       provenanceLabel: `Record · ${record.collectionId}`,
       parentTitleOverride: collectionName,
       titleOverride: recordTitle(record, schema),
+      // The mobile app's bar has the menu the page shows elsewhere.
+      overflowActions: isEmbedded ? recordActions(record, actions) : undefined,
     })
     return () => setPageMeta(null)
-  }, [collectionName, record, schema, setPageMeta])
+  }, [actions, collectionName, record, schema, setPageMeta])
 
   return null
 }

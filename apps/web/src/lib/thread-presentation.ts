@@ -2,6 +2,7 @@ import {
   markdownPlainText,
   prospectiveDefaultConversationIdentities,
   type ConversationIdentity,
+  type ConversationIdentityOption,
   type ParticipantRef,
   type ThreadActivity,
   type ThreadMember,
@@ -15,36 +16,10 @@ export interface DeliveryPresentation {
   failed: boolean
 }
 
-export type ConversationIdentityOption = Pick<
-  ConversationIdentity,
-  "id" | "memberId" | "name" | "default"
->
-
-/**
- * The agent a person talks to one-to-one, whom their messages there address
- * without saying so, as the thread's first message did.
- */
-export function directAgentIdentity(
-  members: ThreadMember[],
-  identities: ConversationIdentityOption[],
-  participants: Array<Pick<ParticipantRef, "id">>,
-  viewerMemberId?: string
-): ConversationIdentityOption | undefined {
-  if (!viewerMemberId || members.length !== 2) return undefined
-  const viewer = members.find((member) => member.id === viewerMemberId)
-  if (viewer?.kind !== "human") return undefined
-  const agent = members.find(
-    (member) => member.id !== viewerMemberId && member.kind === "agent"
-  )
-  if (
-    !agent ||
-    !participants.some((participant) => participant.id === agent.id)
-  )
-    return undefined
-  return identities.find(
-    (identity) => identity.memberId === agent.id && identity.default
-  )
-}
+export {
+  directAgentIdentity,
+  type ConversationIdentityOption,
+} from "@worktable/types"
 
 export function threadMentionRequestsResponse(
   members: Array<Pick<ThreadMember, "id">>,

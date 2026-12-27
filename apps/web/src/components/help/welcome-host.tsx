@@ -21,7 +21,14 @@ const WelcomeDialog = lazy(() =>
  * The welcome inside the app: for someone joining a team, who skips setup,
  * and from Settings > Help's Show Again for anyone. Setup shows the owner's.
  */
-export function WelcomeHost({ children }: { children: React.ReactNode }) {
+export function WelcomeHost({
+  children,
+  onlyAgain = false,
+}: {
+  children: React.ReactNode
+  /** Only for Show Again: another screen welcomes people who join. */
+  onlyAgain?: boolean
+}) {
   const enabled = useHelpEnabled()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -32,6 +39,7 @@ export function WelcomeHost({ children }: { children: React.ReactNode }) {
   useEffect(() => onOpenWelcome(() => setAgain(true)), [])
 
   const first =
+    !onlyAgain &&
     !finished &&
     welcomesOnItsOwn({
       enabled,

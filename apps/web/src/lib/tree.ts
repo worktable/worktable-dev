@@ -78,7 +78,7 @@ export function datedSegment(
   const [, year, month, day, rest] = match;
   const dated = `${year}-${month}-${day}`;
   if (Number.isNaN(Date.parse(dated))) return { label: humanizeSegment(segment) };
-  return { label: humanizeSegment(rest), dated };
+  return { label: humanizeSegment(rest!), dated };
 }
 
 /**
@@ -145,7 +145,7 @@ export function buildTree(
     let currentPath = "";
 
     for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
+      const part = parts[i]!;
       currentPath = currentPath ? `${currentPath}/${part}` : part;
       const isLast = i === parts.length - 1;
 
@@ -264,7 +264,7 @@ function keepDatesApart(nodes: TreeNode[]): void {
 /** "Nov 4" this year, "Nov 4, 2025" otherwise, from YYYY-MM-DD. */
 function shortDate(dated: string): string {
   const [year, month, day] = dated.split("-").map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+  return new Date(year!, month! - 1, day).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
     ...(year === new Date().getFullYear() ? {} : { year: "numeric" }),

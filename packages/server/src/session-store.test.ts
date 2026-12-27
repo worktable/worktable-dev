@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { setAppDirOverride } from "./app-storage.ts";
 import { setWorkspaceRootOverride } from "./workspace.ts";
 import {
   issueSessionCookie,
+  renewSessionCookie,
   SESSION_COOKIE_NAME,
   verifyRawCookieHeader, setOwnerPassword,
 } from "./session-store.ts";
@@ -62,6 +63,35 @@ describe("session cookie signing (single scheme, one verifier)", () => {
       ),
       { numRuns: 200 }
     );
+  });
+
+  it("renews a session still in use, and not one issued today", async () => {
+    const app = new Hono();
+    app.get("/", async (c) => {
+      await renewSessionCookie(c);
+      return c.json({ ok: true });
+    });
+    const renewed = async (cookie: string) =>
+      (
+        await app.fetch(
+          new Request("https://localhost/", { headers: { Cookie: cookie } })
+        )
+      ).headers.get("Set-Cookie");
+    const value = await issueCookieValue();
+    expect(await renewed(`${SESSION_COOKIE_NAME}=${value}`)).toBeNull();
+    try {
+      setSystemTime(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+      const fresh = await renewed(`${SESSION_COOKIE_NAME}=${value}`);
+      expect(await renewed(`${SESSION_COOKIE_NAME}=forged`)).toBeNull();
+      // Past the first week, the first cookie is over and the renewed one is not.
+      setSystemTime(new Date(Date.now() + 6 * 24 * 60 * 60 * 1000));
+      expect(
+        await verifyRawCookieHeader(`${SESSION_COOKIE_NAME}=${value}`)
+      ).toBe(false);
+      expect(await verifyRawCookieHeader(fresh!.split(";")[0]!)).toBe(true);
+    } finally {
+      setSystemTime();
+    }
   });
 });
 

@@ -76,6 +76,7 @@ import { useWorkspace } from "@/lib/queries"
 import { bootFactsJson } from "@/lib/boot-facts"
 import { BOOT_FACTS_ID } from "@worktable/ui/lib/page-json"
 import { themeBootstrapScript } from "@/lib/theme"
+import { embeddedBootstrapScript, isEmbedded } from "@/lib/embedded"
 import { ThemeProvider, useTheme } from "@/components/theme-provider"
 import {
   usePageLifecyclePersistence,
@@ -102,6 +103,8 @@ const DesktopHosts = lazy(() =>
     default: module.DesktopHosts,
   }))
 )
+// Inside the mobile app, one page at a time in place of the shell below.
+const embeddedApp = isEmbedded ? import("@/embedded/app") : null
 const Onboarding = lazy(() =>
   import("@/components/onboarding/onboarding").then((module) => ({
     default: module.Onboarding,
@@ -192,6 +195,7 @@ function RootShell({ children }: { children: ReactNode }) {
         />
         <DocumentOpeningData />
         <HeadContent />
+        <script dangerouslySetInnerHTML={{ __html: embeddedBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
         <style
           id={PRODUCT_FONT_STYLE_ID}
@@ -205,7 +209,7 @@ function RootShell({ children }: { children: ReactNode }) {
         />
         <style
           dangerouslySetInnerHTML={{
-            __html: `html{background-color:${THEME_SHELL_COLORS.light};color-scheme:light}html.dark{background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}@media(prefers-color-scheme:dark){html:not(.light){background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}}body{margin:0;overflow:hidden}body.loaded{overflow:auto}#worktable-opening-preview:not(:empty){position:fixed;inset:calc(3rem + env(safe-area-inset-top,0px)) 0 0;z-index:10000;background:var(--background)}@media(min-width:768px){#worktable-opening-preview:not(:empty){left:var(--worktable-opening-sidebar, 320px)}}.initial-loader{display:flex;align-items:center;justify-content:center;height:100dvh;flex-direction:column;gap:16px}.initial-loader-icon{width:40px;height:40px;animation:worktable-startup 1.5s ease-in-out infinite}@keyframes worktable-startup{0%,100%{opacity:0.6}50%{opacity:1}}@media(prefers-reduced-motion:reduce){.initial-loader-icon{animation:none}}@keyframes loading-bar{0%{transform:translateX(-100%)}100%{transform:translateX(200%)}}`,
+            __html: `html{background-color:${THEME_SHELL_COLORS.light};color-scheme:light}html.dark{background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}@media(prefers-color-scheme:dark){html:not(.light){background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}}body{margin:0;overflow:hidden}body.loaded{overflow:auto}#worktable-opening-preview:not(:empty){position:fixed;inset:calc(3rem + env(safe-area-inset-top,0px)) 0 0;z-index:10000;background:var(--background)}@media(min-width:768px){#worktable-opening-preview:not(:empty){left:var(--worktable-opening-sidebar, 320px)}}html[data-worktable-embed] #worktable-opening-preview{inset:0}.initial-loader{display:flex;align-items:center;justify-content:center;height:100dvh;flex-direction:column;gap:16px}.initial-loader-icon{width:40px;height:40px;animation:worktable-startup 1.5s ease-in-out infinite}@keyframes worktable-startup{0%,100%{opacity:0.6}50%{opacity:1}}@media(prefers-reduced-motion:reduce){.initial-loader-icon{animation:none}}@keyframes loading-bar{0%{transform:translateX(-100%)}100%{transform:translateX(200%)}}`,
           }}
         />
       </head>
@@ -398,10 +402,18 @@ function RootLayoutWithProviders() {
   const router = useRouter()
   const queryClient = router.options.context.queryClient
   const [hydrated, setHydrated] = useState(false)
+  const [Embedded, setEmbedded] = useState<ComponentType>()
+  const [failure, setFailure] = useState<unknown>()
 
   useEffect(() => {
-    setHydrated(true)
-  }, [])
+    if (!embeddedApp) return setHydrated(true)
+    embeddedApp.then(({ startEmbedded, EmbeddedShell }) => {
+      startEmbedded(router)
+      setEmbedded(() => EmbeddedShell)
+      setHydrated(true)
+    }, setFailure)
+  }, [router])
+  if (failure) throw failure
 
   // The static SPA shell is built at `/`, while the first browser URL may be
   // any route. Keep the hydration tree independent of route, viewport, theme,
@@ -414,7 +426,7 @@ function RootLayoutWithProviders() {
         <WorkspaceTitle />
         <ThemeProvider>
           <WorkspaceStorageGate>
-            <RootLayout />
+            <RootLayout Embedded={Embedded} />
           </WorkspaceStorageGate>
         </ThemeProvider>
       </NoAccessGate>
@@ -454,7 +466,7 @@ function PageTitle() {
   return <WorkspaceTitle page={useBreadcrumbs().at(-1)?.label} />
 }
 
-function RootLayout() {
+function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
   // The shell reads queries without subscribing: a re-render here re-renders
   // the whole sidebar in one blocking task.
   const queryClient = useQueryClient()
@@ -649,6 +661,8 @@ function RootLayout() {
       </>
     )
   }
+
+  if (Embedded) return <Embedded />
 
   return (
     <PageMetaProvider>

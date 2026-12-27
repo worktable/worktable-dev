@@ -34,6 +34,11 @@ export function settingsAgent(forget?: true): string | undefined {
   return requestedAgent
 }
 
+/** Ask for an agent before Settings shows, when its address names one. */
+export function requestSettingsAgent(agent: string | undefined): void {
+  requestedAgent = agent
+}
+
 /** Subscribe to openSettings calls; returns the unsubscribe function. */
 export function onOpenSettings(
   handler: (section?: SettingsSectionId) => void

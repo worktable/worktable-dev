@@ -2,6 +2,7 @@ import { toast } from "@worktable/ui/components/sonner"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ThreadReadResult } from "@worktable/types"
 import type { WsMessage } from "./ws"
+import { leavePage } from "./leave-page"
 import { RUNTIME_BASE_PATH } from "./runtime-path"
 import { activityQueryKeys } from "./activity"
 import { threadQueryKeys, threadListKeys } from "./threads-queries"
@@ -28,9 +29,7 @@ export function guestChanged(queryClient: QueryClient, message: WsMessage) {
           action: {
             label: "Review",
             onClick: () =>
-              window.location.assign(
-                url + "?message=" + encodeURIComponent(data)
-              ),
+              leavePage(url + "?message=" + encodeURIComponent(data)),
           },
         })
     }

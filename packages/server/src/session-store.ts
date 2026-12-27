@@ -302,6 +302,24 @@ export async function verifyOwnerSessionCookie(c: Context): Promise<boolean> {
   return verifySignedValue(secret, SESSION_COOKIE_NAME, value) !== null;
 }
 
+/**
+ * Start the week again for someone who is still using Worktable, so only a
+ * session left alone for a week has to sign in. At most once a day.
+ */
+export async function renewSessionCookie(c: Context): Promise<void> {
+  const value = getCookie(c, SESSION_COOKIE_NAME);
+  if (!value) return;
+  const payload = verifySignedValue(
+    await getSessionSecret(),
+    SESSION_COOKIE_NAME,
+    value
+  );
+  const left = payload ? payload.exp - Math.floor(Date.now() / 1000) : 0;
+  if (payload && left < SESSION_MAX_AGE_SECONDS - 24 * 60 * 60) {
+    await issueSessionCookie(c);
+  }
+}
+
 /** Clear the owner session cookie (logout). */
 export function clearSessionCookie(c: Context): void {
   setCookie(c, SESSION_COOKIE_NAME, "", {

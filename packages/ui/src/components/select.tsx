@@ -4,11 +4,13 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 
 import { cn } from "@worktable/ui/lib/utils"
+import { useOverlayContainer } from "@worktable/ui/lib/overlay-container"
+import { useOverlayRoot } from "@worktable/ui/lib/overlays"
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>
 ) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+  return <SelectPrimitive.Root data-slot="select" {...useOverlayRoot(props)} />
 }
 
 function SelectTrigger({
@@ -45,7 +47,7 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
 
 function SelectContent({
   className,
-  container,
+  container: own,
   align = "start",
   side = "bottom",
   sideOffset = 4,
@@ -54,13 +56,14 @@ function SelectContent({
     SelectPrimitive.Positioner.Props,
     "align" | "side" | "sideOffset"
   >) {
+  const container = useOverlayContainer(own)
   return (
     <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Positioner
         // Item alignment uses fixed viewport positioning. A modal portal is
         // inside a transformed containing block, so use anchored placement.
         alignItemWithTrigger={container ? false : undefined}
-        collisionBoundary={container ?? undefined}
+        collisionBoundary={container}
         className="isolate z-50 outline-none"
         align={align}
         side={side}

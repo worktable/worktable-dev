@@ -23,6 +23,8 @@ import {
 } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
 import { HTML_DOC_THEME } from "@worktable/ui/lib/html-doc-theme.generated"
+import { isEmbedded } from "@/lib/embedded"
+import { useOverlayShown } from "@worktable/ui/lib/overlays"
 import { queryKeys } from "@/lib/queries"
 import { documentQueryKeys } from "@/lib/documents-queries"
 import { isSpaceLive } from "@/lib/space-observation"
@@ -429,6 +431,8 @@ function WidgetDetailPage({
       selectAnnotation(annotation)
     },
   })
+  // Back leaves it, on a phone.
+  useOverlayShown(elementComments.mode, elementComments.stop)
   const onFrameComment = useEffectEvent(elementComments.onFrameMessage)
 
   // An image the page opens fills the window in the viewer, as a Doc's do.
@@ -467,6 +471,8 @@ function WidgetDetailPage({
     if (returnFocus) iframeRef.current?.focus()
   }, [])
   if (elementComments.mode && pendingLink !== null) setPendingLink(null)
+  useOverlayShown(fullscreenActive, leaveFullscreen)
+  useOverlayShown(pendingLink !== null, () => closeLinkPrompt(true))
   useEffect(() => {
     if (pendingLink) linkCancelRef.current?.focus()
   }, [pendingLink])
@@ -1000,7 +1006,12 @@ function WidgetDetailPage({
   const handleDelete = useCallback(async () => {
     try {
       await deleteWidget(spaceId, widgetId)
-      await navigate({ to: "/spaces/$spaceId", params: { spaceId } })
+      // Back must not lead to a page that is gone.
+      await navigate({
+        to: "/spaces/$spaceId",
+        params: { spaceId },
+        replace: true,
+      })
       toast.success("HTML doc deleted")
     } catch (err) {
       console.error("Failed to delete HTML doc:", err)
@@ -1108,6 +1119,11 @@ function WidgetDetailPage({
         title={title}
         archived={archived}
         annotations={validated ? annotationsAction : undefined}
+        onComment={
+          isEmbedded && validated && !readOnly && !previewVersionId
+            ? elementComments.toggle
+            : undefined
+        }
         overflowActions={overflowActions}
         sharing={page?.sharing}
       />
@@ -1144,9 +1160,21 @@ function WidgetDetailPage({
               role="status"
               className="pointer-events-none absolute bottom-4 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary px-3 py-1 text-xs font-medium whitespace-nowrap text-primary-foreground sm:top-3 sm:bottom-auto"
             >
-              Click anything to comment
+              <span className="pointer-coarse:hidden">
+                Click anything to comment
+              </span>
+              <span className="hidden pointer-coarse:inline">
+                Tap anything to comment
+              </span>
               <span aria-hidden>·</span>
-              <kbd className="font-sans">Esc</kbd>
+              <kbd className="font-sans pointer-coarse:hidden">Esc</kbd>
+              <button
+                type="button"
+                className="pointer-events-auto relative hidden after:absolute after:-inset-x-3 after:-inset-y-2.5 pointer-coarse:inline"
+                onClick={elementComments.stop}
+              >
+                Cancel
+              </button>
             </p>
           )}
           {pendingLink && !elementComments.mode && (
@@ -1190,35 +1218,37 @@ function WidgetDetailPage({
               </Button>
             </div>
           )}
-          <div className="overlay-floating absolute top-3 right-3 z-10 flex items-center gap-0.5 rounded-lg bg-popover p-0.5">
-            {validated && !readOnly && !previewVersionId && (
-              <Button
-                ref={setCommentButton}
-                variant="ghost"
-                size="xs"
-                className={`h-8 gap-1.5 px-2.5 ${elementComments.mode ? "bg-surface-selected text-primary-text" : ""}`}
-                onClick={elementComments.toggle}
-                aria-pressed={elementComments.mode}
-              >
-                <MessageSquarePlus className="size-4" />
-                Comment
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              onClick={toggleFullscreen}
-              aria-label={fullscreenActive ? "Exit fullscreen" : "Fullscreen"}
-              title={fullscreenActive ? "Exit fullscreen" : "Fullscreen"}
-            >
-              {fullscreenActive ? (
-                <Minimize className="size-4" />
-              ) : (
-                <Maximize className="size-4" />
+          {!isEmbedded && (
+            <div className="overlay-floating absolute top-3 right-3 z-10 flex items-center gap-0.5 rounded-lg bg-popover p-0.5">
+              {validated && !readOnly && !previewVersionId && (
+                <Button
+                  ref={setCommentButton}
+                  variant="ghost"
+                  size="xs"
+                  className={`h-8 gap-1.5 px-2.5 ${elementComments.mode ? "bg-surface-selected text-primary-text" : ""}`}
+                  onClick={elementComments.toggle}
+                  aria-pressed={elementComments.mode}
+                >
+                  <MessageSquarePlus className="size-4" />
+                  Comment
+                </Button>
               )}
-            </Button>
-          </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                onClick={toggleFullscreen}
+                aria-label={fullscreenActive ? "Exit fullscreen" : "Fullscreen"}
+                title={fullscreenActive ? "Exit fullscreen" : "Fullscreen"}
+              >
+                {fullscreenActive ? (
+                  <Minimize className="size-4" />
+                ) : (
+                  <Maximize className="size-4" />
+                )}
+              </Button>
+            </div>
+          )}
           <TipHint
             tip="htmlComment"
             anchor={validated && !readOnly && !previewVersionId ? commentButton : null}
@@ -1482,6 +1512,7 @@ function WidgetPageMeta({
   title,
   archived,
   annotations,
+  onComment,
   overflowActions,
   sharing,
 }: {
@@ -1490,6 +1521,8 @@ function WidgetPageMeta({
   title: string
   archived: boolean
   annotations?: PageAnnotationsAction
+  /** Starts a comment, where the page has no button of its own for it. */
+  onComment?: () => void
   overflowActions?: PageOverflowAction[]
   /** The page's links. */
   sharing?: DocumentSharingSummary
@@ -1502,6 +1535,11 @@ function WidgetPageMeta({
     setPageMeta({
       document: { spaceId, path: widgetId },
       titleOverride: title,
+      secondaryAction: onComment && {
+        label: "Comment",
+        icon: MessageSquarePlus,
+        onClick: onComment,
+      },
       annotations,
       overflowActions,
       shareTarget: pageShareTarget(
@@ -1515,6 +1553,7 @@ function WidgetPageMeta({
     title,
     archived,
     annotations,
+    onComment,
     overflowActions,
     activeLinks,
     canCreateLinks,

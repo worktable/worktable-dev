@@ -72,7 +72,8 @@ import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
 import { watchPlaceMark } from "@/lib/thread-place-mark"
-import { applyThreadChatEvent, withLiveChat } from "@/lib/thread-chat-events"
+import { withLiveChat } from "@worktable/types"
+import { applyThreadChatEvent } from "@/lib/thread-chat-events"
 
 // Thread Info opens rarely: it loads when first opened.
 const ThreadInfoDialog = lazy(() => import("./thread-info-dialog"))

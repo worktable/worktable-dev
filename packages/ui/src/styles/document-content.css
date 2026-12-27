@@ -85,7 +85,22 @@
    span and link body tracking, which would widen a heading's styled words,
    links, and the saved preview's text runs. */
 :is(.worktable-markdown, .bn-editor)
-  :is(h1, h2, h3, h4, h5, h6, p, li, td, th, blockquote, figcaption, summary, pre)
+  :is(
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+    p,
+    li,
+    td,
+    th,
+    blockquote,
+    figcaption,
+    summary,
+    pre
+  )
   :is(span, a, label) {
   letter-spacing: inherit;
 }
@@ -279,7 +294,11 @@
 
 /* One drawn checkbox for read-only and editable checklists, so a done task
    looks the same whether or not it can be ticked here. */
-:is(.worktable-markdown .task-list-item, .bn-editor [data-content-type="checkListItem"] > div)
+:is(
+    .worktable-markdown .task-list-item,
+    .typeset-thread .task-list-item,
+    .bn-editor [data-content-type="checkListItem"] > div
+  )
   > input[type="checkbox"] {
   appearance: none;
   width: 12px;
@@ -290,7 +309,11 @@
   opacity: 1;
 }
 
-:is(.worktable-markdown .task-list-item, .bn-editor [data-content-type="checkListItem"] > div)
+:is(
+    .worktable-markdown .task-list-item,
+    .typeset-thread .task-list-item,
+    .bn-editor [data-content-type="checkListItem"] > div
+  )
   > input[type="checkbox"]:checked {
   border-color: var(--primary);
   background-color: var(--primary);
@@ -790,7 +813,8 @@ button.worktable-diagram-collapsed:focus-visible {
   margin: var(--doc-h3-before) 0 var(--doc-h3-after);
 }
 
-.worktable-markdown :is(details, .worktable-details):has(> summary > :is(h4, h5, h6)) {
+.worktable-markdown
+  :is(details, .worktable-details):has(> summary > :is(h4, h5, h6)) {
   margin: var(--doc-h4-before) 0 var(--doc-h4-after);
 }
 

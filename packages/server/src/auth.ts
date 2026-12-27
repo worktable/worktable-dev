@@ -11,7 +11,7 @@ import {
   type TokenIdentity,
 } from "./token-store.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
-import { verifyOwnerSessionCookie } from "./session-store.ts"
+import { renewSessionCookie, verifyOwnerSessionCookie } from "./session-store.ts"
 import { getServerSettings, settingsFailClosed } from "./settings-store.ts"
 import { asHttpOrigin } from "./public-origin.ts"
 import { resolveConfiguredWorkspaceOrigin } from "./workspace-origin.ts"
@@ -742,6 +742,9 @@ export function trustedLocalIdentity() {
     }
     if (publicSurfaceAuthRequired()) {
       if (!sameOriginRequestAllowed(c.req.raw) || !(await verifyOwnerSessionCookie(c))) return unauthorized(c)
+      // What every page and the phone app read when they open, and what the
+      // phone's alerts read while it stays closed.
+      if (c.req.method === "GET" && /^\/api\/(workspace|threads)$/.test(c.req.path)) await renewSessionCookie(c)
       c.set("identity", ownerIdentity())
       return next()
     }

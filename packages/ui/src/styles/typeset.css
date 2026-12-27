@@ -225,6 +225,13 @@
       vertical-align: -0.1em;
       accent-color: var(--color-primary, currentColor);
     }
+    /* A list under a task starts under its words, not under its checkbox. */
+    &:where(li.task-list-item > :is(ul, ol):not(.contains-task-list)) {
+      margin-inline-start: 1em;
+    }
+    &:where(li.task-list-item > ul.contains-task-list) {
+      margin-inline-start: 1.25em;
+    }
 
     /* Disclosures. */
     &:where(details) {

@@ -67,7 +67,12 @@ export function useLifetimeActions(
       run(async () => {
         await mutateDocument(spaceId, "archive", path)
         toast.success("Archived")
-        await navigate({ to: "/spaces/$spaceId", params: { spaceId } })
+        // Back must not lead to a page that is gone.
+        await navigate({
+          to: "/spaces/$spaceId",
+          params: { spaceId },
+          replace: true,
+        })
       }, "Couldn’t archive this document."),
   }
 }

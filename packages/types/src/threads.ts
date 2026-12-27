@@ -1064,7 +1064,14 @@ export type ThreadArchiveFilter = "exclude" | "only"
 /** A thread list row in the app: a plain-text excerpt of the last message. */
 export interface ThreadListItem extends Omit<ThreadSummary, "lastMessage"> {
   guestReviews?: number
-  lastMessage: { id: string; excerpt: string }
+  lastMessage: {
+    id: string
+    excerpt: string
+    /** Absent when a guest wrote it. */
+    authorMemberId?: string
+    /** Whom it asks, names or answers. Empty when it's to everyone. */
+    toMemberIds: string[]
+  }
 }
 
 export interface ThreadLifetimeResult {

@@ -234,6 +234,7 @@ export function useElementComments({
   return {
     mode,
     toggle,
+    stop,
     finishWhenSaved,
     draft,
     clearDraft,

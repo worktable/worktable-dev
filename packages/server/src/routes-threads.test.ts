@@ -309,13 +309,24 @@ describe("thread REST routes", () => {
       "/api/spaces/connected-agents/threads"
     )
     const [row] = relisted.json.threads as Array<{
-      lastMessage: { id: string; excerpt: string }
+      members: { id: string; name: string }[]
+      lastMessage: {
+        id: string
+        excerpt: string
+        authorMemberId: string
+        toMemberIds: string[]
+      }
     }>
     expect(row?.lastMessage.id).toBe(String(long.json.messageId))
     expect(row?.lastMessage.excerpt).toStartWith("Status: report all good.")
     expect(row?.lastMessage.excerpt).toEndWith("…")
     expect(row?.lastMessage.excerpt.length).toBeLessThanOrEqual(280)
     expect(row?.lastMessage).not.toHaveProperty("body")
+    // And who wrote it to whom: a phone tells its person only of their own.
+    const named = (id?: string) =>
+      row?.members.find((member) => member.id === id)?.name
+    expect(named(row?.lastMessage.authorMemberId)).toBe("Finn")
+    expect(row?.lastMessage.toMemberIds.map(named)).toEqual(["Atlas"])
 
     // A message another process writes into the file shows in the next list,
     // also once the list trusts what it read, and when the writer keeps the

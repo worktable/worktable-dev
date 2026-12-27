@@ -1,6 +1,6 @@
 import { canEditRecords } from "@/lib/api"
 import { useSpace } from "@/lib/queries"
-import { useCallback, useRef, useState } from "react"
+import { Fragment, useCallback, useRef, useState } from "react"
 import { Archive, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Hash, Info, Loader2, Maximize2, MoreVertical, ExternalLink, RotateCcw, SearchX, Trash, X } from "lucide-react"
 import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import type { RecordCollectionSchema, RecordFile } from "@worktable/types"
+import type { PageOverflowAction } from "@/hooks/use-page-meta"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { DesktopContextPanel } from "@/components/desktop-context-panel"
 import {
@@ -215,12 +216,15 @@ export function RecordDetailBody({
   surface?: "rail" | "page"
   onClose: () => void
 }) {
-  const [moreOpen, setMoreOpen] = useState(false)
   // Set once History comes into view, so the pages it names are looked up.
   const [historySeen, setHistorySeen] = useState(false)
   const seeHistory = useCallback(() => setHistorySeen(true), [])
   const scrollRef = useScrollFade<HTMLDivElement>()
   const sections = recordDetailSections(schema, record)
+  // A collection without a schema has nothing else to show.
+  const [moreOpen, setMoreOpen] = useState(
+    sections.narrative.length + sections.properties.length + sections.sources.length === 0,
+  )
   const archived = Boolean(record.archive)
   const moreCount = sections.unmodeled.length
   const { data: agentData } = useActivityAgents()
@@ -349,7 +353,6 @@ export function RecordDetailBody({
       record={record}
       schema={schema}
       actions={actions}
-      archived={archived}
       titleColumn={sections.title ?? undefined}
       navigation={navigation}
       surface={surface}
@@ -427,7 +430,6 @@ function RecordDetailHeader({
   schema,
   record,
   actions,
-  archived,
   titleColumn,
   navigation,
   surface,
@@ -437,7 +439,6 @@ function RecordDetailHeader({
   schema: RecordCollectionSchema | undefined
   record: RecordFile
   actions: RecordPeekActions
-  archived: boolean
   titleColumn?: RecordFieldColumn
   navigation?: RecordPeekNavigation
   surface: "rail" | "page"
@@ -445,7 +446,7 @@ function RecordDetailHeader({
 }) {
   return (
     <header className={cn("shrink-0", surface === "page" ? "px-5 pb-8 pt-6 sm:px-8 lg:px-10" : "px-4 pb-6 pt-3")}>
-      <div className="mb-5 flex min-h-9 items-center justify-between gap-3">
+      <div data-page-toolbar={surface === "page" || undefined} className="mb-5 flex min-h-9 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1">
           {navigation ? (
             <>
@@ -466,7 +467,7 @@ function RecordDetailHeader({
               Open
             </Button>
           )}
-          <RecordActionsMenu record={record} actions={actions} archived={archived} />
+          <RecordActionsMenu record={record} actions={actions} />
           {surface === "rail" && (
             <Button size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close record details">
               <X className="size-4" />
@@ -484,37 +485,45 @@ function RecordDetailHeader({
   )
 }
 
-function RecordActionsMenu({ record, actions, archived }: { record: RecordFile; actions: RecordPeekActions; archived: boolean }) {
+/** What can be done with a whole record, for its menu. */
+export function recordActions(record: RecordFile, actions: RecordPeekActions): PageOverflowAction[] {
+  const archived = Boolean(record.archive)
+  return [
+    {
+      id: "copy-id",
+      label: "Copy Record ID",
+      icon: Hash,
+      onSelect: () => {
+        void copyText(record.id).then(
+          () => toast.success("Copied record ID"),
+          () => toast.error("Couldn’t copy the record ID. Try again."),
+        )
+      },
+    },
+    { id: "duplicate", label: "Duplicate", icon: Copy, disabled: actions.readOnly, onSelect: () => actions.onDuplicate(record) },
+    archived
+      ? { id: "restore", label: "Restore", icon: RotateCcw, disabled: actions.readOnly, onSelect: () => actions.onRestore(record.id) }
+      : { id: "archive", label: "Archive", icon: Archive, disabled: actions.readOnly, onSelect: () => actions.onArchive(record.id) },
+    { id: "delete", label: "Delete", icon: Trash, tone: "destructive", separatorBefore: true, disabled: actions.readOnly, onSelect: () => actions.onDelete(record.id) },
+  ]
+}
+
+function RecordActionsMenu({ record, actions }: { record: RecordFile; actions: RecordPeekActions }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Record actions" />}>
         <MoreVertical className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
-        <DropdownMenuItem
-          onClick={() => {
-            void copyText(record.id).then(
-              () => toast.success("Copied record ID"),
-              () => toast.error("Couldn’t copy the record ID. Try again."),
-            )
-          }}
-        >
-          <Hash className="mr-2 size-4" />
-          Copy Record ID
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={actions.readOnly} onClick={() => actions.onDuplicate(record)}>
-          <Copy className="mr-2 size-4" />
-          Duplicate
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={actions.readOnly} onClick={() => (archived ? actions.onRestore(record.id) : actions.onArchive(record.id))}>
-          {archived ? <RotateCcw className="mr-2 size-4" /> : <Archive className="mr-2 size-4" />}
-          {archived ? "Restore" : "Archive"}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={actions.readOnly} variant="destructive" onClick={() => actions.onDelete(record.id)}>
-          <Trash className="mr-2 size-4" />
-          Delete
-        </DropdownMenuItem>
+        {recordActions(record, actions).map(({ id, label, icon: Icon, tone, separatorBefore, disabled, onSelect }) => (
+          <Fragment key={id}>
+            {separatorBefore && <DropdownMenuSeparator />}
+            <DropdownMenuItem disabled={disabled} variant={tone} onClick={onSelect}>
+              <Icon className="mr-2 size-4" />
+              {label}
+            </DropdownMenuItem>
+          </Fragment>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )

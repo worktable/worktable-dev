@@ -15,6 +15,7 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
   ResponsiveDialogDescription,
+  ResponsiveDialogPage,
   useResponsiveDialog,
 } from "@worktable/ui/components/responsive-dialog"
 import { Button } from "@worktable/ui/components/button"
@@ -120,12 +121,39 @@ export function SettingsDialog({
   )
 }
 
+// Theme and sidebar belong to the app around the page.
+const PAGE_LEAVES_OUT: SettingsSectionId = "appearance"
+
+/** Settings as a page of its own, in the layout a phone's dialog has. */
+export function SettingsPage({
+  section,
+  onSelect,
+}: {
+  section?: SettingsSectionId
+  onSelect: (id: SettingsSectionId) => void
+}) {
+  return (
+    <ResponsiveDialogPage>
+      <div className="flex h-full flex-col px-5 pt-3">
+        <SettingsBody
+          page
+          activeId={section ?? DEFAULT_SETTINGS_SECTION_ID}
+          onSelect={onSelect}
+        />
+      </div>
+    </ResponsiveDialogPage>
+  )
+}
+
 function SettingsBody({
   activeId,
   onSelect,
+  page = false,
 }: {
   activeId: SettingsSectionId
   onSelect: (id: SettingsSectionId) => void
+  /** Whether this is a page, whose title is not a dialog's. */
+  page?: boolean
 }) {
   const { isMobile } = useResponsiveDialog()
   useEffect(() => markSettingsSectionVisible(activeId), [activeId])
@@ -160,7 +188,9 @@ function SettingsBody({
   }, [deploymentQuery.data, queryClient])
   const updateAvailable = useUpdateWaiting()
   const sections = deploymentQuery.data
-    ? getSettingsSections(deploymentQuery.data)
+    ? getSettingsSections(deploymentQuery.data).filter(
+        (section) => !page || section.id !== PAGE_LEAVES_OUT
+      )
     : []
   // An unavailable section opens the Worktable's General section, which the
   // Settings button opens too, before anything else.
@@ -180,6 +210,7 @@ function SettingsBody({
   if (!deploymentQuery.data) {
     return (
       <SettingsDeploymentState
+        page={page}
         loading={deploymentQuery.isLoading}
         onRetry={() => void deploymentQuery.refetch()}
       />
@@ -227,14 +258,16 @@ function SettingsBody({
   if (isMobile) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <ResponsiveDialogHeader>
-          <ResponsiveDialogTitle>Settings</ResponsiveDialogTitle>
-          <ResponsiveDialogDescription
-            className={active.description ? undefined : "sr-only"}
-          >
-            {active.description ?? active.label}
-          </ResponsiveDialogDescription>
-        </ResponsiveDialogHeader>
+        {page ? null : (
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle>Settings</ResponsiveDialogTitle>
+            <ResponsiveDialogDescription
+              className={active.description ? undefined : "sr-only"}
+            >
+              {active.description ?? active.label}
+            </ResponsiveDialogDescription>
+          </ResponsiveDialogHeader>
+        )}
         <SettingsTabsMobile
           sections={sections}
           activeId={active.id}
@@ -349,20 +382,26 @@ function SettingsPanel({
 }
 
 function SettingsDeploymentState({
+  page,
   loading,
   onRetry,
 }: {
+  page: boolean
   loading: boolean
   onRetry: () => void
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col p-6">
-      <ResponsiveDialogTitle className="text-base">
-        Settings
-      </ResponsiveDialogTitle>
-      <ResponsiveDialogDescription className="mt-1">
-        Manage this Worktable.
-      </ResponsiveDialogDescription>
+      {page ? null : (
+        <>
+          <ResponsiveDialogTitle className="text-base">
+            Settings
+          </ResponsiveDialogTitle>
+          <ResponsiveDialogDescription className="mt-1">
+            Manage this Worktable.
+          </ResponsiveDialogDescription>
+        </>
+      )}
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
         <p className="text-sm text-muted-foreground" role="status">
           {loading

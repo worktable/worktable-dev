@@ -2,11 +2,15 @@ import * as React from "react"
 import { Drawer as DrawerPrimitive } from "vaul"
 
 import { cn } from "@worktable/ui/lib/utils"
+import { OverlayContainer } from "@worktable/ui/lib/overlay-container"
+import { useOverlayRoot } from "@worktable/ui/lib/overlays"
 
 function Drawer({
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />
+  return (
+    <DrawerPrimitive.Root data-slot="drawer" {...useOverlayRoot(props)} />
+  )
 }
 
 function DrawerTrigger({
@@ -71,6 +75,21 @@ function aboveKeyboard(maxHeight = "100dvh"): React.CSSProperties {
   }
 }
 
+/** What the drawer holds, which opens its own menus and lists inside it. */
+function DrawerBody({ children }: { children: React.ReactNode }) {
+  const [drawer, setDrawer] = React.useState<HTMLElement | null>(null)
+  const fromHandle = React.useCallback(
+    (handle: HTMLElement | null) => setDrawer(handle?.parentElement ?? null),
+    []
+  )
+  return (
+    <OverlayContainer.Provider value={drawer}>
+      <DrawerHandle ref={fromHandle} />
+      {children}
+    </OverlayContainer.Provider>
+  )
+}
+
 function DrawerContent({
   className,
   children,
@@ -87,8 +106,7 @@ function DrawerContent({
         )}
         {...props}
       >
-        <DrawerHandle />
-        {children}
+        <DrawerBody>{children}</DrawerBody>
       </DrawerPrimitive.Content>
     </DrawerPortal>
   )

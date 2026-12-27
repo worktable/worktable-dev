@@ -27,7 +27,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { toast } from "@worktable/ui/components/sonner"
 import { documentRoute } from "@/lib/document-views"
 import { renderThreadLinkHref } from "@/lib/thread-links"
-import { threadMentionSegments } from "@/lib/thread-mentions"
+import { threadMentionSegments } from "@worktable/types"
 
 interface ThreadMarkdownSettings {
   threadId?: string

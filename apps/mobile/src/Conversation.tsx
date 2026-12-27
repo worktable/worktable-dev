@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentRef,
 } from "react"
 import {
   ActivityIndicator,
@@ -84,6 +85,7 @@ import {
   layout as s,
   useColors,
   RowLink,
+  useKeyboard,
 } from "./ui"
 import {
   clock,
@@ -94,6 +96,7 @@ import {
   type MessageActions,
 } from "./Message"
 import { QuoteSource } from "./RichMessage"
+import { inPlace, SelectWords, type WordSelection } from "./SelectWords"
 import { Composer } from "./Composer"
 import { newThreadDraft } from "./drafts"
 import type { Draft } from "./message"
@@ -123,6 +126,9 @@ function Comment({
 }) {
   const [text, set] = useState("")
   const c = useColors()
+  // With its words already chosen, what's left is to write.
+  const field = useRef<ComponentRef<typeof TextInput>>(null)
+  useKeyboard(field, inPlace)
   // Back closes this and keeps what was written, as a draft does.
   const back = useRef(() => {})
   back.current = () => (text.trim() && quote ? save(text.trim()) : close())
@@ -161,6 +167,7 @@ function Comment({
       </View>
       <View style={s.row}>
         <TextInput
+          ref={field}
           multiline
           selectionColor={c.focus}
           value={text}
@@ -300,8 +307,11 @@ export function ConversationView({
     | { edit: Partial<Draft> }
   >()
   const [menu, setMenu] = useState<Menu>()
-  const [comment, annotate] = useState<ThreadMessage>()
-  const [selection, selectQuote] = useState("")
+  const [comment, annotate] = useState<{
+    message: ThreadMessage
+    quote: string
+  }>()
+  const words = useRef<WordSelection>(null)
   const [plain, showPlain] = useState<string>()
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
@@ -615,7 +625,7 @@ export function ConversationView({
     follow,
     failure: (message, activity) =>
       setMenu({ kind: "failure", message, activity }),
-    quote: selectQuote,
+    quote: (quote) => annotate((now) => now && { ...now, quote }),
     details: () => setMenu({ kind: "details" }),
     unsent: (job) => {
       Keyboard.dismiss()
@@ -773,7 +783,7 @@ export function ConversationView({
         }
         highlighted={target === m.id}
         commenting={!!comment}
-        selecting={comment?.id === m.id}
+        selecting={!inPlace && comment?.message.id === m.id}
         path={path}
         viewer={viewer}
         actions={actions}
@@ -785,6 +795,8 @@ export function ConversationView({
       ? jobs.find((job) => job.key === menu.key)
       : undefined
   const chosen = menu?.kind === "message" ? menu.message : undefined
+  const messageOf = (id: string) =>
+    rows.find((row) => row.message?.id === id)?.message
   return (
     <>
       {heading}
@@ -793,77 +805,96 @@ export function ConversationView({
           <Opening />
         ) : (
           <View style={s.fill}>
-            <FlatList
-              ref={list}
-              data={rows}
-              renderItem={render}
-              keyExtractor={(row) => row.key}
-              inverted
-              initialNumToRender={12}
-              maxToRenderPerBatch={8}
-              windowSize={11}
-              keyboardDismissMode={
-                Platform.OS === "ios" ? "interactive" : "on-drag"
-              }
-              keyboardShouldPersistTaps="handled"
-              scrollEventThrottle={64}
-              onScroll={({ nativeEvent }) => {
-                setAway(nativeEvent.contentOffset.y > 500)
-                setBelow(nativeEvent.contentOffset.y > 4)
-                place(nativeEvent.contentOffset.y < 60)
+            <SelectWords
+              ref={words}
+              kept={!!comment}
+              change={({ id, text }) => {
+                const message = messageOf(id)
+                if (message) annotate((now) => now && { message, quote: text })
               }}
-              // The list keeps its place as it grows, except for what was
-              // just sent from here.
-              onContentSizeChange={() => {
-                if (Date.now() - sending.current < 1500)
-                  list.current?.scrollToOffset({ offset: 0, animated: true })
+              comment={({ id, text }) => {
+                const message = messageOf(id)
+                if (message) annotate({ message, quote: text })
               }}
-              onScrollToIndexFailed={({ index, averageItemLength }) => {
-                list.current?.scrollToOffset({
-                  offset: index * averageItemLength,
-                  animated: false,
-                })
-                setTimeout(() => mark(undefined), 250)
+              more={(id) => {
+                const message = messageOf(id)
+                if (message) actions.menu(message)
               }}
-              // Earlier messages are there before someone reaches the end.
-              onEndReachedThreshold={1.5}
-              onEndReached={() => {
-                if (!target && !q.isError) void earlier()
-              }}
-              maintainVisibleContentPosition={{
-                minIndexForVisible: 0,
-                autoscrollToTopThreshold: 60,
-              }}
-              contentContainerStyle={{
-                flexGrow: 1,
-                justifyContent: "flex-end",
-                paddingHorizontal: 16,
-                paddingBottom: 16,
-                paddingTop: 16,
-              }}
-              ListFooterComponent={
-                read?.hasOlder ? (
-                  <View style={{ height: 48, justifyContent: "center" }}>
-                    {paging && <ActivityIndicator color={c.muted} />}
-                  </View>
-                ) : undefined
-              }
-              ListHeaderComponent={
-                <>
-                  {agents.map((member) => (
-                    <Working
-                      key={member.id}
-                      member={member}
-                      look={look(member.id)}
-                      open={working.has(member.id)}
-                      answered={rows[0]?.message?.authorMemberId === member.id}
-                      first={!rows.length}
-                      onPress={actions.details}
-                    />
-                  ))}
-                </>
-              }
-            />
+            >
+              <FlatList
+                ref={list}
+                data={rows}
+                renderItem={render}
+                keyExtractor={(row) => row.key}
+                inverted
+                initialNumToRender={12}
+                maxToRenderPerBatch={8}
+                windowSize={11}
+                keyboardDismissMode={
+                  Platform.OS === "ios" ? "interactive" : "on-drag"
+                }
+                keyboardShouldPersistTaps="handled"
+                scrollEventThrottle={64}
+                onScroll={({ nativeEvent }) => {
+                  setAway(nativeEvent.contentOffset.y > 500)
+                  setBelow(nativeEvent.contentOffset.y > 4)
+                  place(nativeEvent.contentOffset.y < 60)
+                }}
+                // The list keeps its place as it grows, except for what was
+                // just sent from here.
+                onContentSizeChange={() => {
+                  if (Date.now() - sending.current < 1500)
+                    list.current?.scrollToOffset({ offset: 0, animated: true })
+                }}
+                onScrollToIndexFailed={({ index, averageItemLength }) => {
+                  list.current?.scrollToOffset({
+                    offset: index * averageItemLength,
+                    animated: false,
+                  })
+                  setTimeout(() => mark(undefined), 250)
+                }}
+                // Earlier messages are there before someone reaches the end.
+                onEndReachedThreshold={1.5}
+                onEndReached={() => {
+                  if (!target && !q.isError) void earlier()
+                }}
+                maintainVisibleContentPosition={{
+                  minIndexForVisible: 0,
+                  autoscrollToTopThreshold: 60,
+                }}
+                contentContainerStyle={{
+                  flexGrow: 1,
+                  justifyContent: "flex-end",
+                  paddingHorizontal: 16,
+                  paddingBottom: 16,
+                  paddingTop: 16,
+                }}
+                ListFooterComponent={
+                  read?.hasOlder ? (
+                    <View style={{ height: 48, justifyContent: "center" }}>
+                      {paging && <ActivityIndicator color={c.muted} />}
+                    </View>
+                  ) : undefined
+                }
+                ListHeaderComponent={
+                  <>
+                    {agents.map((member) => (
+                      <Working
+                        key={member.id}
+                        member={member}
+                        look={look(member.id)}
+                        open={working.has(member.id)}
+                        answered={
+                          rows[0]?.message?.authorMemberId === member.id
+                        }
+                        first={!rows.length}
+                        onPress={actions.details}
+                      />
+                    ))}
+                  </>
+                }
+              />
+            </SelectWords>
             {/* What goes on below fades out above the composer. */}
             {below && (
               <View
@@ -907,18 +938,17 @@ export function ConversationView({
         )}
         {comment ? (
           <Comment
-            key={comment.id}
-            name={nameOf(comment)}
-            quote={selection}
+            name={nameOf(comment.message)}
+            quote={comment.quote}
             close={() => annotate(undefined)}
             save={(text) => {
               Keyboard.dismiss()
               act({
                 comment: {
                   key: randomUUID(),
-                  messageId: comment.id,
-                  author: nameOf(comment),
-                  quote: selection,
+                  messageId: comment.message.id,
+                  author: nameOf(comment.message),
+                  quote: comment.quote,
                   text,
                 },
               })
@@ -1107,26 +1137,30 @@ export function ConversationView({
             })}
           </View>
           <Choice icon={Reply} label="Reply" onPress={() => reply(chosen)} />
-          <Choice
-            icon={Quote}
-            label="Quote and Comment"
-            onPress={() => {
-              selectQuote(markdownPlainText(chosen.body))
-              annotate(chosen)
-              setMenu(undefined)
-              const index = rows.findIndex(
-                (row) => row.message?.id === chosen.id
-              )
-              if (index >= 0)
-                requestAnimationFrame(() =>
-                  list.current?.scrollToIndex({
-                    index,
-                    viewPosition: 0.55,
-                    animated: true,
-                  })
+          {!inPlace && (
+            <Choice
+              icon={Quote}
+              label="Quote and Comment"
+              onPress={() => {
+                annotate({
+                  message: chosen,
+                  quote: markdownPlainText(chosen.body),
+                })
+                setMenu(undefined)
+                const index = rows.findIndex(
+                  (row) => row.message?.id === chosen.id
                 )
-            }}
-          />
+                if (index >= 0)
+                  requestAnimationFrame(() =>
+                    list.current?.scrollToIndex({
+                      index,
+                      viewPosition: 0.55,
+                      animated: true,
+                    })
+                  )
+              }}
+            />
+          )}
           {(thread?.members.length ?? 0) > 2 && (
             <Choice
               icon={AtSign}
@@ -1146,7 +1180,8 @@ export function ConversationView({
             icon={TextSelect}
             label="Select Text"
             onPress={() => {
-              showPlain(markdownPlainText(chosen.body))
+              if (inPlace) void words.current?.select(chosen.id)
+              else showPlain(markdownPlainText(chosen.body))
               setMenu(undefined)
             }}
           />

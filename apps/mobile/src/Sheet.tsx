@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -20,6 +21,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
@@ -32,6 +34,7 @@ import {
 } from "react-native-safe-area-context"
 import { PressRow } from "./controls"
 import { layout, radius } from "./layout"
+import { ease, useStill } from "./motion"
 import { useColors } from "./theme"
 
 /**
@@ -130,24 +133,56 @@ export function Sheet({
   const c = useColors(),
     insets = useSafeAreaInsets()
   useCloseOnLeave(close)
+  const still = useStill()
   const [shown, setShown] = useState(false)
-  const [y] = useState(() => new Animated.Value(0))
-  const drag = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, g) => g.dy > 4 && g.dy > Math.abs(g.dx),
-    onPanResponderMove: (_, g) => y.setValue(Math.max(0, g.dy)),
-    onPanResponderRelease: (_, g) => {
-      if (g.dy > 70 || g.vy > 1) close()
-      else Animated.spring(y, { toValue: 0, useNativeDriver: true }).start()
-    },
-    onPanResponderTerminate: () => y.setValue(0),
-  })
+  // How far down it is: 0 when open, its own height when out of sight. The
+  // shade behind it follows, and stays where it is.
+  const below = useWindowDimensions().height
+  const [y] = useState(() => new Animated.Value(below))
+  const [height, measure] = useState(0)
+  const ready = shown && height > 0
+  const settle = (toValue: number, done?: () => void) =>
+    Animated.timing(y, {
+      toValue,
+      duration: still ? 0 : 240,
+      easing: ease,
+      useNativeDriver: true,
+    }).start(({ finished }) => finished && done?.())
+  const [opened, open] = useState(false)
+  if (ready && !opened) open(true)
+  useLayoutEffect(() => {
+    if (!opened) return
+    y.setValue(height)
+    settle(0)
+    // Only as it opens: what it holds can change its height later.
+  }, [opened])
+  const leave = () => settle(height, close)
+  const pull = (can: () => boolean) =>
+    PanResponder.create({
+      // A Modal takes every touch as it starts, unless something in it does.
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) =>
+        can() && g.dy > 8 && g.dy > Math.abs(g.dx),
+      onPanResponderMove: (_, g) => can() && y.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        if (can() && (g.dy > 70 || (g.dy > 8 && g.vy > 1))) leave()
+        else settle(0)
+      },
+      onPanResponderTerminate: () => settle(0),
+    }).panHandlers
+  // All of it can be pulled down, unless that scrolls it or is in a field.
+  const [room, setRoom] = useState(0)
+  const [needs, setNeeds] = useState(0)
+  const scrolls = needs > room + 1
+  const top = pull(() => true)
+  const rest = pull(() => !scrolls && !Keyboard.isVisible())
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType="fade"
       navigationBarTranslucent
       onShow={() => setShown(true)}
-      onRequestClose={close}
+      onRequestClose={leave}
       statusBarTranslucent
     >
       <KeyboardAvoidingView
@@ -155,16 +190,31 @@ export function Sheet({
         style={{
           flex: 1,
           justifyContent: "flex-end",
-          backgroundColor: c.backdrop,
         }}
       >
-        <Pressable
-          accessibilityLabel="Close"
-          accessibilityRole="button"
-          onPress={close}
-          style={StyleSheet.absoluteFill}
-        />
         <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: c.backdrop,
+              opacity: y.interpolate({
+                inputRange: [0, height || below],
+                outputRange: [1, 0],
+                extrapolate: "clamp",
+              }),
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityLabel="Close"
+            accessibilityRole="button"
+            onPress={leave}
+            style={layout.fill}
+          />
+        </Animated.View>
+        <Animated.View
+          {...rest}
+          onLayout={(event) => measure(event.nativeEvent.layout.height)}
           style={{
             transform: [{ translateY: y }],
             paddingHorizontal: Math.max(insets.left, insets.right),
@@ -177,7 +227,7 @@ export function Sheet({
             borderTopWidth: StyleSheet.hairlineWidth,
           }}
         >
-          <View {...drag.panHandlers}>
+          <View {...top}>
             <View
               style={{
                 width: 38,
@@ -198,7 +248,12 @@ export function Sheet({
               </View>
             )}
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled">
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            scrollEnabled={scrolls}
+            onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
+            onContentSizeChange={(_, tall) => setNeeds(tall)}
+          >
             <SheetShown value={shown}>{children}</SheetShown>
           </ScrollView>
         </Animated.View>

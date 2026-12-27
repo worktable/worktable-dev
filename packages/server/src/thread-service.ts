@@ -1713,7 +1713,19 @@ export function isSummaryArchived(
   )
 }
 
+/** A listed thread, and the member its last message replies to. */
+export interface ListedThread {
+  summary: ThreadSummary
+  repliedMemberId?: string
+}
+
 export async function listThreadSummaries(
+  ...query: Parameters<typeof listThreads>
+): Promise<ThreadSummary[]> {
+  return (await listThreads(...query)).map(({ summary }) => summary)
+}
+
+export async function listThreads(
   identity: ThreadIdentity,
   locationInput?: ThreadLocation | string,
   participantId?: string,
@@ -1727,7 +1739,7 @@ export async function listThreadSummaries(
    */
   deliveries: "all" | "own" = "all",
   guestReviews?: ReadonlySet<string>
-): Promise<ThreadSummary[]> {
+): Promise<ListedThread[]> {
   const location = locationInput
     ? normalizeThreadLocation(locationInput)
     : undefined
@@ -1770,29 +1782,35 @@ export async function listThreadSummaries(
         summary.members.some((member) => member.id === participantId))
     )
   })
-  const summaries = threads.map(({ summary, requests }) => ({
-    ...summary,
-    lastMessage: guestMessageForReader(summary.lastMessage, actor.kind === "agent"),
-    activity: latestThreadSummaryActivity(
-      requests,
-      deliveries === "own"
-        ? activities(summary.location, summary.id).filter(
-            (activity) => activity.participantId === actor.id
-          )
-        : activities(summary.location, summary.id),
-      // An archived thread's open requests to agents no longer wait.
-      isSummaryArchived(summary, nowMs)
-        ? new Set(
-            summary.members
-              .filter((member) => member.kind === "agent")
-              .map((member) => member.id)
-          )
-        : undefined
-    ),
+  const listed = threads.map(({ summary, requests, replies }) => ({
+    // Nobody has written after the last message, so its reply still stands.
+    repliedMemberId: replies.find(
+      ({ message }) => message.id === summary.lastMessage.id
+    )?.memberId,
+    summary: {
+      ...summary,
+      lastMessage: guestMessageForReader(summary.lastMessage, actor.kind === "agent"),
+      activity: latestThreadSummaryActivity(
+        requests,
+        deliveries === "own"
+          ? activities(summary.location, summary.id).filter(
+              (activity) => activity.participantId === actor.id
+            )
+          : activities(summary.location, summary.id),
+        // An archived thread's open requests to agents no longer wait.
+        isSummaryArchived(summary, nowMs)
+          ? new Set(
+              summary.members
+                .filter((member) => member.kind === "agent")
+                .map((member) => member.id)
+            )
+          : undefined
+      ),
+    },
   }))
   return deliveryState
-    ? summaries.filter((summary) => summary.activity?.state === deliveryState)
-    : summaries
+    ? listed.filter(({ summary }) => summary.activity?.state === deliveryState)
+    : listed
 }
 
 export interface ViewerThreadRequest {

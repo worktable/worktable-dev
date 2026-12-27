@@ -68,7 +68,11 @@ const generated = (url: URL) =>
 
 export function takeNavigation(router: AnyRouter, client: QueryClient): void {
   /** Take an address to the app; false leaves it to the browser. */
-  const open = (href: string, name?: string | null): boolean => {
+  const open = (
+    href: string,
+    name?: string | null,
+    replace = false
+  ): boolean => {
     if (!connected()) return false
     let url: URL
     try {
@@ -94,6 +98,9 @@ export function takeNavigation(router: AnyRouter, client: QueryClient): void {
     void router.navigate({
       href:
         url.pathname.slice(RUNTIME_BASE_PATH.length) + url.search + url.hash,
+      // A page that gives way to Home, because its Worktable or its place is
+      // gone, closes.
+      replace,
     })
     return true
   }
@@ -143,7 +150,7 @@ export function takeNavigation(router: AnyRouter, client: QueryClient): void {
     url && open(String(url)) ? null : openWindow(url, ...rest)
   handleLeavingPage(
     (url, replace) => {
-      if (open(url)) return
+      if (open(url, null, replace)) return
       if (replace) window.location.replace(url)
       else window.location.assign(url)
     },

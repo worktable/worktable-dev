@@ -276,8 +276,11 @@ function requestIsHttps(c: Context): boolean {
 // ============================================================
 
 /** Issue a fresh signed owner session cookie on the response. */
-export async function issueSessionCookie(c: Context): Promise<void> {
-  const secret = await getSessionSecret();
+export async function issueSessionCookie(
+  c: Context,
+  secret?: string
+): Promise<void> {
+  secret ??= await getSessionSecret();
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     v: PAYLOAD_VERSION,
@@ -309,14 +312,13 @@ export async function verifyOwnerSessionCookie(c: Context): Promise<boolean> {
 export async function renewSessionCookie(c: Context): Promise<void> {
   const value = getCookie(c, SESSION_COOKIE_NAME);
   if (!value) return;
-  const payload = verifySignedValue(
-    await getSessionSecret(),
-    SESSION_COOKIE_NAME,
-    value
-  );
+  const secret = await getSessionSecret();
+  const payload = verifySignedValue(secret, SESSION_COOKIE_NAME, value);
   const left = payload ? payload.exp - Math.floor(Date.now() / 1000) : 0;
   if (payload && left < SESSION_MAX_AGE_SECONDS - 24 * 60 * 60) {
-    await issueSessionCookie(c);
+    // Under the secret it was checked with: signing out everywhere meanwhile
+    // must end this session too.
+    await issueSessionCookie(c, secret);
   }
 }
 

@@ -29,7 +29,8 @@ import {
   withdrawAsk,
   listThreadParticipantsForDisplay,
   markThreadPlace,
-  listThreadSummaries,
+  listThreads,
+  type ListedThread,
   postThreadMessageWithStored,
   reactToMessage,
   readThreadMessage,
@@ -241,21 +242,12 @@ function listExcerpt(message: ThreadSummary["lastMessage"]): string {
  * full summary.
  */
 function threadListItem({
-  lastMessage,
-  ...summary
-}: ThreadSummary): ThreadListItem {
-  const { answers, responseRequest } = lastMessage
-  // One that asks someone else is for them, not a reply, unless it names the
-  // message it answers (repliedIdentity).
-  const replies =
-    !!answers &&
-    (!responseRequest ||
-      responseRequest.identityId === answers.identityId ||
-      lastMessage.inReplyTo === answers.messageId)
+  summary: { lastMessage, ...summary },
+  repliedMemberId,
+}: ListedThread): ThreadListItem {
   const to = new Set(
     [
-      responseRequest?.identityId,
-      replies ? answers.identityId : undefined,
+      lastMessage.responseRequest?.identityId,
       ...lastMessage.notifyIdentityIds,
     ].flatMap(
       (id) =>
@@ -263,6 +255,7 @@ function threadListItem({
         []
     )
   )
+  if (repliedMemberId) to.add(repliedMemberId)
   to.delete(lastMessage.authorMemberId)
   return {
     ...summary,
@@ -336,7 +329,7 @@ threadsRouter.get("/", async (c) => {
     const counts = new Map(
       reviews.map((item) => [item.threadId, item.guestReviews])
     )
-    const summaries = await listThreadSummaries(
+    const threads = await listThreads(
       c.get("identity"),
       parsedLocation.location,
       participantId,
@@ -346,9 +339,9 @@ threadsRouter.get("/", async (c) => {
       new Set(counts.keys())
     )
     return c.json({
-      threads: summaries.map((summary) => ({
-        ...threadListItem(summary),
-        guestReviews: counts.get(summary.id),
+      threads: threads.map((thread) => ({
+        ...threadListItem(thread),
+        guestReviews: counts.get(thread.summary.id),
       })),
     })
   } catch (error) {

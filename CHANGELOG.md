@@ -46,6 +46,18 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, `worktable login` works the first time on an ordinary install. It turns on **Preview agent tools** and sets up Codex and Claude Code itself. Before, it stopped twice and asked you to do each one. If you don't have a Default Worktable yet, it ends with where to choose one.
 
+## [0.1.66] - 2026-12-27
+
+### Changed
+
+- **Home:** Home leads with what needs you, then the latest work in each Space, with your pins and Spaces around it. All Spaces has its own page.
+- **Spaces:** A Space opens on its latest work. On a phone, Latest, Files and Threads are three tabs you swipe between. A folder opens as its own page instead of filtering the list.
+- **Phones and tablets:** Wherever there are tabs, such as Settings or a Doc's Comments and Visitors, you can swipe between them, and each keeps its place.
+
+### Fixed
+
+- **Speed:** Moving between pages no longer reloads fonts and lays the whole page out again.
+
 ## [0.1.65] - 2026-12-26
 
 ### Added

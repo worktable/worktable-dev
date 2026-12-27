@@ -1,8 +1,9 @@
 import { Link } from "@tanstack/react-router"
-import { useRef, useState, type ReactNode } from "react"
-import type { ActivityActor, HomeRun } from "@worktable/types"
+import { useState, type ReactNode } from "react"
+import type { ActivityActor, HomeRun, HomeRunDoc } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
+import { MoreButton } from "@/components/home/home-cards"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { shortWhen } from "@/lib/activity-format"
 import { useActorName } from "@/lib/queries"
@@ -28,19 +29,10 @@ export function ActorAvatar({
 }
 
 /** A short time that says the full one when pointed at. */
-export function When({
-  at,
-  className,
-  onClick,
-}: {
-  at: string
-  className?: string
-  onClick?: () => void
-}) {
+export function When({ at, className }: { at: string; className?: string }) {
   return (
     <time
       dateTime={at}
-      onClick={onClick}
       title={new Date(at).toLocaleString(undefined, {
         dateStyle: "medium",
         timeStyle: "short",
@@ -67,9 +59,16 @@ export function NewDot({ className }: { className?: string }) {
 }
 
 /**
- * One sitting, led by the doc it was mostly about. With room it is a single
- * line; without, who and where drop under the title.
+ * What a sitting is known by: its newest doc, before any picture it
+ * uploaded along the way.
  */
+export function leadDoc(run: Pick<HomeRun, "docs">): HomeRunDoc | undefined {
+  return (
+    run.docs.find((doc) => doc.formatId !== "worktable.file") ?? run.docs[0]
+  )
+}
+
+/** One sitting: whose it was, the doc it was mostly about, and the rest. */
 export function RunRow({
   run,
   place,
@@ -83,101 +82,76 @@ export function RunRow({
 }) {
   const nameOf = useActorName()
   const [open, setOpen] = useState(false)
-  const link = useRef<HTMLAnchorElement>(null)
-  const [lead, ...rest] = run.docs
+  const lead = leadDoc(run)
   if (!lead) return null
+  const rest = run.docs.filter((doc) => doc !== lead)
   const others = rest.length + run.more
-  const who = `${nameOf(run.actor)} ${lead.created ? "created" : "edited"}`
   return (
     <li>
-      <div className="group relative flex flex-wrap items-center gap-x-3 rounded-lg px-2.5 py-2 transition-colors has-[a:focus-visible]:bg-surface-hover has-[a:hover]:bg-surface-hover @min-[30rem]/rows:h-9 @min-[30rem]/rows:flex-nowrap @min-[30rem]/rows:py-0">
-        <Link
-          ref={link}
-          to="/spaces/$spaceId/documents/$"
-          params={{ spaceId: run.spaceId, _splat: lead.path }}
-          className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          aria-label={lead.title}
-        />
-        {/* In the margin, so new work stands out and titles stay in line. */}
-        {isNew && (
-          <NewDot className="absolute top-[0.9375rem] -left-3.5 @min-[30rem]/rows:top-3.5" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-[0.9375rem] leading-[1.375rem] text-foreground @min-[30rem]/rows:flex-initial">
-          {lead.title}
-        </span>
-        <span className="order-last flex min-w-0 basis-full items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground @min-[30rem]/rows:order-none @min-[30rem]/rows:min-w-fit @min-[30rem]/rows:flex-1">
-          <span className="min-w-0 truncate @min-[30rem]/rows:hidden">
-            {who}
+      <Link
+        to="/spaces/$spaceId/documents/$"
+        params={{ spaceId: run.spaceId, _splat: lead.path }}
+        className="flex items-start gap-3.5 rounded-xl px-2.5 py-2.5 transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <ActorAvatar actor={run.actor} className="mt-0.5 size-9 text-xs" />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
+            {lead.title}
           </span>
-          {place && (
-            <span className="flex min-w-0 items-center gap-1.5 @min-[30rem]/rows:order-2 @min-[30rem]/rows:ml-auto @min-[30rem]/rows:max-w-40 @min-[30rem]/rows:pl-3">
-              <span aria-hidden className="opacity-50 @min-[30rem]/rows:hidden">
-                ·
-              </span>
-              {place}
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground">
+            <span className="max-w-[70%] shrink-0 truncate">
+              {nameOf(run.actor)} {lead.created ? "created" : "edited"}
             </span>
-          )}
-          {others > 0 && (
-            <>
-              <span aria-hidden className="opacity-50 @min-[30rem]/rows:hidden">
-                ·
-              </span>
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => setOpen((value) => !value)}
-                className="relative shrink-0 cursor-pointer rounded-md tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground @min-[30rem]/rows:order-1"
-              >
-                {others} More
-              </button>
-            </>
-          )}
-          <span
-            title={who}
-            className={cn(
-              "relative order-3 hidden cursor-pointer pl-3 @min-[30rem]/rows:flex",
-              !place && "ml-auto"
+            {place && (
+              <>
+                <span aria-hidden className="opacity-50">
+                  ·
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {place}
+                </span>
+              </>
             )}
-            onClick={() => link.current?.click()}
-          >
-            <ActorAvatar
-              actor={run.actor}
-              className="size-[1.125rem] text-[0.5625rem]"
-            />
           </span>
         </span>
-        {/* Over the link so it can say its full date; a click still opens. */}
-        <When
-          at={run.at}
-          onClick={() => link.current?.click()}
-          className="relative cursor-pointer text-right @min-[30rem]/rows:w-16"
-        />
-      </div>
-      {open && others > 0 && (
-        <ul className="pb-2 pl-2.5">
-          {rest.map((doc) => (
-            <li key={doc.path}>
-              <Link
-                to="/spaces/$spaceId/documents/$"
-                params={{ spaceId: run.spaceId, _splat: doc.path }}
-                className="group flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] text-reading-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-              >
-                <DocumentFormatIcon
-                  formatId={doc.formatId}
-                  name={doc.path}
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                />
-                <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-                <When at={doc.at} />
-              </Link>
-            </li>
-          ))}
-          {run.more > 0 && (
-            <li className="flex h-8 items-center px-2.5 text-[0.8125rem] text-muted-foreground">
-              And {run.more} more
-            </li>
+        <span className="flex h-[1.35rem] shrink-0 items-center gap-2">
+          <When at={run.at} />
+          {isNew && <NewDot />}
+        </span>
+      </Link>
+      {others > 0 && (
+        <div className="pr-2.5 pb-2 pl-[3.75rem]">
+          {open && (
+            <ul className="-mx-2.5 pb-2">
+              {rest.map((doc) => (
+                <li key={doc.path}>
+                  <Link
+                    to="/spaces/$spaceId/documents/$"
+                    params={{ spaceId: run.spaceId, _splat: doc.path }}
+                    className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-sm text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <DocumentFormatIcon
+                      formatId={doc.formatId}
+                      name={doc.path}
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                  </Link>
+                </li>
+              ))}
+              {run.more > 0 && (
+                <li className="px-2.5 py-1.5 text-[0.8125rem] text-muted-foreground">
+                  And {run.more} more
+                </li>
+              )}
+            </ul>
           )}
-        </ul>
+          <MoreButton
+            count={others}
+            open={open}
+            onToggle={() => setOpen((value) => !value)}
+          />
+        </div>
       )}
     </li>
   )
@@ -194,7 +168,7 @@ export function LatestRuns({
   isNew?: (run: HomeRun) => boolean
 }) {
   return (
-    <ul className="@container/rows -mx-2.5">
+    <ul className="-mx-2.5">
       {runs.map((run) => (
         <RunRow
           key={run.id}
@@ -209,9 +183,12 @@ export function LatestRuns({
 
 export function LatestSkeleton() {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-5">
       {Array.from({ length: 4 }).map((_, index) => (
-        <div key={index} className="h-9 animate-pulse rounded-lg bg-muted" />
+        <div key={index} className="flex items-center gap-3.5">
+          <div className="size-9 shrink-0 animate-pulse rounded-full bg-muted" />
+          <div className="h-10 flex-1 animate-pulse rounded-lg bg-muted" />
+        </div>
       ))}
     </div>
   )

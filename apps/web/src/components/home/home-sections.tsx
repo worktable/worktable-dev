@@ -12,7 +12,7 @@ import { COMMENT_HASH_PREFIX } from "@worktable/types/constants"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { ThreadLink } from "@/components/home/activity-feed"
-import { sectionHeading, Tip } from "@/components/home/home-cards"
+import { MoreButton, sectionHeading, Tip } from "@/components/home/home-cards"
 import { ActorAvatar } from "@/components/home/home-latest"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
@@ -21,8 +21,8 @@ import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
 import { openSettings } from "@/lib/settings-open"
 
-const rowClass =
-  "group flex h-10 min-w-0 items-center gap-3 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent"
+const itemClass =
+  "group/row relative flex items-center transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-surface-hover"
 
 // ── Pending ────────────────────────────────────────────────
 
@@ -108,48 +108,34 @@ function PendingRow({
   const canMarkDone =
     (item.kind === "threadRequest" && !item.guestReviews) ||
     item.kind === "commentRequest"
-  const className = cn(
-    "group grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-px rounded-xl px-2.5 py-3 transition-colors hover:bg-surface-hover",
-    // Where nothing hovers, Done always shows, so the row keeps room for it.
-    canMarkDone && "[@media(hover:none)]:pr-12"
-  )
+  const className =
+    "flex min-w-0 flex-1 items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   const children = (
     <>
       {from ? (
-        <ActorAvatar
-          actor={from}
-          className="row-span-2 size-8 self-start text-xs @lg/page:self-center"
-        />
+        <ActorAvatar actor={from} className="size-9 shrink-0 text-xs" />
       ) : (
         <span
           className={cn(
-            "row-span-2 flex size-8 items-center justify-center self-start rounded-full bg-surface-tint @lg/page:self-center",
+            "flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-tint",
             item.kind === "deliveryFailed"
               ? "text-destructive"
               : "text-muted-foreground"
           )}
         >
-          <Icon className="size-3.5" />
+          <Icon className="size-4" />
         </span>
       )}
-      <span className="line-clamp-2 min-w-0 text-[0.9375rem] leading-6 font-medium text-foreground @lg/page:line-clamp-none @lg/page:truncate">
-        {title}
-      </span>
-      <span className="shrink-0 self-start pt-1 text-xs text-muted-foreground tabular-nums transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0 @lg/page:row-span-2">
-        {shortWhen(item.at)}
-      </span>
-      <span className="col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground @lg/page:col-span-1">
-        <span className="shrink-0">
-          {from ? `${nameOf(from)} ${what}` : what}
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
+          {title}
         </span>
-        {detail && (
-          <>
-            <span aria-hidden className="shrink-0 opacity-50">
-              ·
-            </span>
-            <span className="min-w-0 truncate">{detail}</span>
-          </>
-        )}
+        <span className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-5 text-muted-foreground">
+          {[from ? `${nameOf(from)} ${what}` : what, detail, shortWhen(item.at)]
+            .filter(Boolean)
+            // The dot stays with what is before it when the line breaks.
+            .join("\u00a0· ")}
+        </span>
       </span>
     </>
   )
@@ -159,7 +145,7 @@ function PendingRow({
       <button
         type="button"
         onClick={() => openSettings("agents", item.agentId)}
-        className={cn(className, "w-full text-left")}
+        className={cn(className, "cursor-pointer text-left")}
       >
         {children}
       </button>
@@ -202,10 +188,11 @@ function PendingRow({
     )
   if (!canMarkDone) return link
   return (
-    <div className="group/row relative rounded-xl transition-colors hover:bg-surface-hover">
+    <>
       {link}
-      {/* Shown on hover where a pointer can hover, and always elsewhere. */}
-      <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 transition-opacity group-hover/row:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:hover)]:opacity-0">
+      {/* Beside the row where nothing hovers; over its end, on hover, where
+          a pointer can. */}
+      <span className="mr-3.5 flex shrink-0 transition-opacity [@media(hover:hover)]:absolute [@media(hover:hover)]:right-3 [@media(hover:hover)]:bottom-3 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:has-[:focus-visible]:opacity-100">
         <Tip label="Done">
           <button
             type="button"
@@ -213,13 +200,13 @@ function PendingRow({
             onClick={() => onDone(item.id)}
             // The pad around it makes a finger's target of 44px, so a near
             // miss does not open the row.
-            className="relative flex size-7 cursor-pointer items-center justify-center rounded-md border border-card-border bg-card text-muted-foreground outline-none before:absolute before:-inset-[9px] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative flex size-9 cursor-pointer items-center justify-center rounded-[10px] border border-card-border bg-card text-muted-foreground outline-none before:absolute before:-inset-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:size-8"
           >
-            <Check className="size-3.5" />
+            <Check className="size-4" />
           </button>
         </Tip>
       </span>
-    </div>
+    </>
   )
 }
 
@@ -281,47 +268,57 @@ export function PendingSection({
           </button>
         </p>
       ) : (
-        <div className="-mx-2.5">
-          {shown.map((item) => (
-            <PendingRow
-              key={item.id}
-              item={item}
-              onDone={done}
-              spaceName={
-                spaceId || !item.spaceId ? undefined : names.get(item.spaceId)
-              }
+        <>
+          <ul className="divide-y divide-border/70 rounded-2xl card-surface">
+            {shown.map((item) => (
+              <li key={item.id} className={itemClass}>
+                <PendingRow
+                  item={item}
+                  onDone={done}
+                  spaceName={
+                    spaceId || !item.spaceId
+                      ? undefined
+                      : names.get(item.spaceId)
+                  }
+                />
+              </li>
+            ))}
+            {gettingStarted && (
+              <li className={itemClass}>
+                <Link
+                  to="/spaces/$spaceId"
+                  params={{ spaceId: gettingStarted.space.id }}
+                  className="flex min-w-0 flex-1 items-center gap-3.5 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center">
+                    <ProgressRing
+                      done={gettingStarted.progress.done}
+                      total={gettingStarted.progress.total}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[0.9375rem] leading-[1.35rem] font-medium text-foreground">
+                      {gettingStarted.space.name}
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 text-[0.8125rem] leading-5 text-muted-foreground">
+                      {gettingStarted.progress.done} of{" "}
+                      {gettingStarted.progress.total} · Next:{" "}
+                      {lowerFirst(gettingStarted.progress.next?.title ?? "")}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            )}
+          </ul>
+          {items.length > PENDING_ROWS && (
+            <MoreButton
+              count={items.length - PENDING_ROWS}
+              open={showAll}
+              onToggle={() => setShowAll((value) => !value)}
+              className="mt-2.5"
             />
-          ))}
-          {items.length > shown.length && (
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="ml-[3.5rem] flex h-8 items-center text-[0.8125rem] text-muted-foreground hover:text-foreground"
-            >
-              {items.length - shown.length} More
-            </button>
           )}
-          {gettingStarted && (
-            <Link
-              to="/spaces/$spaceId"
-              params={{ spaceId: gettingStarted.space.id }}
-              className={rowClass}
-            >
-              <ProgressRing
-                done={gettingStarted.progress.done}
-                total={gettingStarted.progress.total}
-              />
-              <span className="shrink-0 font-medium text-foreground">
-                {gettingStarted.space.name}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {gettingStarted.progress.done} of{" "}
-                {gettingStarted.progress.total} · Next:{" "}
-                {lowerFirst(gettingStarted.progress.next?.title ?? "")}
-              </span>
-            </Link>
-          )}
-        </div>
+        </>
       )}
     </section>
   )

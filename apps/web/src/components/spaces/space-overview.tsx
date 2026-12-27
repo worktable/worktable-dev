@@ -25,14 +25,10 @@ import type {
 import { recognitionColor } from "@worktable/types/recognition"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@worktable/ui/components/tabs"
 import { cn } from "@worktable/ui/lib/utils"
-import { ArchivingLine } from "@/components/home/archiving"
+import { FadeRow } from "@/components/fade-row"
+import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
+import { SwipeTabs } from "@/components/swipe-tabs"
 import {
   CardByline,
   DocCard,
@@ -40,7 +36,11 @@ import {
   PinChip,
 } from "@/components/home/doc-card"
 import { sectionHeading } from "@/components/home/home-cards"
-import { LatestRuns, LatestSkeleton } from "@/components/home/home-latest"
+import {
+  LatestRuns,
+  LatestSkeleton,
+  leadDoc,
+} from "@/components/home/home-latest"
 import { PageWithActivity } from "@/components/home/page-with-activity"
 import { PendingSection } from "@/components/home/home-sections"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
@@ -86,7 +86,7 @@ const PHONE_CARDS = 4
 const FOUND_ROWS = 50
 
 const shelfGrid =
-  "grid grid-cols-2 gap-3.5 @min-[34rem]/page:grid-cols-3 @min-[44rem]/page:grid-cols-4 @min-[54rem]/page:grid-cols-5 [&>:nth-child(5)]:hidden @min-[54rem]/page:[&>:nth-child(5)]:flex @max-[44rem]/page:@min-[34rem]/page:[&>:nth-child(4)]:hidden"
+  "grid grid-cols-2 gap-3.5 @min-[34rem]/page:grid-cols-3 @min-[44rem]/page:grid-cols-4 @min-[60rem]/page:grid-cols-5 [&>:nth-child(5)]:hidden @min-[60rem]/page:[&>:nth-child(5)]:flex @max-[44rem]/page:@min-[34rem]/page:[&>:nth-child(4)]:hidden"
 
 /** A doc on a shelf: what one sitting made or changed, or a doc on its own. */
 interface ShelfCard {
@@ -109,9 +109,7 @@ function shelfCards(
   limit: number
 ): ShelfCard[] {
   const cards = runs.slice(0, limit).map((run): ShelfCard => {
-    // A sitting's doc says more about it than a picture it uploaded.
-    const lead =
-      run.docs.find((doc) => doc.formatId !== "worktable.file") ?? run.docs[0]!
+    const lead = leadDoc(run)!
     return {
       doc: lead,
       actor: run.actor,
@@ -311,17 +309,17 @@ export function SpaceOverview({
 
   const pinned =
     expectedPins > 0 && !onRetryPins ? (
-      <div aria-hidden className="flex flex-wrap gap-2.5">
+      <div aria-hidden className="flex gap-3 overflow-hidden pt-9">
         {Array.from({ length: expectedPins }).map((_, index) => (
           <div
             key={index}
-            className="h-[3.25rem] w-[11.5rem] animate-pulse rounded-xl bg-muted"
+            className="h-[3.25rem] w-[11.5rem] shrink-0 animate-pulse rounded-xl bg-muted"
           />
         ))}
       </div>
     ) : shownPins.length > 0 || onRetryPins ? (
       <section aria-label="Pinned" className="min-w-0">
-        {isMobile && <h2 className={cn(sectionHeading, "mb-2.5")}>Pinned</h2>}
+        <h2 className={cn(sectionHeading, "mb-3")}>Pinned</h2>
         {!pins && onRetryPins ? (
           <p className="text-sm text-muted-foreground">
             Couldn’t load pins.{" "}
@@ -334,13 +332,7 @@ export function SpaceOverview({
             </button>
           </p>
         ) : (
-          <div
-            className={
-              isMobile
-                ? "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1 [&>*]:w-[11.5rem] [&>*]:shrink-0"
-                : "flex flex-wrap gap-2.5 [&>*]:w-[11.5rem]"
-            }
-          >
+          <FadeRow bleed={isMobile} className="[&>*]:w-[11.5rem]">
             {shownPins.map((pin) => (
               <PinChip
                 key={pin.path}
@@ -363,7 +355,7 @@ export function SpaceOverview({
                 onUnpin={canEdit ? () => void unpin(pin.path) : undefined}
               />
             ))}
-          </div>
+          </FadeRow>
         )}
       </section>
     ) : null
@@ -428,16 +420,16 @@ export function SpaceOverview({
                   (documents.length === 0 ? (
                     nothing
                   ) : (
-                    <div className="-mx-4 no-scrollbar flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-1">
+                    <FadeRow bleed>
                       {shelfCards(runs, documents, feed.data, PHONE_CARDS).map(
                         (item) =>
                           card(item, {
                             named: true,
                             place: true,
-                            className: "h-40 w-60 shrink-0 snap-start",
+                            className: "h-40 w-60",
                           })
                       )}
-                    </div>
+                    </FadeRow>
                   ))
                 )}
                 {(runs.length > PHONE_CARDS || loading) && (
@@ -448,7 +440,7 @@ export function SpaceOverview({
                       <LatestRuns
                         runs={runs.slice(PHONE_CARDS)}
                         place={(run) => {
-                          const folder = topFolder(run.docs[0]?.path ?? "")
+                          const folder = topFolder(leadDoc(run)?.path ?? "")
                           return folder ? <FolderPlace folder={folder} /> : null
                         }}
                       />
@@ -493,8 +485,8 @@ export function SpaceOverview({
     >
       {header}
       <MemberWelcome spaceId={spaceId} />
-      {pinned}
       <PendingSection spaceId={spaceId} />
+      {pinned}
       <section
         aria-label="Latest"
         data-perf="recent"
@@ -568,8 +560,10 @@ export function SpaceOverview({
         </section>
       )}
 
-      {records}
-      <ArchivingLine items={temporary} />
+      <div className="grid items-start gap-x-10 gap-y-9 empty:hidden @min-[54rem]/page:has-[>:nth-child(2)]:grid-cols-[minmax(0,1fr)_17.5rem]">
+        {records}
+        <ArchivingSection items={temporary} />
+      </div>
     </PageWithActivity>
   )
 }
@@ -584,11 +578,8 @@ function FolderPlace({ folder }: { folder: string }) {
   )
 }
 
-const tabClass =
-  "h-11 rounded-none text-[0.9375rem] data-active:font-semibold after:bg-primary group-data-horizontal/tabs:after:bottom-[-1px]"
-
 /**
- * On a phone, Space Home is three pages in one place. The address keeps
+ * On a phone, Space Home is three pages side by side. The address keeps
  * which, so coming back from a doc returns to it.
  */
 function PhoneTabs({
@@ -606,7 +597,8 @@ function PhoneTabs({
   })
   const navigate = useNavigate()
   return (
-    <Tabs
+    <SwipeTabs
+      label="Space"
       value={tab ?? "latest"}
       onValueChange={(value) =>
         void navigate({
@@ -616,32 +608,17 @@ function PhoneTabs({
           resetScroll: false,
         })
       }
-      className="gap-7"
-    >
-      <TabsList
-        variant="line"
-        className="-mx-4 w-auto border-b border-border px-4 group-data-horizontal/tabs:h-11"
-      >
-        <TabsTrigger value="latest" className={tabClass}>
-          Latest
-        </TabsTrigger>
-        <TabsTrigger value="files" className={tabClass}>
-          Files
-        </TabsTrigger>
-        <TabsTrigger value="threads" className={tabClass}>
-          Threads
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="latest" className="min-w-0 space-y-8">
-        {latest}
-      </TabsContent>
-      <TabsContent value="files" className="min-w-0 space-y-8">
-        {files}
-      </TabsContent>
-      <TabsContent value="threads" className="min-w-0">
-        <Suspense fallback={null}>{threads}</Suspense>
-      </TabsContent>
-    </Tabs>
+      className="space-y-8"
+      tabs={[
+        { value: "latest", label: "Latest", content: latest },
+        { value: "files", label: "Files", content: files },
+        {
+          value: "threads",
+          label: "Threads",
+          content: <Suspense fallback={null}>{threads}</Suspense>,
+        },
+      ]}
+    />
   )
 }
 

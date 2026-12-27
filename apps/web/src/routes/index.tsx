@@ -4,15 +4,19 @@ import { ArrowRight } from "lucide-react"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { WorktableAppIcon } from "@/components/worktable-app-icon"
-import { ArchivingLine } from "@/components/home/archiving"
-import { PinChip } from "@/components/home/doc-card"
+import { FadeRow } from "@/components/fade-row"
+import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
+import { CardByline, DocCard, PinChip } from "@/components/home/doc-card"
 import { sectionHeading } from "@/components/home/home-cards"
-import { LatestRuns, LatestSkeleton } from "@/components/home/home-latest"
+import { LatestRuns } from "@/components/home/home-latest"
 import { HomeNewMenu } from "@/components/home/home-new-menu"
 import { PendingSection } from "@/components/home/home-sections"
 import { PageWithActivity } from "@/components/home/page-with-activity"
-import { SpaceGroups, useNewRuns } from "@/components/home/space-groups"
-import { SpacesRail } from "@/components/home/spaces-rail"
+import {
+  SpaceGroups,
+  SpaceGroupsSkeleton,
+} from "@/components/home/space-groups"
+import { SpacesGrid } from "@/components/home/spaces-grid"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import type { HomePin } from "@worktable/types"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -41,9 +45,8 @@ const TryNext = lazy(loadTryNext)
 const SPACE_GROUPS = 6
 const PHONE_SPACE_GROUPS = 4
 
-/** Pins run sideways on a phone and fill even columns with more room. */
-const pinShelf =
-  "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1 [&>*]:w-[11.5rem] [&>*]:shrink-0 @min-[40rem]/page:mx-0 @min-[40rem]/page:grid @min-[40rem]/page:grid-cols-[repeat(auto-fill,minmax(10.25rem,1fr))] @min-[40rem]/page:overflow-visible @min-[40rem]/page:px-0 @min-[40rem]/page:pb-0 @min-[40rem]/page:[&>*]:w-auto"
+const quietLink =
+  "inline-flex min-h-8 items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground"
 
 function EmptyState() {
   return (
@@ -86,14 +89,6 @@ function greetingNow(): string {
       : "Good evening"
 }
 
-function todayNow(): string {
-  return new Date().toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  })
-}
-
 /**
  * A greeting for the reader's time of day. The prerendered page has none,
  * since the server does not know the reader's clock.
@@ -110,12 +105,9 @@ function HomePage() {
   const { data: spaces } = useSpaces()
   const { data: workspace } = useWorkspace()
   const greeting = useGreeting(workspace?.person?.name)
-  // Read on each render, so it follows the day without a timer of its own.
-  const today = useSyncExternalStore(noChange, todayNow, () => null)
   const feed = useHomeFeed()
   const homePins = useHomePins()
   const isMobile = useIsMobile()
-  const isNew = useNewRuns()
   const expectedPins = useSyncExternalStore(
     noChange,
     rememberedPinCount,
@@ -172,64 +164,63 @@ function HomePage() {
     })
 
   const header = (
-    <header className="flex items-start justify-between gap-4">
-      <div className="min-w-0">
-        <h1
-          data-perf="home-greeting"
-          className="min-h-9 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]"
-        >
-          {greeting}
-        </h1>
-        <p className="mt-1 h-5 text-sm leading-5 text-muted-foreground">
-          {today}
-        </p>
-      </div>
+    <header className="flex items-center justify-between gap-4">
+      <h1
+        data-perf="home-greeting"
+        className="min-h-9 min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]"
+      >
+        {greeting}
+      </h1>
       <HomeNewMenu
         spaces={activeSpaces.filter((space) => !isGettingStartedSpace(space))}
       />
     </header>
   )
-  // Pins first: they are what this reader chose to keep at hand.
-  const pinned = loadingPins ? (
-    <section aria-hidden className="min-w-0">
-      <h2 className={cn(sectionHeading, "mb-2.5")}>Pinned</h2>
-      <div className={pinShelf}>
-        {Array.from({ length: expectedPins }).map((_, index) => (
-          <div
-            key={index}
-            className="h-[3.25rem] animate-pulse rounded-xl bg-muted"
-          />
-        ))}
-      </div>
-    </section>
-  ) : pins.length > 0 ? (
-    <section aria-labelledby="pinned-heading" className="min-w-0">
-      <h2 id="pinned-heading" className={cn(sectionHeading, "mb-2.5")}>
+  // Titles alone on a phone; pictures where there is room for them.
+  const pinWidth = isMobile ? "[&>*]:w-[11.5rem]" : "[&>*]:w-40"
+  const pinned = (loadingPins || pins.length > 0) && (
+    <section
+      aria-labelledby="pinned-heading"
+      aria-hidden={loadingPins || undefined}
+      className="order-2 min-w-0"
+    >
+      <h2 id="pinned-heading" className={cn(sectionHeading, "mb-3")}>
         Pinned
       </h2>
-      <div className={pinShelf}>
-        {pins.map((pin) => (
-          <Pin
-            key={`${pin.spaceId}/${pin.path}`}
-            pin={pin}
-            space={byId.get(pin.spaceId)}
-            onUnpin={() => unpin(pin)}
-          />
-        ))}
-      </div>
+      <FadeRow bleed={isMobile} className={pinWidth}>
+        {loadingPins
+          ? Array.from({ length: expectedPins }).map((_, index) => (
+              <div
+                key={index}
+                className={cn(
+                  "animate-pulse rounded-xl bg-muted",
+                  isMobile ? "h-[3.25rem]" : "h-45"
+                )}
+              />
+            ))
+          : pins.map((pin) => (
+              <Pin
+                key={`${pin.spaceId}/${pin.path}`}
+                pin={pin}
+                space={byId.get(pin.spaceId)}
+                chip={isMobile}
+                onUnpin={() => unpin(pin)}
+              />
+            ))}
+      </FadeRow>
     </section>
-  ) : null
+  )
   const latest = (
     <section
       aria-labelledby="latest-heading"
       data-perf="recent"
-      className="order-2 min-w-0"
+      className="order-3 min-w-0"
     >
       <h2 id="latest-heading" className={cn(sectionHeading, "mb-3")}>
         Latest
       </h2>
       {feed.isPending ? (
-        <LatestSkeleton />
+        <SpaceGroupsSkeleton compact={isMobile} />
       ) : feed.isError && !feed.data ? (
         <p className="text-sm text-muted-foreground">
           Couldn’t load the latest work.{" "}
@@ -246,7 +237,7 @@ function HomePage() {
           places={places.slice(0, isMobile ? PHONE_SPACE_GROUPS : SPACE_GROUPS)}
           runs={runs}
           byId={byId}
-          isNew={isNew}
+          compact={isMobile}
         />
       ) : (
         // Quiet for two weeks: what came last, wherever it was.
@@ -256,7 +247,6 @@ function HomePage() {
           ) : (
             <LatestRuns
               runs={runs}
-              isNew={isNew}
               place={(run) => {
                 const space = byId.get(run.spaceId)
                 return (
@@ -273,10 +263,7 @@ function HomePage() {
         </>
       )}
       {runs.length > 0 && (
-        <Link
-          to="/activity"
-          className="mt-4 inline-flex min-h-8 items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground"
-        >
+        <Link to="/activity" className={cn(quietLink, "mt-5")}>
           All Activity
           <ArrowRight className="size-3.5" />
         </Link>
@@ -293,14 +280,26 @@ function HomePage() {
     return (
       <PageWithActivity wide>
         {header}
-        <SpacesRail
-          spaces={activeSpaces}
-          places={feed.data?.places ?? []}
-          isNew={isNew}
-        />
         <PendingSection />
         {pinned}
         {latest}
+        {activeSpaces.length > 1 && (
+          <section aria-labelledby="spaces-heading" className="min-w-0">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 id="spaces-heading" className={sectionHeading}>
+                Spaces
+              </h2>
+              <Link to="/spaces" className={quietLink}>
+                All {activeSpaces.length}
+                <ArrowRight className="size-3.5" />
+              </Link>
+            </div>
+            <SpacesGrid
+              spaces={activeSpaces}
+              places={feed.data?.places ?? []}
+            />
+          </section>
+        )}
         {nextSteps}
         <ArchivingLine items={temporary} />
       </PageWithActivity>
@@ -310,14 +309,17 @@ function HomePage() {
   return (
     <PageWithActivity wide>
       {header}
-      {pinned}
       {/* What waits on the reader sits beside the work, and the work takes
-          the whole width when nothing does. */}
-      <div className="grid grid-cols-1 items-start gap-x-14 gap-y-9 @min-[54rem]/page:has-[>aside:not(:empty)]:grid-cols-[minmax(0,1fr)_18rem]">
-        {latest}
-        <aside className="contents empty:hidden @min-[54rem]/page:@container/page @min-[54rem]/page:order-3 @min-[54rem]/page:flex @min-[54rem]/page:min-w-0 @min-[54rem]/page:flex-col @min-[54rem]/page:gap-9">
+          the whole width when nothing does. Without room for both, it comes
+          first and what archives comes last. */}
+      <div className="grid grid-cols-1 items-start gap-x-8 gap-y-9 @min-[54rem]/page:has-[>aside:not(:empty)]:grid-cols-[minmax(0,1fr)_17.5rem]">
+        <div className="contents @min-[54rem]/page:block @min-[54rem]/page:min-w-0 @min-[54rem]/page:space-y-9">
+          {pinned}
+          {latest}
+        </div>
+        <aside className="contents empty:hidden @min-[54rem]/page:flex @min-[54rem]/page:min-w-0 @min-[54rem]/page:flex-col @min-[54rem]/page:gap-9">
           <PendingSection className="order-1" />
-          <ArchivingLine items={temporary} className="order-3" />
+          <ArchivingSection items={temporary} className="order-4" />
         </aside>
       </div>
       {nextSteps}
@@ -329,12 +331,23 @@ function HomePage() {
 function Pin({
   pin,
   space,
+  chip,
   onUnpin,
 }: {
   pin: HomePin
   space: SpaceView | undefined
+  /** Small, where room is short. */
+  chip: boolean
   onUnpin: () => void
 }) {
+  const doc = {
+    spaceId: pin.spaceId,
+    path: pin.path,
+    title: pin.title ?? pin.path.split("/").at(-1) ?? pin.path,
+    formatId: pin.formatId,
+    revision: pin.revision,
+    picture: pin.picture,
+  }
   const tint = recognitionChip(
     recognitionColor(space?.settings?.color, pin.spaceId)
   )
@@ -344,19 +357,22 @@ function Pin({
       : pin.status === "archived"
         ? "Archived"
         : "Missing"
-  return (
-    <PinChip
-      doc={{
-        spaceId: pin.spaceId,
-        path: pin.path,
-        title: pin.title ?? pin.path.split("/").at(-1) ?? pin.path,
-        formatId: pin.formatId,
-        revision: pin.revision,
-        picture: pin.picture,
-      }}
+  return chip ? (
+    <PinChip doc={doc} tint={tint} disabled={disabled} onUnpin={onUnpin} />
+  ) : (
+    <DocCard
+      doc={doc}
       tint={tint}
       disabled={disabled}
+      place={
+        <>
+          {space && <SpaceIcon space={space} size="xs" />}
+          <span className="min-w-0 truncate">{space?.name ?? pin.spaceId}</span>
+        </>
+      }
+      byline={pin.updatedAt && <CardByline at={pin.updatedAt} />}
       onUnpin={onUnpin}
+      className="h-45"
     />
   )
 }

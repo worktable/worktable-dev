@@ -1,11 +1,49 @@
-import { useState, type ReactNode } from "react"
+import { lazy, Suspense, useState, type ReactNode } from "react"
+import { ChevronDown } from "lucide-react"
 import type { ActivityActor, DocumentSummary } from "@worktable/types"
+import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
+import { HelpIcon } from "@/components/help/help"
 import { useActorName } from "@/lib/queries"
 
 /** Names a part of Home or Space Home; everything under it is smaller. */
 export const sectionHeading =
   "text-[1.0625rem] leading-6 font-semibold text-foreground"
+
+// A day's docs with Keep, loaded when a day is first pointed at or opened,
+// so Home does not carry the list and its popover for everyone.
+const ArchivingDay = lazy(() => import("./archiving-day"))
+
+/** Opens the rest of a list in place, and folds it again. */
+export function MoreButton({
+  count,
+  open,
+  onToggle,
+  className,
+}: {
+  count: number
+  open: boolean
+  onToggle: () => void
+  className?: string
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="xs"
+      aria-expanded={open}
+      onClick={onToggle}
+      className={cn("rounded-full px-3 tabular-nums", className)}
+    >
+      {open ? "Show Less" : `${count} More`}
+      <ChevronDown
+        className={cn(
+          "text-muted-foreground transition-transform",
+          open && "rotate-180"
+        )}
+      />
+    </Button>
+  )
+}
 
 // ── Two weeks at a glance ──────────────────────────────────
 
@@ -157,4 +195,114 @@ export function daysUntil(iso: string): number {
   const date = new Date(iso)
   date.setHours(0, 0, 0, 0)
   return Math.round((date.getTime() - dayFromToday(0).getTime()) / 86_400_000)
+}
+
+/**
+ * How many temporary docs archive today and on each of the six days after.
+ * A day with docs opens them, with Keep.
+ */
+export function ArchivingWeek({
+  items,
+  className,
+  children,
+}: {
+  items: ArchivingItem[]
+  className?: string
+  /** What archives, listed under the days. */
+  children?: ReactNode
+}) {
+  const days = Array.from({ length: 7 }, (_, index) => ({
+    date: dayFromToday(index),
+    items: [] as ArchivingItem[],
+  }))
+  for (const item of items) {
+    if (!item.document.archiveOn) continue
+    // Docs archive within the hour of coming due, so one already due leaves
+    // today.
+    days[Math.max(0, daysUntil(item.document.archiveOn))]?.items.push(item)
+  }
+  const [open, setOpen] = useState<{
+    time: number
+    anchor: HTMLElement
+  } | null>(null)
+  if (days.every((day) => day.items.length === 0)) return null
+  return (
+    <section aria-labelledby="archiving-heading" className={className}>
+      <h2
+        id="archiving-heading"
+        className={cn(sectionHeading, "mb-2.5 flex items-center gap-1.5")}
+      >
+        Archiving
+        <HelpIcon
+          entry="archiving"
+          label="About Archiving"
+          className="-my-1.5"
+        />
+      </h2>
+      <div className="flex gap-1.5">
+        {days.map((day, index) => {
+          const count = day.items.length
+          const label = dayName(day.date, index === 0)
+          const cell = cn(
+            "flex size-7 items-center justify-center rounded-md text-[0.72rem] font-medium tabular-nums",
+            count === 0
+              ? LEVELS[0]
+              : count > 4
+                ? cn(LEVELS[2], "text-foreground")
+                : cn(LEVELS[1], "text-foreground")
+          )
+          return (
+            <div
+              key={day.date.getTime()}
+              className="flex flex-col items-center gap-1.5"
+            >
+              {count === 0 ? (
+                <Tip label={label}>
+                  <span className={cell} />
+                </Tip>
+              ) : (
+                <Tip
+                  label={`${label} · ${count} ${count === 1 ? "doc" : "docs"}`}
+                >
+                  <button
+                    type="button"
+                    aria-label={`${label}: ${count} archiving`}
+                    aria-expanded={open?.time === day.date.getTime()}
+                    // The list loads when a day is first pointed at or opened.
+                    onPointerEnter={() => void import("./archiving-day")}
+                    onClick={(event) =>
+                      setOpen({
+                        time: day.date.getTime(),
+                        anchor: event.currentTarget,
+                      })
+                    }
+                    className={cn(
+                      cell,
+                      "cursor-pointer outline-1 outline-offset-1 outline-transparent transition-[outline-color] duration-200 ease-out hover:outline-foreground/30 focus-visible:outline-2 focus-visible:outline-ring aria-expanded:outline-foreground/40"
+                    )}
+                  >
+                    {count}
+                  </button>
+                </Tip>
+              )}
+              {open?.time === day.date.getTime() && (
+                <Suspense fallback={null}>
+                  <ArchivingDay
+                    label={label}
+                    items={day.items}
+                    anchor={open.anchor}
+                    onClose={() => setOpen(null)}
+                  />
+                </Suspense>
+              )}
+              <span className="text-[0.66rem] leading-none text-muted-foreground">
+                {day.date.toLocaleDateString(undefined, { weekday: "narrow" })}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      {children}
+    </section>
+  )
 }

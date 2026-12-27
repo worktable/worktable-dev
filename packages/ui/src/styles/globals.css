@@ -609,6 +609,11 @@
   box-shadow: var(--navigation-drawer-shadow);
 }
 
+/* Closed, it waits past the page's edge, where its shadow would still show. */
+.navigation-drawer.translate-x-full {
+  box-shadow: none;
+}
+
 /* Machined-bronze material detail — agent and annotation dots */
 .bronze-knob {
   background: radial-gradient(
@@ -888,10 +893,12 @@ body[data-resizing] iframe {
 
 /* Opt-out for containers where the edge fade already signals overflow
    (e.g. horizontal tab strips) and even a thin thumb reads as clutter. */
-.scrollbar-none {
+.scrollbar-none,
+.no-scrollbar {
   scrollbar-width: none;
 }
-.scrollbar-none::-webkit-scrollbar {
+.scrollbar-none::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
   display: none;
 }
 

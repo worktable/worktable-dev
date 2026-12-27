@@ -298,14 +298,14 @@ export function CardByline({
       className="flex min-w-0 items-center gap-1.5"
     >
       {actor && <ActorAvatar actor={actor} className="size-4 text-[0.5rem]" />}
-      <span className="min-w-0 truncate">
-        {named && actor
-          ? `${nameOf(actor)} · `
-          : actor
-            ? ""
-            : created
-              ? "Created "
-              : "Edited "}
+      {named && actor && (
+        <>
+          <span className="min-w-0 truncate">{nameOf(actor)}</span>
+          <span aria-hidden>·</span>
+        </>
+      )}
+      <span className={actor ? "shrink-0" : "min-w-0 truncate"}>
+        {!actor && (created ? "Created " : "Edited ")}
         {shortWhen(at)}
       </span>
     </span>
@@ -324,7 +324,7 @@ function MoreDocs({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="relative flex h-6 shrink-0 cursor-pointer items-center rounded-md text-xs text-muted-foreground tabular-nums outline-none before:absolute before:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground">
+      <DropdownMenuTrigger className="relative flex h-6 shrink-0 cursor-pointer items-center rounded-full border border-card-border bg-card px-2 text-xs font-medium text-foreground tabular-nums outline-none before:absolute before:-inset-2 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-surface-hover">
         {docs.length + uncounted} More
       </DropdownMenuTrigger>
       <DropdownMenuContent

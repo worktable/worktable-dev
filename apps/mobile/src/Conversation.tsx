@@ -62,7 +62,7 @@ import {
   Live,
   Offline,
   refresh,
-  threadList,
+  threadLists,
   usePeople,
   usePlace,
   useRead,
@@ -573,7 +573,7 @@ export function ConversationView({
           : "Couldn’t withdraw this."
       )
     }
-    refresh(cache, path, "pending", threadList)
+    refresh(cache, path, "pending", ...threadLists)
   }
   async function assign(m: ThreadMessage, identityId: string | null) {
     setMenu(undefined)
@@ -588,7 +588,7 @@ export function ConversationView({
     } catch {
       Alert.alert("Couldn’t change who replies.")
     }
-    refresh(cache, path, "pending", threadList)
+    refresh(cache, path, "pending", ...threadLists)
   }
   // Rows keep one object of actions, so only a row that changed draws again.
   const current = useRef({} as MessageActions)

@@ -172,6 +172,8 @@ export class Outbox {
       job = current()!
       const result = await this.#work.send(job)
       if (this.#closed) return
+      // Sending may have added what the server calls its files.
+      job = current() ?? job
       this.#tries = 0
       this.#set(
         this.#jobs

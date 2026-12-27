@@ -5,7 +5,7 @@ import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { type Draft, empty } from "./message"
 import { useSession } from "./session"
-import { threadsFolder } from "./sending"
+import { keepFile, threadsFolder } from "./sending"
 import { photoUri, savedOrigin } from "./device"
 import type { Note } from "./model"
 
@@ -172,13 +172,19 @@ export function useDraft(path: string, seed?: Note) {
     store.change({
       seedId: seed.id,
       text: [draft.text, seed.body].filter(Boolean).join("\n\n"),
-      files: seed.photo
-        ? [
-            ...draft.files,
-            { name: "Photo.jpg", uri: photoUri(seed.id), image: true },
-          ]
-        : draft.files,
     })
+    if (!seed.photo) return
+    store.set({ busy: true })
+    // A copy, so deleting the note doesn't take the photo from the message.
+    keepFile({ name: "Photo.jpg", uri: photoUri(seed.id), image: true })
+      .then((kept) => {
+        store.change({ files: [...store.snapshot().draft.files, kept] })
+        store.persist()
+        store.set({ busy: false })
+      })
+      .catch(() =>
+        store.set({ busy: false, error: "Couldn’t attach the note’s photo." })
+      )
   }, [seed, state.loading, store])
   useEffect(() => {
     const l = AppState.addEventListener("change", (state) => {

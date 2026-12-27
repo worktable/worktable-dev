@@ -10,7 +10,7 @@
       "bundleIdentifier": "dev.worktable.mobile.trial",
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": false,
+        "NSCameraUsageDescription": "Take a photo for a thread.",
         "NSMicrophoneUsageDescription": false
       }
     },
@@ -28,7 +28,7 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": false,
+          "cameraPermission": "Take a photo for a thread.",
           "microphonePermission": false,
           "photosPermission": "Choose a photo for a private note or a thread."
         }

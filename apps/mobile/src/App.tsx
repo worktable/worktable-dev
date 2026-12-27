@@ -44,7 +44,7 @@ import {
   type Workspace,
   refresh,
   scopeOf,
-  threadList,
+  threadLists,
 } from "./session"
 import { Capture } from "./Capture"
 import { WarmWeb, WorktableView } from "./WorktableView"
@@ -62,7 +62,10 @@ const disconnected = { origin: "", workspace: { id: "", name: "Worktable" } }
 function Web({ route }: Screen<"Web">) {
   const { origin } = useSession()
   const cache = useQueryClient()
-  useEffect(() => () => refresh(cache, "home", "pending", threadList), [cache])
+  useEffect(
+    () => () => refresh(cache, "home", "pending", ...threadLists),
+    [cache]
+  )
   return (
     <WorktableView
       origin={origin}

@@ -46,6 +46,8 @@ export function scopeOf(workspace: Workspace) {
 }
 export const threadList = "threads?archived=exclude"
 export const archiveList = "threads?archived=only"
+/** A change to a thread can take it from one list to the other. */
+export const threadLists = [threadList, archiveList]
 export const base = (space?: string) =>
   space ? "spaces/" + encodeURIComponent(space) + "/threads" : "threads"
 export const detail = (t: Pick<Conversation, "id" | "space">) =>

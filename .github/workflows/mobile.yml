@@ -94,7 +94,8 @@ jobs:
   ios:
     needs: check
     if: needs.check.outputs.ios == 'true'
-    runs-on: macos-15
+    # Expo needs the Swift of Xcode 26.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       NODE_ENV: production

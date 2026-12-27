@@ -28,6 +28,7 @@ import {
   detail,
   refresh,
   threadList,
+  threadLists,
   useSession,
   type Conversation,
 } from "./session"
@@ -131,7 +132,7 @@ function useThreadChanges(t: Conversation) {
         )
         return false
       } finally {
-        refresh(cache, threadList, archiveList)
+        refresh(cache, ...threadLists)
       }
     },
     async rename(title: string) {
@@ -165,7 +166,7 @@ function useThreadChanges(t: Conversation) {
               }
           )
       } catch {
-        refresh(cache, threadList, path)
+        refresh(cache, ...threadLists, path)
         Alert.alert("Couldn’t rename this thread")
       }
     },

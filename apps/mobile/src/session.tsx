@@ -45,6 +45,7 @@ import {
   refresh,
   scopeOf,
   threadList,
+  threadLists,
   type Conversation,
   type Workspace,
 } from "./routes"
@@ -287,9 +288,10 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
     refresh(cache, "workspace")
   } else if (type === "spaces_changed") refresh(cache, "spaces", "home")
   else if (type === "navigation_changed") refresh(cache, "workspace")
+  else if (type === "visitor_comments_changed") refresh(cache, "pending")
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return
   if (!threadId) {
-    if (type !== "thread_places") refresh(cache, threadList, "pending")
+    if (type !== "thread_places") refresh(cache, ...threadLists, "pending")
     return
   }
   const space =
@@ -311,13 +313,13 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
       // without, for the lists.
       if (change.data)
         patch((read) => withThreadPayload(read, change.data as Thread))
-      else refresh(cache, threadList, "pending")
+      else refresh(cache, ...threadLists, "pending")
       sending.outbox.changed(threadId)
       break
     case "thread_activity": {
       const activity = change.data as ThreadActivity | undefined
       if (!activity?.messageId) {
-        refresh(cache, threadList, path)
+        refresh(cache, ...threadLists, path)
         break
       }
       patch((read) => withThreadActivity(read, activity))
@@ -343,10 +345,10 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
     }
     case "thread_guests_changed":
       patch((read) => ({ ...read, hasGuests: true }))
-      refresh(cache, threadList, "pending", path)
+      refresh(cache, ...threadLists, "pending", path)
       break
     case "thread_deleted":
-      refresh(cache, threadList, "pending", path)
+      refresh(cache, ...threadLists, "pending", path)
   }
 }
 

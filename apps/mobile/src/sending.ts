@@ -12,7 +12,7 @@ import { Outbox, held, type Job, type Sent } from "./outbox"
 import { outgoingRequest, withReceipt, type Attachment } from "./message"
 import { passing, request, RequestError, upload } from "./device"
 import { digest } from "./seen"
-import { refresh, threadList, type Workspace } from "./routes"
+import { refresh, threadLists, type Workspace } from "./routes"
 
 // Unsent work belongs to the person, not the cache Android may clear.
 export const threadsFolder = new Directory(Paths.document, "threads-v1")
@@ -188,7 +188,7 @@ export function sendingFor(
               [job.root + "/" + result.threadId + "/files/" + file.id, "file"],
               uri
             )
-        refresh(client, "pending", threadList)
+        refresh(client, "pending", ...threadLists)
         arrivals.forEach((listener) => listener(done))
       },
     },

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -12,7 +13,11 @@ import {
 import { randomUUID } from "expo-crypto"
 import { File } from "expo-file-system"
 import { impactAsync, ImpactFeedbackStyle } from "expo-haptics"
-import { launchCameraAsync, launchImageLibraryAsync } from "expo-image-picker"
+import {
+  launchCameraAsync,
+  launchImageLibraryAsync,
+  requestCameraPermissionsAsync,
+} from "expo-image-picker"
 import { getDocumentAsync } from "expo-document-picker"
 import X from "lucide-react-native/icons/x"
 import Plus from "lucide-react-native/icons/plus"
@@ -253,6 +258,15 @@ export function Composer({
           )
         return
       }
+      // Android's own camera app takes the picture there, so nothing to ask.
+      if (
+        from === "camera" &&
+        Platform.OS === "ios" &&
+        !(await requestCameraPermissionsAsync()).granted
+      )
+        return store.set({
+          error: "Allow the camera for Worktable in Settings to take a photo.",
+        })
       const { assets } =
         from === "camera"
           ? await launchCameraAsync({ mediaTypes: ["images"], quality: 0.9 })

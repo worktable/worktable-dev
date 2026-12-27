@@ -69,6 +69,25 @@ test("messages leave in the order they were written, and one lost on the way is 
   outbox.close()
 })
 
+test("a sent message is reported with the files its upload gave it", async () => {
+  const sent = []
+  const outbox = new Outbox({
+    send: async ({ key }) => {
+      outbox.update(key, (job) => ({
+        ...job,
+        draft: { ...job.draft, files: [{ file: { id: "file_a" } }] },
+      }))
+      return { threadId: "thr_a", message: { id: "msg_a" } }
+    },
+    save() {},
+    sent: ({ job }) => sent.push(job.draft.files),
+  })
+  outbox.add(job("one"))
+  await settle()
+  assert.deepEqual(sent, [[{ file: { id: "file_a" } }]])
+  outbox.close()
+})
+
 test("what was unsent when the app closed is sent when it opens, once the thread is still the same", async () => {
   const left = [{ ...job("one"), state: "sending", tried: true }]
   const again = harness({ jobs: left })

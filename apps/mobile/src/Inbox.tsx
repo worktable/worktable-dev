@@ -10,7 +10,7 @@ import { open, type Nav } from "./navigation"
 import {
   fromRow,
   refresh,
-  threadList,
+  threadLists,
   usePending,
   usePull,
   useSession,
@@ -67,7 +67,7 @@ export function RequestLink({
     } catch {
       Alert.alert("Couldn’t mark this done")
     }
-    refresh(cache, threadList, "pending")
+    refresh(cache, ...threadLists, "pending")
   }
   const detail =
     who && row.detail.startsWith(who + " · ")

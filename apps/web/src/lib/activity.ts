@@ -5,12 +5,16 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query"
 import type {
   ActivityActor,
   ActivityPage,
+  PendingItem,
   PendingResult,
 } from "@worktable/types"
+import { useCallback, useSyncExternalStore } from "react"
+import { closedHere } from "./held-send.ts"
 import { abandonableRead, fetchJSON } from "./http.ts"
 import { pollUnlessLive } from "./space-observation.ts"
 
@@ -93,15 +97,85 @@ export function useActivityAgents(spaceId?: string) {
 }
 
 /** What is waiting on the reader, across Spaces or in one. */
-export function usePending(spaceId?: string) {
-  return useQuery({
+function pendingOptions(spaceId?: string) {
+  return queryOptions({
     queryKey: activityQueryKeys.pendingIn(spaceId),
     queryFn: () =>
       fetchJSON<PendingResult>(
         `/api/pending${spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ""}`
       ),
     staleTime: 10_000,
+  })
+}
+
+/** How an item is told from a later one in the same thread or comment. */
+export function pendingKey(item: PendingItem): string {
+  return `${item.id}@${item.at}`
+}
+
+/** Takes what was just closed out of every list that already has it. */
+export async function dropPending(
+  queryClient: QueryClient,
+  gone: (item: PendingItem) => boolean
+) {
+  const { pending: queryKey } = activityQueryKeys
+  // A read that began before would bring it back.
+  await queryClient.cancelQueries({ queryKey })
+  queryClient.setQueriesData<PendingResult>({ queryKey }, (current) => {
+    if (!current?.items.some(gone)) return current
+    const items = current.items.filter((item) => !gone(item))
+    return { items, total: items.length }
+  })
+  void queryClient.invalidateQueries({ queryKey })
+}
+
+/** Leaves out what was answered or let go here and is still on its way. */
+function useStillWaiting() {
+  const closed = useSyncExternalStore(closedHere.subscribe, closedHere.get)
+  return useCallback(
+    (result: PendingResult): PendingResult => {
+      if (closed.size === 0) return result
+      const items = result.items.filter(
+        (item) =>
+          !closed.has(pendingKey(item)) &&
+          !(item.kind === "threadRequest" && closed.has(item.messageId))
+      )
+      return { items, total: items.length }
+    },
+    [closed]
+  )
+}
+
+export function usePending(spaceId?: string) {
+  return useQuery({
+    ...pendingOptions(spaceId),
+    select: useStillWaiting(),
     refetchInterval: pollUnlessLive(spaceId),
+  })
+}
+
+// The sidebar observes the same live query. Only the visible list polls.
+export function useInboxCount() {
+  return useQuery({ ...pendingOptions(), select: useStillWaiting() }).data?.total
+}
+
+export function useInboxHistory(spaceId?: string) {
+  return useQuery({
+    queryKey: [...activityQueryKeys.pendingIn(spaceId), "history"],
+    queryFn: () => fetchJSON<PendingResult>(
+      `/api/pending/history${spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ""}`
+    ),
+    staleTime: 10_000,
+  })
+}
+
+/** Lets go of something that waits on the reader without answering it. */
+export function finishPending(id: string, spaceId?: string) {
+  return fetchJSON<{ ok: true }>("/api/pending/done", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, ...(spaceId ? { spaceId } : {}) }),
+    keepalive: true,
   })
 }
 
@@ -116,12 +190,7 @@ export function useMarkPendingDone(spaceId?: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: pendingDoneKey,
-    mutationFn: (id: string) =>
-      fetchJSON<{ ok: true }>("/api/pending/done", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ...(spaceId ? { spaceId } : {}) }),
-      }),
+    mutationFn: (id: string) => finishPending(id, spaceId),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: activityQueryKeys.pending })
       // Each list that shows the row, and where the row sat in it.

@@ -138,15 +138,14 @@ export function requestsAfterDone(
 }
 
 /**
- * Whether the pending list indexes a comment: an open one that asks someone,
+ * Whether the Inbox indexes a comment: a current or previous request,
  * or any with a reply that tells the author of what it answers.
  */
-export function commentWaitsOnSomeone(
+export function commentBelongsInIndex(
   annotation: Pick<Annotation, "status" | "requests" | "thread">
 ): boolean {
   return (
-    (annotation.status !== "resolved" &&
-      (annotation.requests ?? []).some((request) => request.status === "open")) ||
+    Boolean(annotation.requests?.length) ||
     annotation.thread.some((message) => message.answers !== undefined)
   )
 }

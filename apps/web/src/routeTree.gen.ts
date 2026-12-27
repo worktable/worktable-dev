@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as ConnectRouteImport } from './routes/connect'
+import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RecentRouteImport } from './routes/recent'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -40,6 +41,11 @@ const ActivityRoute = ActivityRouteImport.update({
 const ConnectRoute = ConnectRouteImport.update({
   id: '/connect',
   path: '/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InboxRoute = InboxRouteImport.update({
+  id: '/inbox',
+  path: '/inbox',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -123,6 +129,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/connect': typeof ConnectRoute
+  '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
   '/recent': typeof RecentRoute
   '/settings': typeof SettingsRoute
@@ -142,6 +149,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/connect': typeof ConnectRoute
+  '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
   '/recent': typeof RecentRoute
   '/settings': typeof SettingsRoute
@@ -162,6 +170,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/connect': typeof ConnectRoute
+  '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
   '/recent': typeof RecentRoute
   '/settings': typeof SettingsRoute
@@ -183,6 +192,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/connect'
+    | '/inbox'
     | '/login'
     | '/recent'
     | '/settings'
@@ -202,6 +212,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/connect'
+    | '/inbox'
     | '/login'
     | '/recent'
     | '/settings'
@@ -221,6 +232,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/connect'
+    | '/inbox'
     | '/login'
     | '/recent'
     | '/settings'
@@ -241,6 +253,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivityRoute: typeof ActivityRoute
   ConnectRoute: typeof ConnectRoute
+  InboxRoute: typeof InboxRoute
   LoginRoute: typeof LoginRoute
   RecentRoute: typeof RecentRoute
   SettingsRoute: typeof SettingsRoute
@@ -271,6 +284,13 @@ declare module '@tanstack/react-router' {
       path: '/connect'
       fullPath: '/connect'
       preLoaderRoute: typeof ConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inbox': {
+      id: '/inbox'
+      path: '/inbox'
+      fullPath: '/inbox'
+      preLoaderRoute: typeof InboxRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -403,6 +423,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivityRoute: ActivityRoute,
   ConnectRoute: ConnectRoute,
+  InboxRoute: InboxRoute,
   LoginRoute: LoginRoute,
   RecentRoute: RecentRoute,
   SettingsRoute: SettingsRoute,

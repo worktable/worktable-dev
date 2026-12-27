@@ -35,6 +35,11 @@ import {
   TURN_ANSWERS_KEY,
   messageAssignment,
   threadTurnAnswers,
+  QUESTIONS_KEY,
+  answersProblem,
+  threadQuestions,
+  type ThreadAnswer,
+  type ThreadQuestionSet,
   ROOM_MESSAGES_KEPT,
   PERSON_WORDS_KEPT,
   PERSON_WORDS_KEY,
@@ -96,6 +101,7 @@ export type ThreadErrorCode =
   | "FORBIDDEN"
   | "TITLE_CONFLICT"
   | "CONVERSATION_MOVED"
+  | "ALREADY_ANSWERED"
 
 export class ThreadError extends Error {
   readonly code: ThreadErrorCode
@@ -166,6 +172,10 @@ export interface AppendThreadMessageInput {
    * of the writer's identity it answers too, beside the one it names.
    */
   alsoAnswers?: readonly string[]
+  /** What the message asks, with its choices. It asks its assigned identity. */
+  question?: ThreadQuestionSet
+  /** The answers this reply gives to the questions of the message it names. */
+  answers?: ThreadAnswer[]
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -384,6 +394,7 @@ const SERVER_THREAD_KEYS = [
   ROOM_PERSON_WORDS_KEY,
   PERSON_WORDS_KEY,
   TURN_ANSWERS_KEY,
+  QUESTIONS_KEY,
 ] as const
 
 /** A message as a reader sees it: an assignment its asker's turn answered reads as answered. */
@@ -394,9 +405,27 @@ export function messageForClient<Message extends ThreadMessage>(
 ): Message {
   message = guestMessageForReader(message, readerIsAgent)
   const assignment = messageAssignment(thread, message)
-  return assignment === message.responseRequest
+  // An agent reads the questions in the message's words.
+  const question = readerIsAgent ? undefined : questionsOf(thread)[message.id]
+  return assignment === message.responseRequest && !question
     ? message
-    : { ...message, responseRequest: assignment }
+    : {
+        ...message,
+        ...(assignment ? { responseRequest: assignment } : {}),
+        ...(question ? { question } : {}),
+      }
+}
+
+// Read once per thread as it stands: a change makes a new thread object.
+const questionRecords = new WeakMap<Thread, Record<string, ThreadQuestionSet>>()
+
+function questionsOf(thread: Thread): Record<string, ThreadQuestionSet> {
+  let questions = questionRecords.get(thread)
+  if (!questions) {
+    questions = threadQuestions(thread)
+    questionRecords.set(thread, questions)
+  }
+  return questions
 }
 
 /** The asks these messages still wait on, by message and identity. */
@@ -477,6 +506,7 @@ export interface ThreadRequestDigest {
   openMessage?: ThreadMessage
   /** A person wrote it in the app: its words may be quoted unasked. */
   personWords: boolean
+  question?: ThreadQuestionSet
 }
 
 /**
@@ -640,6 +670,9 @@ function digestThread(thread: Thread): ThreadDigest {
         ...(reply ? { repliedAt: reply.createdAt } : {}),
         ...(responseRequest.status === "open" ? { openMessage: message } : {}),
         personWords: personWords.has(message.id),
+        ...(questionsOf(thread)[message.id]
+          ? { question: questionsOf(thread)[message.id] }
+          : {}),
       })
     }
   }
@@ -1533,6 +1566,9 @@ export async function createThread(
       messages: [message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
       ...(input.writtenInApp ? { [PERSON_WORDS_KEY]: [message.id] } : {}),
+      ...(input.question
+        ? { [QUESTIONS_KEY]: { [message.id]: input.question } }
+        : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1693,6 +1729,20 @@ export async function appendThreadMessage(
             )?.id
           : [...thread.messages].reverse().find(waitsOnAuthor)?.id)
     const replyTargetId = namedTargetId ?? answeredId
+    const asked = answeredId ? questionsOf(thread)[answeredId] : undefined
+    if (input.answers) {
+      const target = thread.messages.find((one) => one.id === answeredId)
+      if (!asked || !target)
+        throw new ThreadError("THREAD_NOT_FOUND", "Question not found")
+      if (!waitsOnAuthor(target))
+        throw new ThreadError("ALREADY_ANSWERED", "This is already closed.")
+      const problem = answersProblem(asked, input.answers)
+      if (problem) throw new ThreadError("FORBIDDEN", problem)
+    }
+    // Choosing from what one message offers says nothing about the rest;
+    // words might, so they let go of everything else that waits.
+    const answersOnlyIt =
+      input.answers?.every((answer) => answer.choice !== undefined) ?? false
     // What the writer saw comes before a request the server infers for them.
     const answers = answeredAuthor(
       thread,
@@ -1745,7 +1795,7 @@ export async function appendThreadMessage(
         answeredMention = true
         return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
       }
-      return personIdentityIds.has(ask.identityId)
+      return personIdentityIds.has(ask.identityId) && !answersOnlyIt
         ? { ...ask, status: "withdrawn" as const, resolvedAt: now }
         : ask
     })
@@ -1798,6 +1848,7 @@ export async function appendThreadMessage(
       }
       if (
         request?.status !== "open" ||
+        answersOnlyIt ||
         !personIdentityIds.has(request.identityId)
       ) {
         return candidate
@@ -1828,6 +1879,17 @@ export async function appendThreadMessage(
       revision: stored.revision + 1,
       messages: [...messages, message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+      ...(input.question || (input.answers && asked)
+        ? {
+            [QUESTIONS_KEY]: {
+              ...questionsOf(named),
+              ...(input.question ? { [message.id]: input.question } : {}),
+              ...(input.answers && asked && answeredId
+                ? { [answeredId]: { ...asked, answers: input.answers } }
+                : {}),
+            },
+          }
+        : {}),
       ...(turnAnswers.length
         ? { [TURN_ANSWERS_KEY]: [...threadTurnAnswers(named), ...turnAnswers] }
         : {}),

@@ -20,9 +20,10 @@ import type {
 } from "@worktable/types"
 import { readDocumentIdentities } from "./document-query.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingFor, settlePendingReplies } from "./pending-list.ts"
-import { canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
+import { historyFor, pendingFor, settlePendingReplies } from "./pending-list.ts"
+import { canAccessWorktableThreads, canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
 import { accessSnapshot } from "./team-access.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import { participantsByKey } from "./participant-store.ts"
 import { isPerson, pendingSkillProposals } from "./skill-libraries.ts"
 import { getSpaceArchiveInfo, listSpaces } from "./store.ts"
@@ -120,7 +121,12 @@ async function agentJoinRequests(identity: TokenIdentity): Promise<PendingItem[]
  */
 function threadRequests(requests: ViewerThreadRequest[]): PendingItem[] {
   const byThread = new Map<string, ViewerThreadRequest[]>()
+  // An agent that can ask with worktable_ask says so when it needs an answer;
+  // its other messages wait in Threads.
+  const agentsAsk = configuredMcpSurface() === "preview"
   for (const request of requests) {
+    if (agentsAsk && request.author.kind === "agent" && !request.question)
+      continue
     const asks = byThread.get(request.threadId)
     if (asks) asks.push(request)
     else byThread.set(request.threadId, [request])
@@ -129,6 +135,9 @@ function threadRequests(requests: ViewerThreadRequest[]): PendingItem[] {
     asks.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     const oldest = asks[0]!
     const newest = asks[asks.length - 1]!
+    // Questions come one at a time, in the order they were asked.
+    const asked = asks.find((ask) => ask.question)
+    const shown = asked ?? newest
     return {
       kind: "threadRequest",
       id: `thread:${newest.threadId}`,
@@ -137,13 +146,18 @@ function threadRequests(requests: ViewerThreadRequest[]): PendingItem[] {
         newest.location.kind === "space" ? newest.location.spaceId : null,
       threadId: newest.threadId,
       threadTitle: newest.threadTitle,
-      messageId: oldest.messageId,
+      messageId: (asked ?? oldest).messageId,
+      count: asks.length,
       from: {
-        kind: newest.author.kind === "human" ? "person" : newest.author.kind,
-        id: newest.author.id,
-        name: newest.author.name,
+        kind: shown.author.kind === "human" ? "person" : shown.author.kind,
+        id: shown.author.id,
+        name: shown.author.name,
       },
-      excerpt: newest.excerpt,
+      excerpt: shown.excerpt,
+      ...(asked || shown === oldest
+        ? {}
+        : { excerptMessageId: shown.messageId }),
+      ...(asked ? { question: asked.question } : {}),
     }
   })
 }
@@ -196,6 +210,41 @@ async function commentRequests(
       },
     ]
   })
+}
+
+/** Past requests use today's access and Doc names, just like open requests. */
+export async function listInboxHistory(
+  identity: TokenIdentity,
+  spaceId?: string
+): Promise<PendingResult> {
+  if (!isPerson(identity)) return { items: [], total: 0 }
+  const reader = (await resolveParticipant(identity)).participant
+  const active = new Set(
+    (await listSpaces())
+      .filter(space => spaceId ? space.id === spaceId : !getSpaceArchiveInfo(space))
+      .map(space => space.id)
+  )
+  const documents = new Map<string, ReturnType<typeof readDocumentIdentities>>()
+  const items: PendingItem[] = []
+  for (const { closed, documentId } of await historyFor(reader.id)) {
+    const id = closed.spaceId
+    if (id ? !active.has(id) || !canAccessSpace(id, "read", identity)
+      : spaceId || !canAccessWorktableThreads("read", identity)) continue
+    if (closed.kind === "threadRequest") {
+      if (hasScope(identity.scopes, "threads:read")) items.push(closed)
+      continue
+    }
+    if (!hasScope(identity.scopes, "annotations:read")) continue
+    if (!documentId) {
+      items.push(closed)
+      continue
+    }
+    const space = closed.spaceId
+    if (!documents.has(space)) documents.set(space, readDocumentIdentities(space))
+    const doc = (await documents.get(space)!)?.identities.current.get(documentId)
+    if (doc) items.push({ ...closed, docPath: doc.path, docTitle: doc.title })
+  }
+  return { items, total: items.length }
 }
 
 /** What marking an item done did, or why it could not be done. */
@@ -276,6 +325,7 @@ function failedDeliveries(failures: ViewerDeliveryFailure[]): PendingItem[] {
       failure.location.kind === "space" ? failure.location.spaceId : null,
     threadId: failure.threadId,
     threadTitle: failure.threadTitle,
+    messageId: failure.activity.messageId,
     agentName: failure.recipientName ?? "the agent",
     ...(failure.activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"
       ? { unconfirmed: true as const }

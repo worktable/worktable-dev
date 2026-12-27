@@ -1,6 +1,6 @@
 import type { Annotation, AnnotationAuthor, AnnotationCategory, AnnotationStatus, AnnotationTarget } from "@worktable/types";
 import { getUserProfile } from "./profile.ts";
-import { fetchJSON } from "./http.ts";
+import { fetchJSON, lastingBody } from "./http.ts";
 
 export interface AnnotationListParams {
   docPath?: string;
@@ -62,11 +62,19 @@ export async function createAnnotation(spaceId: string, input: {
 }
 
 export async function replyAnnotation(spaceId: string, annotationId: string, body: string) {
-  const author = await canonicalUserAuthor();
-  return fetchJSON<{ ok: true; replyId: string; annotation: Annotation }>(
-    `/api/spaces/${spaceId}/annotations/${annotationId}/replies`,
-    { method: "POST", body: JSON.stringify({ body, author }) }
-  );
+  return prepareReply(spaceId, annotationId, body)();
+}
+
+/** A reply that can go at once when it is time, even as the page closes. */
+export function prepareReply(spaceId: string, annotationId: string, body: string, idempotencyKey?: string) {
+  const author = canonicalUserAuthor();
+  // Its failure is told by sending.
+  author.catch(() => {});
+  return async () =>
+    fetchJSON<{ ok: true; replyId: string; annotation: Annotation }>(
+      `/api/spaces/${spaceId}/annotations/${annotationId}/replies`,
+      { method: "POST", ...lastingBody({ body, author: await author, ...(idempotencyKey ? { idempotencyKey } : {}) }) }
+    );
 }
 
 /** Adds or takes away the caller's emoji on a comment, or on one of its replies by messageId. */

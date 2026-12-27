@@ -1491,7 +1491,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_threads_post: (tool) => ({
     ...tool,
     description:
-      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays.",
+      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       title: (tool.inputSchema.shape.title as z.ZodType).describe(
@@ -1506,15 +1506,35 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_threads_update: (tool) => ({
     ...tool,
     description:
-      "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Rename only when asked to change a title; to name a thread you answer, pass title with your reply. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
+      "Rename a thread, assign who replies to one of its messages with assignResponse, react to a message with messageId and emoji, or take back a question you asked with withdraw. Rename only when asked to change a title; to name a thread you answer, pass title with your reply. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       messageId: z.string().optional().describe("With emoji: the message to react to."),
       emoji: REACTION_EMOJI.optional(),
       remove: REACTION_REMOVE.optional(),
+      withdraw: z
+        .string()
+        .optional()
+        .describe(
+          "The message you asked with worktable_ask that no longer needs an answer."
+        ),
     }),
-    runs: [...tool.runs, ["worktable_threads_write", "react"]],
+    runs: [
+      ...tool.runs,
+      ["worktable_threads_write", "react"],
+      ["worktable_threads_write", "withdraw"],
+    ],
     route: (args) => {
+      if (args.withdraw !== undefined) {
+        const { withdraw, location, threadId, ...rest } = args
+        if (Object.keys(rest).length)
+          throw new ToolArgumentError("Withdraw a question in a call of its own.")
+        return step("worktable_threads_write", "withdraw", {
+          location,
+          threadId,
+          messageId: withdraw,
+        })
+      }
       if (args.emoji === undefined) {
         if (args.messageId !== undefined || args.remove !== undefined)
           throw new ToolArgumentError("messageId and remove go with emoji.")
@@ -1630,7 +1650,21 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
 }
 
 /** Tools listed only on the preview surface, after the released ones. */
-const PREVIEW_TOOLS: CatalogTool[] = []
+const PREVIEW_TOOLS: CatalogTool[] = [
+  {
+    name: "worktable_ask",
+    title: "Ask a person",
+    description:
+      "Ask a person something. It goes in their Inbox and in the thread. Use it whenever your reply would ask them something, when you can't go on well without their answer, and when you made something they asked to check or should check before it is used (kind review). Not for progress, finished work nobody has to check, or anything you can reasonably decide yourself. If the person is talking with you in this conversation, ask them here instead. A question written in an ordinary message can be missed. They may read it hours later on a phone without opening the thread, so each question has to make sense on its own. Afterwards finish whatever doesn't depend on the answer, then stop: the answer comes to you as a message.",
+    annotations: writes({ openWorldHint: true }),
+    inputSchema: flatInput(
+      ["to", "questions", "idempotencyKey"],
+      [fieldsOf("worktable_threads_write", "ask")]
+    ),
+    runs: [["worktable_threads_write", "ask"]],
+    route: (args) => step("worktable_threads_write", "ask", args),
+  },
+]
 
 /** The tools a surface lists, in order. */
 export function catalogTools(surface: McpSurface): readonly CatalogTool[] {

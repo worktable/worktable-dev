@@ -68,8 +68,10 @@ Space's archived documents when you choose **Show Archived** in its menu.
   docs from that sitting. Beside it are the docs you pinned to Home and
   **Archiving**, which counts the temporary docs leaving on each of the next
   seven days; open a day to **Keep** one. **Spaces** shows your busiest
-  Spaces with their last two weeks. **Pending** appears only when something
-  waits on you. Space Home does the same for one Space, with its folders.
+  Spaces with their last two weeks. **Inbox** shows the first three things waiting on you.
+  Space Home does the same for one Space, with its folders.
+- **Inbox** in the sidebar lists everything waiting on you. Open **History**
+  there to find thread and comment requests from the last 30 days.
 - **Activity** lists what people and agents did, newest first. Filter by Space,
   by you, or by agent.
 - **Threads** lists conversations across Worktable; each Space has its own.

@@ -332,8 +332,10 @@ describe("workspace activity", () => {
         threadId: asked.threadId,
         // It opens at the oldest message still waiting, and shows the newest.
         messageId: asked.messageId,
+        count: 2,
         from: { kind: "agent", name: "Codex" },
         excerpt: "And should it go out today?",
+        excerptMessageId: askedAgain.messageId,
       },
     ])
     expect(pending.total).toBe(1)
@@ -347,6 +349,13 @@ describe("workspace activity", () => {
     }
     const answered = await postThreadMessage(owner, answer)
     expect((await request<PendingResult>("/api/pending")).items).toEqual([])
+    const history = await request<PendingResult>("/api/pending/history")
+    expect(history.items).toMatchObject([
+      { threadId: asked.threadId, messageId: askedAgain.messageId, outcome: "answered" },
+    ])
+    expect((await request<PendingResult>("/api/pending/history?spaceId=other")).total).toBe(0)
+    setSystemTime(new Date(Date.now() + 31 * 86_400_000))
+    expect((await request<PendingResult>("/api/pending/history")).total).toBe(0)
     const stored = await readThread(location, asked.threadId)
     const request_ = (messageId: string) =>
       stored.messages.find((message) => message.id === messageId)
@@ -424,6 +433,12 @@ describe("workspace activity", () => {
     expect(
       (await request<PendingResult>("/api/pending?spaceId=company")).items
     ).toEqual([])
+    expect((await request<PendingResult>("/api/pending/history")).total).toBe(0)
+    const history = await request<PendingResult>("/api/pending/history?spaceId=company")
+    expect(history.items.map(item => item.kind).sort()).toEqual(["commentRequest", "threadRequest"])
+    expect(history.items.every(item => "outcome" in item && item.outcome === "closed")).toBe(true)
+    const agentHistory = await app(codex).fetch(new Request("http://localhost/api/pending/history?spaceId=company"))
+    expect(await agentHistory.json()).toEqual({ items: [], total: 0 })
     // Whoever asked sees it was let go: nothing answered it.
     const stored = await readThread(location, asked.threadId)
     expect(stored.messages[0]?.responseRequest?.status).toBe("withdrawn")

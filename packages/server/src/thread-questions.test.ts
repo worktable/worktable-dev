@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, expect, it } from "bun:test"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import {
+  DEFAULT_AGENT_TOKEN_SCOPES,
+  type PendingResult,
+  type ThreadMessage,
+  type ThreadReadResult,
+} from "@worktable/types"
+import { Hono } from "hono"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { setAppDirOverride } from "./app-storage.ts"
+import { ownerIdentity } from "./auth.ts"
+import { createWorktableMcpServer } from "./mcp/server.ts"
+import { resolveParticipant } from "./participant-store.ts"
+import { pendingRouter } from "./routes/activity.ts"
+import { threadsRouter } from "./routes/threads.ts"
+import type { RequestPrincipal } from "./token-store.ts"
+import {
+  ensureWorkspaceManifest,
+  setWorkspaceRootOverride,
+} from "./workspace.ts"
+
+const atlas: RequestPrincipal = {
+  id: "local-token:atlas",
+  type: "agent",
+  displayName: "Atlas",
+  authorizedBy: "local:owner",
+}
+const preview = process.env.WORKTABLE_MCP_PREVIEW
+let root = ""
+let appDir = ""
+let client: Client
+let person = ""
+
+beforeEach(async () => {
+  process.env.WORKTABLE_MCP_PREVIEW = "1"
+  root = await mkdtemp(join(tmpdir(), "worktable-questions-"))
+  appDir = await mkdtemp(join(tmpdir(), "worktable-questions-app-"))
+  setWorkspaceRootOverride(root)
+  setAppDirOverride(appDir)
+  await ensureWorkspaceManifest()
+  person = (await resolveParticipant(ownerIdentity())).participant.id
+  const server = createWorktableMcpServer({
+    version: "test",
+    scopes: [...DEFAULT_AGENT_TOKEN_SCOPES],
+    principal: atlas,
+    surface: "preview",
+  })
+  client = new Client({ name: "questions-test", version: "1" })
+  const [near, far] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(far), client.connect(near)])
+})
+
+afterEach(async () => {
+  await client.close()
+  if (preview === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+  else process.env.WORKTABLE_MCP_PREVIEW = preview
+  setWorkspaceRootOverride(null)
+  setAppDirOverride(null)
+  await Promise.all(
+    [root, appDir].map((dir) => rm(dir, { recursive: true, force: true }))
+  )
+})
+
+async function agent(name: string, args: Record<string, unknown>) {
+  const result = await client.callTool({ name, arguments: args })
+  if (result.isError) throw new Error(JSON.stringify(result.content))
+  return result.structuredContent as { threadId: string; messageId: string }
+}
+
+const app = new Hono()
+app.use("*", async (c, next) => {
+  c.set("identity", ownerIdentity())
+  return next()
+})
+app.route("/api/pending", pendingRouter)
+app.route("/api/threads", threadsRouter)
+
+async function http<T>(path: string, body?: unknown) {
+  const response = await app.request(path, {
+    ...(body
+      ? {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json" },
+        }
+      : {}),
+  })
+  return { status: response.status, body: (await response.json()) as T }
+}
+
+const waiting = async () =>
+  (await http<PendingResult>("/api/pending")).body.items
+
+let key = 0
+const ask = (question: string, threadId?: string) =>
+  agent("worktable_ask", {
+    to: person,
+    ...(threadId ? { threadId } : {}),
+    questions: [
+      {
+        kind: "question",
+        question,
+        context: "The kiln is booked until Friday.",
+        choices: [
+          { label: "Wait", note: "Ships Monday." },
+          { label: "Go Now" },
+        ],
+        recommended: "wait",
+      },
+    ],
+    idempotencyKey: `ask-${++key}`,
+  })
+const answer = (
+  { threadId, messageId }: { threadId: string; messageId: string },
+  answers: unknown[],
+  idempotencyKey = `answer-${++key}`
+) =>
+  http<{ message: ThreadMessage }>(
+    `/api/threads/${threadId}/messages/${messageId}/answer`,
+    { answers, idempotencyKey }
+  )
+
+it("takes a tapped choice for that question only, and words for all that waits", async () => {
+  const first = await ask("Hold the batch?")
+  const second = await ask("Tell the shop?", first.threadId)
+  const third = await ask("Order more clay?", first.threadId)
+  expect(await waiting()).toMatchObject([
+    {
+      messageId: first.messageId,
+      count: 3,
+      question: {
+        questions: [{ question: "Hold the batch?", recommended: 0 }],
+      },
+    },
+  ])
+
+  const tapped = await answer(first, [{ choice: 0 }], "tap")
+  expect(tapped.status).toBe(200)
+  // It reaches the agent as an ordinary reply assigned to it.
+  expect(tapped.body.message).toMatchObject({
+    body: "> Hold the batch?\n\nWait",
+    inReplyTo: first.messageId,
+    responseRequest: { status: "open" },
+  })
+  expect(await waiting()).toMatchObject([
+    { messageId: second.messageId, count: 2 },
+  ])
+
+  // The same tap sent again is the same answer; another device's is too late.
+  const again = await answer(first, [{ choice: 0 }], "tap")
+  expect(again.body.message.id).toBe(tapped.body.message.id)
+  expect((await answer(first, [{ choice: 1 }])).status).toBe(409)
+  expect((await answer(second, [{ choice: 7 }])).status).toBe(403)
+
+  await answer(second, [{ text: "Hold off on all of it." }])
+  expect(await waiting()).toEqual([])
+  expect((await answer(third, [{ choice: 0 }])).status).toBe(409)
+
+  const thread = await http<ThreadReadResult>(`/api/threads/${first.threadId}`)
+  expect(JSON.stringify(thread.body)).toContain('"answers":[{"choice":0}]')
+})
+
+it("keeps what an agent only says out of the Inbox, and a question it takes back", async () => {
+  const said = await agent("worktable_threads_post", {
+    to: person,
+    title: "Kiln",
+    body: "Finished. What do you think?",
+    idempotencyKey: "said",
+  })
+  expect(await waiting()).toEqual([])
+  const asked = await ask("Hold the batch?", said.threadId)
+  expect(await waiting()).toHaveLength(1)
+  await agent("worktable_threads_update", {
+    location: { kind: "worktable" },
+    threadId: asked.threadId,
+    withdraw: asked.messageId,
+  })
+  expect(await waiting()).toEqual([])
+  expect((await answer(asked, [{ choice: 0 }])).status).toBe(409)
+})

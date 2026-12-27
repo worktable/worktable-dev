@@ -1,6 +1,7 @@
 import type {
   AgentPlatformId,
   ParticipantRef,
+  ThreadAnswer,
   ThreadLocation,
   ThreadMessage,
   ThreadPostResponse,
@@ -9,7 +10,7 @@ import type {
   ThreadRenameResult,
   ThreadWaitResult,
 } from "@worktable/types"
-import { fetchJSON, type ReadOptions } from "./http"
+import { fetchJSON, lastingBody, type ReadOptions } from "./http"
 import { withThreadBlocks } from "./thread-blocks"
 
 export type ThreadListScope = { kind: "all" } | ThreadLocation
@@ -143,6 +144,8 @@ export function postThreadReply(
     privateToAgent?: true
     attachmentIds?: string[]
     idempotencyKey: string
+    /** A participant to ask, where the reply names no identity. */
+    to?: string
     notifyIdentityIds?: string[]
     responseIdentityId?: string | null
     inReplyTo?: string
@@ -154,10 +157,20 @@ export function postThreadReply(
 ): Promise<ThreadPostResponse> {
   return fetchJSON(
     `${threadBase(location)}/${encodeURIComponent(threadId)}/messages`,
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    }
+    { method: "POST", ...lastingBody(input) }
+  )
+}
+
+/** Sent on even as the page goes, so a tap just before leaving still counts. */
+export function answerThreadQuestions(
+  location: ThreadLocation,
+  threadId: string,
+  messageId: string,
+  input: { answers: ThreadAnswer[]; idempotencyKey: string }
+): Promise<ThreadPostResponse> {
+  return fetchJSON(
+    `${threadBase(location)}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/answer`,
+    { method: "POST", ...lastingBody(input) }
   )
 }
 

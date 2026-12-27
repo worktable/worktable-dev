@@ -126,6 +126,9 @@ import { useThreadRename } from "@/lib/thread-naming"
 import { RenameDialog } from "@/components/docs/rename-dialog"
 import { NewThreadPanel } from "./new-thread-panel"
 import { Composer } from "@/components/composer"
+import { answerPlaceholder } from "@/lib/questions"
+import { DockedQuestion } from "./docked-question"
+import { useDockedQuestion } from "./use-docked-question"
 import { TipCard } from "@/components/help/help"
 import { ParticipantRow } from "@/components/participant-select"
 import { ThreadList, type ThreadLink } from "./thread-list"
@@ -458,6 +461,10 @@ function ThreadDetail({
     activeDraft.recipientId ?? ""
   )
   const thread = threadQuery.data?.thread
+  const { questions: docked, messages: shownMessages } = useDockedQuestion(
+    selectedLocation,
+    threadQuery.data
+  )
   const viewerMemberId = threadQuery.data?.viewerMemberId
   // The chat look (preview): mentions decide who's asked, and the thread
   // shows who read, who's working and what failed.
@@ -749,8 +756,28 @@ function ThreadDetail({
     setChangeRecipient(false)
     requestAnimationFrame(() => composerRef.current?.focus())
   }
+  // Words alone answer the question above the box. A message that carries
+  // more is an ordinary reply, which answers everything that waits.
+  const answersInWords =
+    docked !== undefined &&
+    !guest &&
+    !isPrivate &&
+    !replyTo &&
+    !activeDraft.uploads?.length &&
+    !activeDraft.comments?.length &&
+    !draftMentionIdentityIds.length &&
+    draft.trim().length <= 10_000
+  const takeDraft = () => {
+    const text = draft
+    setDraft("")
+    return () => setDraft(text)
+  }
   const submit = async () => {
     const body = outgoing
+    if (docked && answersInWords) {
+      if (draft.trim()) docked.answer({ text: draft.trim() }, takeDraft())
+      return
+    }
     if (
       !body ||
       tools.busy ||
@@ -1189,9 +1216,13 @@ function ThreadDetail({
             threadId={threadId}
             key={`${threadLocationKey(selectedLocation)}:${threadId}`}
             location={selectedLocation}
-            {...(openAt && !openAt.startsWith("guest_") ? { openAt } : {})}
+            {...(openAt &&
+            !openAt.startsWith("guest_") &&
+            openAt !== docked?.messageId
+              ? { openAt }
+              : {})}
             {...(openKey ? { openKey } : {})}
-            messages={threadQuery.data.thread.messages}
+            messages={shownMessages}
             members={threadQuery.data.thread.members}
             identities={threadQuery.data.thread.identities}
             targetIdentities={targetIdentities}
@@ -1384,6 +1415,13 @@ function ThreadDetail({
               confirmLabel="Move draft"
               onConfirm={resetAudience}
             />
+            {docked && !guest && !isPrivate && (
+              <DockedQuestion
+                questions={docked}
+                note={answersInWords ? draft : ""}
+                onChosen={takeDraft}
+              />
+            )}
             <Composer
               tools={tools}
               ref={composerRef}
@@ -1422,7 +1460,12 @@ function ThreadDetail({
                       ? " and " + directAgent.name
                       : "") +
                     "…"
-                  : threadPlaceholder(threadMembers.length, directAgent?.name)
+                  : docked && !isPrivate
+                    ? answerPlaceholder(docked)
+                    : threadPlaceholder(
+                        threadMembers.length,
+                        directAgent?.name
+                      )
               }
               sendLabel={
                 isPrivate

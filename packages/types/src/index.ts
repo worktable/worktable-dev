@@ -29,6 +29,7 @@ export * from "./documents";
 export * from "./document-storage-v2";
 export * from "./version-ids";
 export * from "./threads";
+export * from "./thread-questions";
 export * from "./thread-updates";
 export * from "./thread-chat";
 export * from "./agent-connections";

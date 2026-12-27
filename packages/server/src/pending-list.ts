@@ -16,6 +16,7 @@
 // and the Delivered and Read marks are kept in a small private file in the
 // app directory, never in the workspace.
 
+import { InboxHistory, commentHistory, threadHistory, type ClosedRequest } from "./inbox-history.ts"
 import { existsSync } from "node:fs"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -27,6 +28,7 @@ import type {
   SpaceFile,
   ThreadLifetimeChoice,
   ThreadLocation,
+  ThreadQuestionSet,
 } from "@worktable/types"
 import { isThreadArchived, threadLocationKey } from "@worktable/types"
 import { getAppDir } from "./app-storage.ts"
@@ -102,6 +104,7 @@ export interface PendingThreadRequestSource {
    * connected app signed in as them: it may be quoted unasked.
    */
   personWords?: boolean
+  question?: ThreadQuestionSet
 }
 
 /**
@@ -231,6 +234,7 @@ interface ListState {
   root: string
   /** Whether replies told their authors when the list was built. */
   replies: boolean
+  history: InboxHistory
   entries: Map<string, PendingEntry>
   /** Item IDs by the source group that produced them. */
   groups: Map<string, Set<string>>
@@ -376,9 +380,16 @@ function close(
 function replaceGroup(
   current: ListState,
   group: string,
-  items: readonly Derived[],
+  indexed: readonly (Derived | ClosedRequest)[],
   reasonFor: (itemId: string) => PendingCloseReason
 ): void {
+  const past: ClosedRequest[] = []
+  let items: Derived[] = []
+  for (const item of indexed) {
+    if ("closed" in item) past.push(item)
+    else items.push(item)
+  }
+  current.history.replace(group, past)
   // A reply its recipient has seen stays in its source but waits no more.
   const settled = current.marks.settled
   if (settled) {
@@ -422,12 +433,12 @@ function reopen(current: ListState, derived: Derived): void {
 function replaceGroups(
   current: ListState,
   prefix: string,
-  groups: ReadonlyMap<string, readonly Derived[]>,
+  groups: ReadonlyMap<string, readonly (Derived | ClosedRequest)[]>,
   reasonFor: (group: string, itemId: string) => PendingCloseReason,
   /** Groups a newer write owns, which this replacement leaves alone. */
   keep: (group: string) => boolean = () => false
 ): void {
-  for (const group of [...current.groups.keys()]) {
+  for (const group of new Set([...current.groups.keys(), ...current.history.keys()])) {
     if (group.startsWith(prefix) && !groups.has(group) && !keep(group)) {
       replaceGroup(current, group, [], (itemId) => reasonFor(group, itemId))
     }
@@ -471,6 +482,7 @@ const commentChangedAt = new Map<string, number>()
 export interface IndexedComment {
   id: string
   status: AnnotationStatus
+  resolution?: { resolvedAt: string }
   author: AnnotationAuthor
   body: string
   requests?: AnnotationRequest[]
@@ -621,6 +633,7 @@ export function noteCommentChanged(
       commentGroup(spaceId, annotation.id),
       [
         ...commentItems(spaceId, annotation, place),
+        ...commentHistory(spaceId, annotation, place),
         ...commentReplyItems(spaceId, annotation, place),
       ],
       commentCloseReason(annotation)
@@ -703,10 +716,11 @@ async function rebuildSpaceComments(
   const { openCommentsWithRequests } = await import("./annotation-store.ts")
   const started = commentChanges
   const comments = await openCommentsWithRequests(spaceId)
-  const groups = new Map<string, Derived[]>()
+  const groups = new Map<string, (Derived | ClosedRequest)[]>()
   for (const { annotation, place } of comments) {
     groups.set(commentGroup(spaceId, annotation.id), [
       ...commentItems(spaceId, annotation, place),
+      ...commentHistory(spaceId, annotation, place),
       ...commentReplyItems(spaceId, annotation, place),
     ])
   }
@@ -734,7 +748,7 @@ function threadGroup(location: ThreadLocation, threadId: string): string {
 
 function threadItems(digest: ThreadDigest): Derived[] {
   const thread = digest.summary
-  return digest.requests.flatMap(({ openMessage: message, responseRequest, personWords }) => {
+  return digest.requests.flatMap(({ openMessage: message, responseRequest, personWords, question }) => {
     if (!message || responseRequest.status !== "open") return []
     const identity = thread.identities.find(
       (candidate) => candidate.id === responseRequest.identityId
@@ -786,6 +800,7 @@ function threadItems(digest: ThreadDigest): Derived[] {
           recipientName: identity.name,
           excerpt: excerpt(message.body),
           personWords: personWords === true,
+          ...(question ? { question } : {}),
         },
       },
     ]
@@ -908,12 +923,13 @@ function applyThreadDigests(
   threads: readonly ThreadDigest[]
 ): void {
   const digests = new Map<string, ThreadDigest>()
-  const groups = new Map<string, Derived[]>()
+  const groups = new Map<string, (Derived | ClosedRequest)[]>()
   for (const digest of threads) {
     const group = threadGroup(digest.summary.location, digest.summary.id)
     digests.set(group, digest)
     groups.set(group, [
       ...threadItems(digest),
+      ...threadHistory(digest),
       ...threadReplyItems(digest),
       ...threadRoomItems(digest),
     ])
@@ -944,13 +960,14 @@ async function rescanThreadLocation(
       group,
       [
         ...threadItems(digest),
+        ...threadHistory(digest),
         ...threadReplyItems(digest),
         ...threadRoomItems(digest),
       ],
       threadCloseReason(digest)
     )
   }
-  for (const group of [...current.groups.keys()]) {
+  for (const group of new Set([...current.groups.keys(), ...current.history.keys()])) {
     if (!group.startsWith(prefix) || read.has(group)) continue
     const threadId = group.slice(prefix.length)
     const path = runWithoutTeamIdentity(() => threadPath(location, threadId))
@@ -1019,6 +1036,7 @@ export function pendingList(): Promise<void> {
   const current: ListState = {
     root,
     replies: repliesTell(),
+    history: new InboxHistory(),
     entries: new Map(),
     groups: new Map(),
     byRecipient: new Map(),
@@ -1083,6 +1101,11 @@ function stillWaiting(
   nowMs: number
 ): boolean {
   return !entry.lapsesWith || !isThreadArchived(entry.lapsesWith, nowMs)
+}
+
+export async function historyFor(participantId: string): Promise<ClosedRequest[]> {
+  await settled()
+  return state!.history.forParticipant(participantId)
 }
 
 /** Open items for one participant, newest first. */

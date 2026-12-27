@@ -1,4 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import {
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query"
 import type {
   Reaction,
   ThreadLocation,
@@ -30,19 +34,25 @@ function threadChangesLive(location: ThreadLocation): boolean {
   )
 }
 
-export function useThreadMutations(location: ThreadLocation) {
-  const queryClient = useQueryClient()
-  // The server announces every thread change; while this tab hears them, it
-  // applies them as they arrive. Otherwise read the affected queries now.
-  const refresh = (target: ThreadLocation, threadId?: string) => {
-    if (threadChangesLive(target)) return
-    for (const queryKey of [
-      ...threadListKeys(target),
-      ...(threadId ? [threadQueryKeys.detail(target, threadId)] : []),
-    ]) {
-      void queryClient.invalidateQueries({ queryKey, exact: true })
-    }
+// The server announces every thread change; while this tab hears them, it
+// applies them as they arrive. Otherwise read the affected queries now.
+function refreshThreads(
+queryClient: QueryClient,
+target: ThreadLocation,
+threadId?: string
+) {
+  if (threadChangesLive(target)) return
+  for (const queryKey of [
+    ...threadListKeys(target),
+    ...(threadId ? [threadQueryKeys.detail(target, threadId)] : []),
+  ]) {
+    void queryClient.invalidateQueries({ queryKey, exact: true })
   }
+}
+
+/** Shows a message the server took, wherever its thread is open. */
+export function useShowPosted() {
+  const queryClient = useQueryClient()
   const showPosted = async (posted: ThreadPostResponse) => {
     const queryKey = threadQueryKeys.detail(posted.location, posted.threadId)
     // A read that began before the post would land without the message.
@@ -57,8 +67,14 @@ export function useThreadMutations(location: ThreadLocation) {
     }
     // The thread's own update also carries what the post changed elsewhere,
     // such as the request it answered; without the stream, read the thread.
-    refresh(posted.location, posted.threadId)
+    refreshThreads(queryClient, posted.location, posted.threadId)
   }
+  return showPosted
+}
+
+export function useThreadMutations(location: ThreadLocation) {
+  const queryClient = useQueryClient()
+  const showPosted = useShowPosted()
 
   return {
     assignMessage: useMutation({
@@ -86,7 +102,8 @@ export function useThreadMutations(location: ThreadLocation) {
           exact: true,
         })
       },
-      onSuccess: (_result, input) => refresh(location, input.threadId),
+      onSuccess: (_result, input) =>
+        refreshThreads(queryClient, location, input.threadId),
     }),
     react: useMutation({
       mutationFn: (input: {

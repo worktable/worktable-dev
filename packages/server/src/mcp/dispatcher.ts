@@ -13,6 +13,7 @@ import {
   commentRecipients,
 } from "../comment-recipients.ts"
 import { markOpened, readPending } from "../pending-read.ts"
+import { askInThread, withdrawQuestion } from "../thread-questions.ts"
 import { passageAuthorForTarget } from "../passage-author.ts"
 import { waitForPending } from "../pending-wait.ts"
 import type { TurnKinds } from "../session-turns.ts"
@@ -330,6 +331,8 @@ import {
   UpdateAnnotationInput,
   ReactAnnotationInput,
   ReactThreadMessageInput,
+  AskInThreadInput,
+  WithdrawQuestionInput,
   ResolveAnnotationInput,
   GetAnnotationContextInput,
   ListThreadsInput,
@@ -1576,6 +1579,19 @@ async function _dispatchOperationInner(
     case "threads.react": {
       if (context.surface !== "preview") throw new Error(NOT_RELEASED)
       return await reactToMessage(identity, ReactThreadMessageInput.parse(args))
+    }
+    case "threads.ask": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      const { location, spaceId, ...parsed } = AskInThreadInput.parse(args)
+      return await askInThread(identity, {
+        ...parsed,
+        location: threadLocationInput(location, spaceId),
+        checkTurnRead: hasScope(identity.scopes, "threads:read"),
+      })
+    }
+    case "threads.withdraw": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      return await withdrawQuestion(identity, WithdrawQuestionInput.parse(args))
     }
     case "threads.assign_response": {
       const parsed = AssignResponseRequestInput.parse(args)

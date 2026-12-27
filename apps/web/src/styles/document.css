@@ -16,40 +16,6 @@ html[data-worktable-embed]
   display: none;
 }
 
-/* It names the page too. */
-html[data-worktable-embed] [data-page-title] {
-  display: none;
-}
-
-html[data-worktable-embed] [data-page-header] {
-  @apply flex flex-row-reverse items-center justify-between gap-3;
-}
-
-html[data-worktable-embed] [data-page-header] > p {
-  margin: 0;
-}
-
-/* Its Back arrow is the way back. */
-html[data-worktable-embed] [data-page-back] {
-  display: none;
-}
-
-/* Its bar has the page's menu, and its screen is the page's card. */
-html[data-worktable-embed] [data-page-toolbar] {
-  display: none;
-}
-
-html[data-worktable-embed] [data-page-inset] {
-  padding: 0;
-}
-
-html[data-worktable-embed] [data-page-card] {
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-
 /* The frame owns the gap above the first block. */
 .worktable-document-content
   .bn-editor
@@ -105,10 +71,4 @@ html[data-worktable-embed] [data-page-card] {
   background-color: color-mix(in oklch, var(--accent-bronze) 7%, transparent);
   box-shadow: inset 0 0 0 1px
     color-mix(in oklch, var(--accent-bronze) 45%, transparent);
-}
-
-/* A dialog dims the page as the app's own sheets do, bar and all. */
-html[data-worktable-embed] .dialog-backdrop {
-  background-color: var(--navigation-backdrop);
-  backdrop-filter: none !important;
 }

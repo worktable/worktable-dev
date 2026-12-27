@@ -47,10 +47,10 @@ import { cn } from "@worktable/ui/lib/utils"
 import { ParticipantRow } from "@/components/participant-select"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
+import { threadMentionSegments } from "@worktable/types"
 import {
   insertThreadMention,
   retainedThreadMentionIds,
-  threadMentionSegments,
   threadMentionQuery,
   type ThreadMentionQuery,
   type ThreadMentionTarget,

@@ -76,6 +76,7 @@ import { useWorkspace } from "@/lib/queries"
 import { bootFactsJson } from "@/lib/boot-facts"
 import { BOOT_FACTS_ID } from "@worktable/ui/lib/page-json"
 import { themeBootstrapScript } from "@/lib/theme"
+import { embeddedBootstrapScript, isEmbedded } from "@/lib/embedded"
 import { ThemeProvider, useTheme } from "@/components/theme-provider"
 import {
   usePageLifecyclePersistence,
@@ -102,6 +103,8 @@ const DesktopHosts = lazy(() =>
     default: module.DesktopHosts,
   }))
 )
+// Inside the mobile app, one page at a time in place of the shell below.
+const embeddedApp = isEmbedded ? import("@/embedded") : null
 const Onboarding = lazy(() =>
   import("@/components/onboarding/onboarding").then((module) => ({
     default: module.Onboarding,
@@ -186,6 +189,7 @@ const productFontCss =
 // out the whole page again on each navigation.
 const shellHtml = {
   facts: { __html: bootFactsJson },
+  embedded: { __html: embeddedBootstrapScript },
   theme: { __html: themeBootstrapScript },
   font: { __html: productFontCss },
   openingLayout: { __html: documentOpeningLayoutScript },
@@ -206,6 +210,7 @@ function RootShell({ children }: { children: ReactNode }) {
         />
         <DocumentOpeningData />
         <HeadContent />
+        <script dangerouslySetInnerHTML={shellHtml.embedded} />
         <script dangerouslySetInnerHTML={shellHtml.theme} />
         <style
           id={PRODUCT_FONT_STYLE_ID}
@@ -410,10 +415,18 @@ function RootLayoutWithProviders() {
   const router = useRouter()
   const queryClient = router.options.context.queryClient
   const [hydrated, setHydrated] = useState(false)
+  const [Embedded, setEmbedded] = useState<ComponentType>()
+  const [failure, setFailure] = useState<unknown>()
 
   useEffect(() => {
-    setHydrated(true)
-  }, [])
+    if (!embeddedApp) return setHydrated(true)
+    embeddedApp.then(({ startEmbedded, EmbeddedShell }) => {
+      startEmbedded(router)
+      setEmbedded(() => EmbeddedShell)
+      setHydrated(true)
+    }, setFailure)
+  }, [router])
+  if (failure) throw failure
 
   // The static SPA shell is built at `/`, while the first browser URL may be
   // any route. Keep the hydration tree independent of route, viewport, theme,
@@ -426,7 +439,7 @@ function RootLayoutWithProviders() {
         <WorkspaceTitle />
         <ThemeProvider>
           <WorkspaceStorageGate>
-            <RootLayout />
+            <RootLayout Embedded={Embedded} />
           </WorkspaceStorageGate>
         </ThemeProvider>
       </NoAccessGate>
@@ -466,7 +479,7 @@ function PageTitle() {
   return <WorkspaceTitle page={useBreadcrumbs().at(-1)?.label} />
 }
 
-function RootLayout() {
+function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
   // The shell reads queries without subscribing: a re-render here re-renders
   // the whole sidebar in one blocking task.
   const queryClient = useQueryClient()
@@ -661,6 +674,8 @@ function RootLayout() {
       </>
     )
   }
+
+  if (Embedded) return <Embedded />
 
   return (
     <PageMetaProvider>

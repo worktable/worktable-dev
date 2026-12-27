@@ -15,8 +15,6 @@ import {
   LayoutGrid,
   Library as LibraryIcon,
   MessageCircle,
-  MessageSquareText,
-  Share2,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import {
@@ -45,14 +43,17 @@ import type { PageOverflowAction } from "@/hooks/use-page-meta"
 import type { Breadcrumb } from "@/lib/breadcrumbs"
 import { documentPathIsAtOrBelow, documentPathKey } from "@/lib/document-views"
 import { resolveIcon } from "@/lib/icons"
+import {
+  documentActions,
+  pageActions,
+  type PageAction,
+} from "@/lib/page-actions"
 import { recognitionChip } from "@/lib/recognition"
 import { newestFirst, type TreeNode } from "@/lib/tree"
 
 const rowClass =
   "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-sm text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent active:bg-accent"
 const iconClass = "size-4 shrink-0 text-muted-foreground"
-
-type PageMenuAction = PageOverflowAction & { detail?: string }
 
 /**
  * Narrow-screen header: the page title opens one sheet holding where the page
@@ -97,47 +98,13 @@ export function PageMenu() {
     action()
   }
 
-  const pageActions: PageMenuAction[] = []
   // Everything except the header's one action lives here.
-  if (
-    pageMeta?.secondaryAction &&
-    narrowHeaderAction(pageMeta) !== "secondary"
-  ) {
-    const { label, icon, onClick, disabled, pending } = pageMeta.secondaryAction
-    pageActions.push({
-      id: "secondary",
-      label,
-      icon,
-      onSelect: onClick,
-      disabled: disabled || pending,
-    })
-  }
-  const annotations = pageMeta?.annotations
-  if (annotations) {
-    pageActions.push({
-      id: "annotations",
-      label: "Comments",
-      detail: String(annotations.count),
-      icon: MessageSquareText,
-      onSelect: annotations.onToggle,
-    })
-  }
   const shareTarget = pageMeta?.shareTarget
-  if (shareTarget && shareMode) {
-    const activeLinks = shareTarget.links?.activeLinks
-    pageActions.push({
-      id: "share",
-      label: "Share",
-      detail:
-        !activeLinks
-          ? undefined
-          : activeLinks === 1
-            ? "Link active"
-            : `${activeLinks} links active`,
-      icon: Share2,
-      onSelect: () => setShareOpen(true),
-    })
-  }
+  const inHeader = narrowHeaderAction(pageMeta)
+  const menuActions = pageActions(
+    pageMeta,
+    shareMode ? () => setShareOpen(true) : undefined
+  ).filter((action) => action.id !== inHeader)
   const overflowActions = pageMeta?.overflowActions ?? []
 
   return (
@@ -191,9 +158,9 @@ export function PageMenu() {
                   />
                 </div>
               )}
-              {pageActions.length > 0 && (
+              {menuActions.length > 0 && (
                 <ActionGroup
-                  actions={pageActions}
+                  actions={menuActions}
                   select={select}
                   disabled={lifetimePending}
                 />
@@ -257,16 +224,11 @@ function DocumentActions({
   const { data: space } = useSpace(spaceId)
   const archiveLabel = useTemporaryArchiveLabel(spaceId, path)
   const organizeActions = useDocumentOrganizeActions(spaceId, path)
-  const actions = [
-    ...overflowActions,
-    // The lifetime row already offers Keep.
-    ...organizeActions
-      .filter((action) => !(archiveLabel && action.id === "keep"))
-      .map((action, index) => ({
-        ...action,
-        separatorBefore: index === 0 && overflowActions.length > 0,
-      })),
-  ]
+  const actions = documentActions(
+    overflowActions,
+    organizeActions,
+    archiveLabel !== null
+  )
   return (
     <>
       {archiveLabel && space?.space.permissions?.edit !== false && (
@@ -292,7 +254,7 @@ function ActionGroup({
   select,
   disabled = false,
 }: {
-  actions: PageMenuAction[]
+  actions: PageAction[]
   select: (action: () => void) => () => void
   disabled?: boolean
 }) {

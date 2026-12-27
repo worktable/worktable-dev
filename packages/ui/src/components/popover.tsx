@@ -4,9 +4,13 @@ import * as React from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 
 import { cn } from "@worktable/ui/lib/utils"
+import { useOverlayContainer } from "@worktable/ui/lib/overlay-container"
+import { useOverlayRoot } from "@worktable/ui/lib/overlays"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  return (
+    <PopoverPrimitive.Root data-slot="popover" {...useOverlayRoot(props)} />
+  )
 }
 
 function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
@@ -16,7 +20,7 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 function PopoverContent({
   className,
   anchor,
-  container,
+  container: own,
   align = "center",
   alignOffset = 0,
   side = "bottom",
@@ -27,11 +31,12 @@ function PopoverContent({
     PopoverPrimitive.Positioner.Props,
     "align" | "alignOffset" | "anchor" | "side" | "sideOffset"
   >) {
+  const container = useOverlayContainer(own)
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverPrimitive.Positioner
         anchor={anchor}
-        collisionBoundary={container ?? undefined}
+        collisionBoundary={container}
         align={align}
         alignOffset={alignOffset}
         side={side}

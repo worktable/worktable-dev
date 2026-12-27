@@ -2,10 +2,14 @@ import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 
 import { cn } from "@worktable/ui/lib/utils"
+import { useOverlayContainer } from "@worktable/ui/lib/overlay-container"
+import { useOverlayRoot } from "@worktable/ui/lib/overlays"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
-  return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  return (
+    <MenuPrimitive.Root data-slot="dropdown-menu" {...useOverlayRoot(props)} />
+  )
 }
 
 function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
@@ -22,12 +26,13 @@ function DropdownMenuContent({
   side = "bottom",
   sideOffset = 4,
   className,
-  container,
+  container: own,
   ...props
 }: MenuPrimitive.Popup.Props & { container?: HTMLElement | null } & Pick<
     MenuPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset"
   >) {
+  const container = useOverlayContainer(own)
   return (
     <MenuPrimitive.Portal container={container}>
       <MenuPrimitive.Positioner

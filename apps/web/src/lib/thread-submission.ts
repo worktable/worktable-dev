@@ -1,10 +1,14 @@
 import type { DraftDoc, DraftUpload, DraftComment } from "./thread-content"
-import { threadLocationKey, type ThreadLocation } from "@worktable/types"
+import {
+  threadLocationKey,
+  type ThreadLocation,
+  type ThreadSubmissionIdentity,
+} from "@worktable/types"
 
-export interface ThreadSubmissionIdentity {
-  fingerprint: string
-  idempotencyKey: string
-}
+export {
+  retainThreadSubmission,
+  type ThreadSubmissionIdentity,
+} from "@worktable/types"
 
 export interface ThreadDraftState {
   key: string
@@ -55,20 +59,4 @@ export function threadDraftKey(
   threadId: string
 ): string {
   return `${threadLocationKey(location)}:${threadId || "@new"}`
-}
-
-/**
- * Keep one request identity for an unchanged draft. A lost HTTP response can
- * then be retried without creating another durable message.
- */
-export function retainThreadSubmission(
-  current: ThreadSubmissionIdentity | undefined,
-  fingerprint: string,
-  createIdempotencyKey: () => string
-): ThreadSubmissionIdentity {
-  if (current?.fingerprint === fingerprint) return current
-  return {
-    fingerprint,
-    idempotencyKey: createIdempotencyKey(),
-  }
 }

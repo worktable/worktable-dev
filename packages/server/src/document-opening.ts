@@ -17,6 +17,13 @@ export const OPENING_DATA_MARKER =
   '<script id="worktable-opening-data" type="application/json">null</script>'
 export const OPENING_VIEW_MARKER = '<div id="worktable-opening-preview"></div>'
 
+/** Who edited the Doc loads later. Its line is kept so the text doesn't move. */
+const BYLINE_ROOM = createElement(
+  "div",
+  { className: "worktable-doc-byline" },
+  createElement("div", { style: { minHeight: "1.75rem" } })
+)
+
 // A separate read-only surface uses exactly the REST identity and scope guards.
 // Failure leaves the public shell untouched so its normal login/error flow runs.
 // Gateway admission has already run on the outer navigation request.
@@ -86,7 +93,7 @@ opening.get("/spaces/:spaceId/documents/*", async (c) => {
         format === BUILTIN_DOCUMENT_FORMATS.richText ? JSON.parse(text) : text
       if (typeof content !== "string" && !Array.isArray(content)) return null
       const html = renderToStaticMarkup(
-        createElement(DocumentReadingPreview, { content })
+        createElement(DocumentReadingPreview, { content, afterTitle: BYLINE_ROOM })
       )
       // Bound the opening response even when one block contains enormous text.
       if (Buffer.byteLength(html) > 128 * 1024) return null

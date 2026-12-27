@@ -25,7 +25,8 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
-import { failureCounts, useWorkingMembers, waitingAsks } from "./chat-state"
+import { failureCounts, waitingAsks } from "@worktable/types"
+import { useWorkingMembers } from "./chat-state"
 
 interface ThreadInfoDialogProps extends SharedFilesProps {
   onShare?: () => void

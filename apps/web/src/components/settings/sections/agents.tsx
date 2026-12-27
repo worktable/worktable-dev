@@ -67,6 +67,7 @@ import {
   TableHeader,
   TableRow,
 } from "@worktable/ui/components/table"
+import { useOverlayShown } from "@worktable/ui/lib/overlays"
 import { cn } from "@worktable/ui/lib/utils"
 import { getConnection, type ConnectionInfo } from "@/lib/system-api"
 import {
@@ -269,6 +270,13 @@ export function AgentsSection() {
     },
   })
 
+  const toList = () => {
+    settingsAgent(true)
+    setPending([])
+    setOpened(false)
+  }
+  useOverlayShown(sectionActive && isMobile && opened, toList)
+
   if (connectionQuery.isError && !connectionQuery.data) {
     return (
       <Callout variant="warning">
@@ -292,13 +300,7 @@ export function AgentsSection() {
     setSelected(key)
     setOpened(true)
   }
-  const back = isMobile
-    ? () => {
-        settingsAgent(true)
-        setPending([])
-        setOpened(false)
-      }
-    : undefined
+  const back = isMobile ? toList : undefined
   const unavailable = (agents.data?.unavailableAuthKinds?.length ?? 0) > 0
   const list = (
     <AgentList

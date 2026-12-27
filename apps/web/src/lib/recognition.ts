@@ -6,6 +6,8 @@ import type {
 } from "@worktable/types/recognition"
 import { BASE_URL } from "./http"
 
+export { participantInitials } from "@worktable/types/recognition"
+
 declare const __WORKTABLE_AGENT_LOGO_BASE__: string | undefined
 
 export function agentLogoUrl(
@@ -34,18 +36,6 @@ export function recognitionChip(color: RecognitionColor): CSSProperties {
     backgroundColor: `var(--recognition-${color}-soft)`,
     color: `var(--recognition-${color}-ink)`,
   }
-}
-
-/** Initials used by person and agent avatars without loading Thread schemas. */
-export function participantInitials(name: string): string {
-  // Each word's first letter or digit, so "Ada (Claude)" is AC, not A(.
-  const letters = name
-    .trim()
-    .split(/\s+/)
-    .flatMap((word) => word.match(/[\p{L}\p{N}]/u) ?? [])
-  return (
-    (letters[0] ?? "") + (letters.length > 1 ? (letters.at(-1) ?? "") : "")
-  ).toUpperCase()
 }
 
 /**

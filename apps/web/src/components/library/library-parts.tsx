@@ -255,10 +255,13 @@ export function LibraryColumn({
   return (
     // The same column as a Doc opened beside the panel, so nothing shifts.
     <div className="@container/page mx-auto max-w-3xl space-y-9 px-6 py-8 sm:px-8 md:px-12 lg:py-10">
-      <header className="min-w-0">
+      <header data-page-header className="min-w-0">
         <div className="flex min-w-0 items-center gap-3">
           {mark}
-          <h1 className="min-w-0 truncate font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
+          <h1
+            data-page-title
+            className="min-w-0 truncate font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]"
+          >
             {title}
           </h1>
           {action}

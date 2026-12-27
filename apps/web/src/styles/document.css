@@ -4,6 +4,18 @@
   @apply relative mx-auto w-full max-w-3xl px-6 pt-16 pb-8 sm:px-8 md:px-12;
 }
 
+/* The mobile app's bar already sets the page apart, on a narrower screen. */
+html[data-worktable-embed] .worktable-document-content {
+  @apply px-4.5 pt-5 sm:px-8 sm:pt-10;
+}
+
+/* Its bar shows that a Doc is still opening: its actions aren't there yet. */
+html[data-worktable-embed]
+  #worktable-opening-preview
+  .worktable-document-status {
+  display: none;
+}
+
 /* The frame owns the gap above the first block. */
 .worktable-document-content
   .bn-editor

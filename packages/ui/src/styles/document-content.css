@@ -279,7 +279,7 @@
 
 /* One drawn checkbox for read-only and editable checklists, so a done task
    looks the same whether or not it can be ticked here. */
-:is(.worktable-markdown .task-list-item, .bn-editor [data-content-type="checkListItem"] > div)
+:is(.worktable-markdown .task-list-item, .typeset-thread .task-list-item, .bn-editor [data-content-type="checkListItem"] > div)
   > input[type="checkbox"] {
   appearance: none;
   width: 12px;
@@ -290,7 +290,7 @@
   opacity: 1;
 }
 
-:is(.worktable-markdown .task-list-item, .bn-editor [data-content-type="checkListItem"] > div)
+:is(.worktable-markdown .task-list-item, .typeset-thread .task-list-item, .bn-editor [data-content-type="checkListItem"] > div)
   > input[type="checkbox"]:checked {
   border-color: var(--primary);
   background-color: var(--primary);

@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router"
 import { Button } from "@worktable/ui/components/button"
 import { documentRoute } from "@/lib/document-views"
 import { fileSourceUrl, type SourceFile } from "@/lib/file-embeds"
+import { leavePage } from "@/lib/leave-page"
 import { ViewerDialog, ViewerHeader } from "./viewer-dialog"
 import PdfFileView from "./pdf-file-view"
 
@@ -38,13 +39,14 @@ export default function PdfViewerDialog({
             variant="ghost"
             size="icon-sm"
             onClick={() => {
-              window.location.href =
+              leavePage(
                 "url" in pdf
                   ? pdf.url + "?download=1"
                   : fileSourceUrl(pdf.spaceId, pdf.path, opened.version, {
                       download: true,
                       ...at,
                     })
+              )
             }}
             title="Download"
             aria-label="Download"

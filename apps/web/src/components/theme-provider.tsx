@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import * as React from "react"
-import { DEFAULT_THEME, THEME_STORAGE_KEY } from "@/lib/theme"
+import { DEFAULT_THEME, THEME_STORAGE_KEY, useThemeShown } from "@/lib/theme"
 import { reportDesktopAppearance } from "@/lib/desktop-appearance"
 import { THEME_SHELL_COLORS } from "@worktable/ui/theme"
 
@@ -90,7 +90,8 @@ export function ThemeProvider({
   disableTransitionOnChange = true,
   ...props
 }: ThemeProviderProps) {
-  const [theme, setThemeState] = React.useState<Theme>(() => {
+  const shown = useThemeShown()
+  const [chosen, setThemeState] = React.useState<Theme>(() => {
     if (!isBrowser) return defaultTheme
     try {
       const storedTheme = localStorage.getItem(storageKey)
@@ -101,6 +102,7 @@ export function ThemeProvider({
 
     return defaultTheme
   })
+  const theme = shown ?? chosen
 
   const setTheme = React.useCallback(
     (nextTheme: Theme) => {
@@ -168,6 +170,7 @@ export function ThemeProvider({
   }, [theme, applyTheme])
 
   React.useEffect(() => {
+    if (shown) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) {
         return
@@ -209,7 +212,7 @@ export function ThemeProvider({
     return () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
-  }, [storageKey])
+  }, [shown, storageKey])
 
   React.useEffect(() => {
     const handleStorageChange = (event: StorageEvent) => {

@@ -741,7 +741,10 @@ export function trustedLocalIdentity() {
       return runWithTeamIdentity(identity, next)
     }
     if (publicSurfaceAuthRequired()) {
-      if (!sameOriginRequestAllowed(c.req.raw) || !(await verifyOwnerSessionCookie(c))) return unauthorized(c)
+      // What every page and the phone app read when they open, and what the
+      // phone's alerts read while it stays closed.
+      const renew = c.req.method === "GET" && /^\/api\/(workspace|threads)$/.test(c.req.path)
+      if (!sameOriginRequestAllowed(c.req.raw) || !(await verifyOwnerSessionCookie(c, { renew }))) return unauthorized(c)
       c.set("identity", ownerIdentity())
       return next()
     }

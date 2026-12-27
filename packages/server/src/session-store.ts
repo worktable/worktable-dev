@@ -276,8 +276,11 @@ function requestIsHttps(c: Context): boolean {
 // ============================================================
 
 /** Issue a fresh signed owner session cookie on the response. */
-export async function issueSessionCookie(c: Context): Promise<void> {
-  const secret = await getSessionSecret();
+export async function issueSessionCookie(
+  c: Context,
+  secret?: string
+): Promise<void> {
+  secret ??= await getSessionSecret();
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     v: PAYLOAD_VERSION,
@@ -290,7 +293,16 @@ export async function issueSessionCookie(c: Context): Promise<void> {
 }
 
 /** Verify the owner session cookie on an inbound Context. */
-export async function verifyOwnerSessionCookie(c: Context): Promise<boolean> {
+export async function verifyOwnerSessionCookie(
+  c: Context,
+  options: {
+    /**
+     * Start the week again for someone who is still using Worktable, so only a
+     * session left alone for a week has to sign in. At most once a day.
+     */
+    renew?: boolean
+  } = {}
+): Promise<boolean> {
   // Hosted tenant instances have no owner-session surface: identity arrives
   // only as gateway-issued bearers. A stale cookie (e.g. an app-data dir
   // reused from a non-hosted run) must not authenticate anything, so both
@@ -299,7 +311,15 @@ export async function verifyOwnerSessionCookie(c: Context): Promise<boolean> {
   const value = getCookie(c, SESSION_COOKIE_NAME);
   if (!value) return false;
   const secret = await getSessionSecret();
-  return verifySignedValue(secret, SESSION_COOKIE_NAME, value) !== null;
+  const payload = verifySignedValue(secret, SESSION_COOKIE_NAME, value);
+  if (!payload) return false;
+  const left = payload.exp - Math.floor(Date.now() / 1000);
+  if (options.renew && left < SESSION_MAX_AGE_SECONDS - 24 * 60 * 60) {
+    // Under the secret it was checked with: signing out everywhere meanwhile
+    // must end this session too.
+    await issueSessionCookie(c, secret);
+  }
+  return true;
 }
 
 /** Clear the owner session cookie (logout). */

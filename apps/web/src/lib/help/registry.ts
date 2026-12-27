@@ -307,7 +307,7 @@ export const TIPS = {
     version: 1,
     reason: "first-meeting",
     display: "hint",
-    text: "Click any part of this page to comment on it.",
+    text: "You can comment on any part of this page.",
     doneWhen: "html-commented",
     comesBack: 0,
     priority: 20,

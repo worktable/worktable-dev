@@ -19,6 +19,7 @@ export type BreadcrumbRole =
   | "activity"
   | "recent"
   | "library"
+  | "settings"
   | "skill"
   | "spaces"
   | "space"
@@ -129,6 +130,10 @@ export function buildBreadcrumbs({
   if (pathname === "/") return [{ kind: "text", role: "home", label: "Home" }]
   if (pathname === "/activity") {
     return [{ kind: "text", role: "activity", label: "Activity" }]
+  }
+  // Only the mobile app shows Settings as a page.
+  if (pathname === "/settings") {
+    return [{ kind: "text", role: "settings", label: "Settings" }]
   }
   if (pathname === "/recent") {
     return [{ kind: "text", role: "recent", label: "Recent" }]

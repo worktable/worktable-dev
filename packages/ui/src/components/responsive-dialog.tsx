@@ -111,6 +111,17 @@ function ResponsiveDialog({
   )
 }
 
+const PAGE = { isMobile: true, handleOnly: false, keyboardFriendly: false }
+
+/** What a dialog usually holds, as a page: laid out as a phone's drawer. */
+function ResponsiveDialogPage({ children }: { children: React.ReactNode }) {
+  return (
+    <ResponsiveDialogContext.Provider value={PAGE}>
+      {children}
+    </ResponsiveDialogContext.Provider>
+  )
+}
+
 // ── Content ──────────────────────────────────────────────────
 
 function ResponsiveDialogContent({
@@ -305,5 +316,6 @@ export {
   ResponsiveDialogBody,
   ResponsiveDialogFooter,
   ResponsiveDialogClose,
+  ResponsiveDialogPage,
   useResponsiveDialog,
 }

@@ -115,6 +115,9 @@ body[data-keyboard-open]
   border-radius: var(--doc-radius);
   overflow: hidden;
 }
+.typeset-thread .worktable-code:not(:first-child) {
+  margin-block-start: var(--typeset-flow);
+}
 .typeset-thread .worktable-code pre {
   margin: 0;
   background: transparent;

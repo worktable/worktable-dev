@@ -1,4 +1,5 @@
 import {
+  commentMarkdown,
   threadFileMarkdown,
   threadLinkLabel,
   type ThreadFile,
@@ -6,29 +7,7 @@ import {
 import { documentHref } from "./document-views"
 import type { ThreadDraftState } from "./thread-submission"
 
-export interface DraftComment {
-  key: string
-  messageId: string
-  author: string
-  quote: string
-  text: string
-}
-
-// A quote is evidence, never another request to an @name or another file link.
-// Keep the source address and words readable by plain-text agents too.
-function commentMarkdown(comment: DraftComment) {
-  const literal = (text: string) =>
-    text
-      .split(/\r?\n/)
-      .map((line) => threadLinkLabel(line).replace(/^([#>+-])/, "\\$1"))
-  const source = `> [${threadLinkLabel(comment.author)}](#${comment.messageId})`
-  return [
-    source,
-    ...literal(comment.quote).map((line) => "> " + line),
-    "",
-    ...literal(comment.text.trim()),
-  ].join("\n")
-}
+export type { DraftComment } from "@worktable/types"
 
 export interface DraftDoc {
   token: string

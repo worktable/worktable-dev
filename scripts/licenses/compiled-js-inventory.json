@@ -5371,7 +5371,7 @@
     },
     {
       "name": "@base-ui/react",
-      "version": "1.10.0",
+      "version": "1.9.0",
       "license": "MIT",
       "notices": [
         {
@@ -5383,7 +5383,7 @@
     },
     {
       "name": "@base-ui/utils",
-      "version": "0.6.0",
+      "version": "0.5.0",
       "license": "MIT",
       "notices": [
         {

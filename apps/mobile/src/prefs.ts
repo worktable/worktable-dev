@@ -5,7 +5,7 @@ import { device } from "./device"
 
 // How this person likes the app to look, kept on this phone only.
 type Prefs = {
-  threads?: "people" | "agents" | "all" | "archived"
+  threads?: "people" | "agents" | "all"
   /** Long lines of code wrap. */
   wrap?: boolean
   /** Whether what this person makes archives itself. */
@@ -18,6 +18,8 @@ const listeners = new Set<() => void>()
 let prefs: Prefs = {}
 try {
   if (file.exists) prefs = JSON.parse(file.textSync()) as Prefs
+  // Up to 0.9 the list could open on Archived.
+  if ((prefs.threads as string) === "archived") delete prefs.threads
 } catch {}
 // Before anything is drawn, and for Android's own dialogs too.
 if (prefs.look) Appearance.setColorScheme(prefs.look)

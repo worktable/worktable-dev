@@ -460,8 +460,9 @@ function repliesTell(): boolean {
 }
 
 /**
- * The first of what someone wrote. A short message is given as written, with
- * its links. A long one is cut as plain words, never halfway through a link.
+ * The first of what someone wrote. A short message is given as written, so an
+ * agent gets its links; people read it as plain words (pending.ts). A long one
+ * is cut as plain words, never halfway through a link.
  */
 function excerpt(text: string): string {
   const whole = text.replace(/\s+/g, " ").trim()

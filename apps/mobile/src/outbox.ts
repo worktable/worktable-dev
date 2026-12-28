@@ -150,6 +150,8 @@ export class Outbox {
   }
   /** Put back a message that was just taken out. */
   restore(job: Job) {
+    // What it waits for may have happened while it was out.
+    this.#asked.delete(job.key)
     this.#set([...this.#jobs, job].sort((a, b) => a.at - b.at))
     this.#pump()
   }

@@ -180,12 +180,19 @@ export function savedWorkspace<T>(origin: string): T | undefined {
   }
 }
 
+const whose = (workspace: unknown) => {
+  const known = workspace as { id?: string; person?: { id?: string } }
+  return known?.id + "/" + known?.person?.id
+}
+
 export async function remember(origin: string, workspace: unknown) {
   if (originFor(origin) !== origin) throw Error("Address unavailable")
   if (savedOrigin() !== origin) {
     if (Platform.OS === "android") await device.alerts("", "", "off")
     await connection.write(origin)
   }
+  // What someone else opened, or on another Worktable, isn't theirs to see.
+  if (whose(savedWorkspace(origin)) !== whose(workspace)) forgetRecent()
   await known.write(JSON.stringify({ origin, workspace }))
 }
 

@@ -8,8 +8,14 @@ import X from "lucide-react-native/icons/x"
 import { Composer } from "./Composer"
 import { KeyboardRoom } from "./KeyboardRoom"
 import type { Screen } from "./navigation"
-import { nextThreadDraft } from "./drafts"
-import { type Participant, usePeople, useSession, useSpaces } from "./session"
+import { nextThreadDraft, useEarlierDraft } from "./drafts"
+import {
+  base,
+  type Participant,
+  usePeople,
+  useSession,
+  useSpaces,
+} from "./session"
 import { Busy, Failure } from "./states"
 import {
   Avatar,
@@ -36,6 +42,7 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
   // Null is a thread with no one, which people use to keep their own notes.
   const [id, pick] = useState<string | null | undefined>(route.params?.to)
   const [choose, setChoose] = useState(false)
+  useEarlierDraft(base(space))
   const last = useRef<Participant>(undefined)
   const here = people.data?.participants.find((p) => p.id === id)
   if (people.data) last.current = here

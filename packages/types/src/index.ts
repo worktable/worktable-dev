@@ -36,6 +36,7 @@ export * from "./agent-connections";
 export * from "./agent-platforms";
 export * from "./activity";
 export * from "./skills";
+export * from "./library-key";
 export * from "./search-kinds";
 export * from "./teams";
 export * from "./personal-navigation";

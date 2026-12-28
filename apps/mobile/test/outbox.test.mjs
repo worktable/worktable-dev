@@ -183,6 +183,22 @@ test("a queued message waits for its reply while others go ahead, and the next o
   assert.deepEqual(asked, ["msg_question", "msg_question", "msg_later"])
 })
 
+test("a queued message taken back and put back still goes if its reply came meanwhile", async () => {
+  let answered = false
+  const { outbox, log } = harness({
+    check: async () => (answered ? "go" : "wait"),
+  })
+  outbox.add(job("later", { after: "msg_question" }))
+  await settle()
+  const taken = outbox.remove("later")
+  answered = true
+  outbox.changed("thr_a")
+  outbox.restore(taken)
+  await settle()
+  await settle()
+  assert.deepEqual(log.posted, ["later"])
+})
+
 test("a refused message stays to be changed or tried again and holds nothing else up", async () => {
   let refuse = true
   const posted = []

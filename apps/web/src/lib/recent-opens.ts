@@ -13,6 +13,12 @@ import {
 } from "./recent-list"
 import { browserTeamCacheKey } from "./team-context"
 
+export {
+  isRecentOpenRole,
+  recentOpenSpace,
+  type RecentOpen,
+} from "./recent-list"
+
 function storageKey(worktableId: string): string {
   const member = browserTeamCacheKey()
   return member

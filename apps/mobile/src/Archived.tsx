@@ -97,7 +97,12 @@ function ArchivedDocs({
     }).archived
     const node = folder ? findTreeNode(tree, folder) : undefined
     return {
-      nodes: folder ? (node?.children ?? []) : tree,
+      // A Doc can share its name with a folder. It leads what's inside.
+      nodes: !folder
+        ? tree
+        : node?.format
+          ? [{ ...node, isFolder: false }, ...node.children]
+          : (node?.children ?? []),
       title: folder ? (node?.label ?? folder) : "Archived",
     }
   }, [q.data, folder])

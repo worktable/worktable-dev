@@ -193,6 +193,30 @@ export function useKeepComment(path: string) {
     store.persist()
   }
 }
+/** Up to 0.9 each Space kept its own next thread. That one comes along. */
+export function useEarlierDraft(root: string) {
+  const cache = useQueryClient(),
+    session = useSession()
+  useEffect(() => {
+    const key = draftKey(session)
+    const old = storeFor(cache, key(root + "/new"))
+    const next = storeFor(cache, key(nextThreadDraft))
+    const stops: (() => void)[] = []
+    const stop = () => stops.forEach((end) => end())
+    const check = () => {
+      if (old.snapshot().loading || next.snapshot().loading) return
+      stop()
+      if (
+        hasContent(old.snapshot().draft) &&
+        !hasContent(next.snapshot().draft)
+      )
+        moveDraft(old, next)
+    }
+    stops.push(old.subscribe(check), next.subscribe(check))
+    check()
+    return stop
+  }, [cache, session, root])
+}
 export function useDraft(path: string, seed?: Note) {
   const cache = useQueryClient()
   const session = useSession()

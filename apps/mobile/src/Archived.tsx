@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import { FlatList } from "react-native"
+import { useIsFocused } from "@react-navigation/native"
 import Archive from "lucide-react-native/icons/archive"
 import Folder from "lucide-react-native/icons/folder"
 import type { DocumentListItem } from "../../../packages/types/src/documents"
@@ -11,7 +12,7 @@ import { nodeTime, type TreeNode } from "../../web/src/lib/tree"
 import { useDocMenu } from "./DocSheet"
 import { spaceRows, type Row } from "./model"
 import type { Screen } from "./navigation"
-import { allDocuments, usePull, useRead, useSpaces } from "./session"
+import { allDocuments, useFresh, usePull, useRead, useSpaces } from "./session"
 import { SpaceSheet } from "./SpaceSheet"
 import { Busy, Failure, listStyle, Refresh } from "./states"
 import {
@@ -86,6 +87,7 @@ function ArchivedDocs({
   const q = useRead<{ documents: DocumentListItem[] }>(
     allDocuments(space.spaceId!)
   )
+  useFresh(allDocuments(space.spaceId!), useIsFocused())
   const pull = usePull(q)
   const { menu, sheet } = useDocMenu(true)
   const { nodes, title } = useMemo(() => {

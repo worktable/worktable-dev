@@ -220,11 +220,14 @@ function WebPicture({
   name,
   menu,
   visit,
+  leads,
 }: {
   uri: string
   name: string
   menu: () => void
   visit: () => void
+  /** It is a link itself, so pressing it goes there. */
+  leads?: boolean
 }) {
   const c = useColors()
   const [full, show] = useState(false)
@@ -233,8 +236,8 @@ function WebPicture({
     <>
       <Pressable
         accessibilityLabel={name}
-        accessibilityRole={failed ? "link" : "imagebutton"}
-        onPress={failed ? visit : () => show(true)}
+        accessibilityRole={failed || leads ? "link" : "imagebutton"}
+        onPress={failed || leads ? visit : () => show(true)}
         onLongPress={menu}
         style={{ alignSelf: "flex-start" }}
       >
@@ -584,26 +587,46 @@ export const RichMessage = memo(function RichMessage({
   function line(t: Token, key: number, face: Face) {
     const children = t.children ?? []
     // Files on their own show as files. One named in a sentence stays there.
+    let shows = false
+    /** The link the next piece is part of. */
+    let leads: string | undefined
     const files = children.flatMap((node, index) => {
+      if (node.type === "link_close") leads = undefined
       const at =
         node.type === "link_open"
           ? node.attrGet("href")
           : node.type === "image"
             ? node.attrGet("src")
             : null
-      const file = at && threadFileFromHref(at)
-      if (file)
+      if (!at) return []
+      const file = threadFileFromHref(at)
+      if (file) {
+        shows = true
         return <Attachment key={index} file={file} path={path} menu={menu} />
-      return at && node.type === "image" && /^https:\/\//i.test(at) ? (
+      }
+      if (node.type === "link_open") {
+        leads = at
+        const end = children.findIndex(
+          (other, n) => n > index && other.type === "link_close"
+        )
+        const words = children.slice(index, end + 1)
+        // A picture in a link is drawn below, and leads there.
+        return words.some((word) => word.type === "image")
+          ? []
+          : text(words, index, face)
+      }
+      if (!/^https:\/\//i.test(at)) return []
+      shows = true
+      const to = leads
+      return (
         <WebPicture
           key={index}
           uri={at}
           name={node.content || "Picture"}
           menu={menu}
-          visit={() => link(at)}
+          visit={() => link(to ?? at)}
+          leads={!!to}
         />
-      ) : (
-        []
       )
     })
     let within = 0
@@ -618,7 +641,7 @@ export const RichMessage = memo(function RichMessage({
         !node.content.trim()
       )
     })
-    if (files.length && alone)
+    if (shows && alone)
       return (
         <View key={key} style={{ gap: 6 }}>
           {files}

@@ -50,7 +50,8 @@ export function Browse({
   const [menu, show] = useState<Menu>()
   const focused = useIsFocused()
   const close = () => show(undefined)
-  useFresh(homeFeed, focused && page === "Home")
+  // Spaces shows what happened in each of them too.
+  useFresh(homeFeed, focused && (page === "Home" || page === "Spaces"))
   useEffect(() => {
     if (!origin || !incoming) return
     let active = true

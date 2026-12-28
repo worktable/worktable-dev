@@ -51,6 +51,11 @@ updates:
       # directory reviews are pending.
       - dependency-name: zod
       - dependency-name: "@modelcontextprotocol/*"
+      # Base UI 1.10 regroups Field into a chunk that imports the entry
+      # back, so the production app stops at a TDZ error on load. Moves by
+      # hand with a chunking fix, measured against the bundle budgets.
+      - dependency-name: "@base-ui/react"
+        update-types: [version-update:semver-minor]
 
   - package-ecosystem: github-actions
     directory: /

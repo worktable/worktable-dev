@@ -10,7 +10,7 @@
     "test": "bun run ../../scripts/testing/run.ts required --test-path-prefix packages/ui/"
   },
   "dependencies": {
-    "@base-ui/react": "^1.10.0",
+    "@base-ui/react": "~1.9.0",
     "@fontsource-variable/public-sans": "^5.3.1",
     "@fontsource/caveat": "5.3.1",
     "@fontsource/noto-color-emoji": "5.3.4",

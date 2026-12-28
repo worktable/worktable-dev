@@ -84,7 +84,11 @@ export function SwipeTabs<Tab extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: i === index }}
             onPress={() => onChange(tab.value)}
-            style={[layout.fill, layout.target, { minHeight: 46 }]}
+            style={({ pressed }) => [
+              layout.fill,
+              layout.target,
+              { minHeight: 46, opacity: pressed ? 0.6 : 1 },
+            ]}
           >
             <View
               onLayout={(event) => {

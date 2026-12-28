@@ -1,31 +1,44 @@
+import { noteRecent, readdressRecent } from "./recent"
 import { useEffect, useRef, useState } from "react"
 import {
-  ActivityIndicator,
   BackHandler,
-  Modal,
+  Platform,
+  StatusBar,
   StyleSheet,
-  Text,
   View,
 } from "react-native"
 import { useIsFocused, useNavigation } from "@react-navigation/native"
 import { useQueryClient } from "@tanstack/react-query"
+import { setStringAsync } from "expo-clipboard"
 import { randomUUID } from "expo-crypto"
 import { Directory, File, Paths } from "expo-file-system"
 import Check from "lucide-react-native/icons/check"
 import CloudOff from "lucide-react-native/icons/cloud-off"
 import Ellipsis from "lucide-react-native/icons/ellipsis"
+import LinkIcon from "lucide-react-native/icons/link"
+import Maximize from "lucide-react-native/icons/maximize"
+import Minimize from "lucide-react-native/icons/minimize"
 import { WebView } from "react-native-webview"
-import { download } from "./device"
+import { Alert } from "./alert"
+import { device, download } from "./device"
 import { FilePreview } from "./FilePreview"
 import { useDimmedClock } from "./Notice"
 import { browser, openLink } from "./links"
-import { webMessage, within, type WebAction, type WebMessage } from "./model.ts"
-import { useDestination, type Nav } from "./navigation"
+import {
+  placeOf,
+  webMessage,
+  within,
+  type WebAction,
+  type WebMessage,
+} from "./model.ts"
+import { toSpace, useDestination, type Nav } from "./navigation"
+import { useSpaces } from "./session"
 import { openSettings, returnLink, start } from "./WebFrame"
 import {
   Action,
   Choice,
   Empty,
+  radius,
   Sheet,
   Top,
   layout as s,
@@ -77,6 +90,7 @@ export function WorktableView({
   title?: string
 }) {
   const c = useColors()
+  const spaces = useSpaces().rows
   const nav = useNavigation<Nav>()
   const navigate = useDestination(nav)
   const cache = useQueryClient()
@@ -94,6 +108,8 @@ export function WorktableView({
   const [dimmed, setDimmed] = useState(false)
   useDimmedClock(dimmed && focused)
   const [menu, setMenu] = useState(false)
+  const [full, setFull] = useState(false)
+  useFullScreen(full && focused)
   const [history, setHistory] = useState(false)
   const [error, setError] = useState(false)
   const [file, setFile] = useState<{
@@ -108,7 +124,8 @@ export function WorktableView({
     )
   const close = () => nav.goBack()
   function back() {
-    if (error || !shown) close()
+    if (full) setFull(false)
+    else if (error || !shown) close()
     else if (embedded) {
       if (overlay) tell({ type: "back" })
       else close()
@@ -125,6 +142,12 @@ export function WorktableView({
     })
     return () => sub.remove()
   }, [focused])
+  useEffect(() => {
+    if (shown || error) return
+    // Long enough for a slow connection, and then there is something to press.
+    const timer = setTimeout(() => setError(true), 20000)
+    return () => clearTimeout(timer)
+  }, [shown, error, opened])
   const mode: "light" | "dark" = c.dark ? "dark" : "light"
   const [first] = useState(mode)
   useEffect(() => {
@@ -159,6 +182,7 @@ export function WorktableView({
         break
       case "header":
         setHeader(message)
+        noteRecent(address.current, message.title, message.format)
         break
       case "overlay":
         setOverlay(message.open)
@@ -168,10 +192,17 @@ export function WorktableView({
         visit(message.path, message.title)
         break
       case "replace":
+        readdressRecent(address.current, message.path)
         address.current = message.path
         break
       case "close":
         if (nav.isFocused()) close()
+        break
+      case "print":
+        if (nav.isFocused())
+          void device
+            .print(header?.title ?? title ?? "Worktable")
+            .catch(() => Alert.alert("Couldn’t print this page"))
         break
       case "download":
         if ("data" in message) {
@@ -210,19 +241,25 @@ export function WorktableView({
   // The bar has room for a title and two actions. The menu has them all.
   const inBar = actions.filter(({ prominent }) => prominent).slice(0, 2)
   const rest = actions.filter((action) => !inBar.includes(action))
-  const inMenu = [
-    ...rest.filter(({ danger }) => !danger),
-    ...rest.filter(({ danger }) => danger),
-  ]
+  const inMenu = [...rest].sort((a, b) => rank(a) - rank(b))
+  const at = placeOf(address.current)
+  const place = at && spaces.find((row) => row.spaceId === at.space)
+  const link = !settings && !error && shown
   const run = (action: WebAction) => tell({ type: "action", id: action.id })
-  const bar = embedded || !shown || error
+  const bar = !full && (embedded || !shown || error)
   return (
     <View style={s.fill}>
       {bar && (
         <View style={{ zIndex: 1 }}>
           <Top
             title={header?.title ?? title ?? (settings ? "Settings" : "")}
-            sub={header?.status ?? header?.subtitle}
+            sub={
+              [header?.subtitle ?? place?.title, header?.status]
+                .filter(Boolean)
+                .join(" · ") || undefined
+            }
+            hint={place && "Opens " + (header?.subtitle ?? place.title)}
+            onPress={place && (() => toSpace(nav, place, at.folder))}
             back={back}
             right={
               error ? null : (
@@ -237,7 +274,7 @@ export function WorktableView({
                       onPress={() => run(action)}
                     />
                   ))}
-                  {inMenu.length > 0 && (
+                  {(inMenu.length > 0 || link) && (
                     <Action
                       compact
                       icon={Ellipsis}
@@ -347,6 +384,24 @@ export function WorktableView({
       )}
       {menu && (
         <Sheet title={header?.title ?? title} close={() => setMenu(false)}>
+          <Choice
+            icon={LinkIcon}
+            label="Copy Link"
+            onPress={() => {
+              setMenu(false)
+              void setStringAsync(origin + address.current)
+            }}
+          />
+          {header?.format === "worktable.html" && (
+            <Choice
+              icon={Maximize}
+              label="Full Screen"
+              onPress={() => {
+                setMenu(false)
+                setFull(true)
+              }}
+            />
+          )}
           {inMenu.map((action) => (
             <Choice
               key={action.id}
@@ -363,6 +418,26 @@ export function WorktableView({
           ))}
         </Sheet>
       )}
+      {full && (
+        // Clear of a cutout, and faint enough to read through.
+        <View
+          style={{
+            position: "absolute",
+            top: 8,
+            right: 8,
+            opacity: 0.7,
+            borderRadius: radius.control,
+            backgroundColor: c.card,
+          }}
+        >
+          <Action
+            compact
+            icon={Minimize}
+            label="Exit Full Screen"
+            onPress={() => setFull(false)}
+          />
+        </View>
+      )}
       {file && (
         <FilePreview
           name={file.name}
@@ -374,6 +449,42 @@ export function WorktableView({
       )}
     </View>
   )
+}
+
+// A Doc's menu runs in the same order here as where the Doc is listed.
+const order = [
+  "copy-markdown",
+  "copy-html",
+  "edit-details",
+  "move",
+  "pin-home",
+  "unpin-home",
+  "pin",
+  "unpin",
+  "keep",
+  "make-temporary",
+  // What only an open Doc has.
+  "",
+  "archive",
+  "restore",
+  "delete",
+]
+const rank = ({ id, danger }: WebAction) =>
+  order.includes(id)
+    ? order.indexOf(id)
+    : order.indexOf("") + (danger ? order.length : 0)
+
+/** Gives a page the whole screen, and the phone's bars back afterwards. */
+function useFullScreen(on: boolean) {
+  useEffect(() => {
+    if (!on) return
+    const set = (on: boolean) =>
+      Platform.OS === "android"
+        ? void device.fullScreen(on).catch(() => {})
+        : StatusBar.setHidden(on, "fade")
+    set(true)
+    return () => set(false)
+  }, [on])
 }
 
 /** The outline of a page, until the page itself can be seen. */
@@ -393,7 +504,7 @@ function Opening() {
           width: "60%",
           height: 30,
           backgroundColor: c.press,
-          borderRadius: 6,
+          borderRadius: radius.small,
           marginBottom: 24,
         }}
       />
@@ -404,7 +515,7 @@ function Opening() {
             width: `${width}%`,
             height: 14,
             backgroundColor: c.press,
-            borderRadius: 6,
+            borderRadius: radius.small,
           }}
         />
       ))}

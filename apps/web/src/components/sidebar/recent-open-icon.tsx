@@ -1,6 +1,6 @@
 import { Database, Library as LibraryIcon, MessageCircle } from "lucide-react"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
-import type { RecentOpen } from "@/lib/recent-opens"
+import type { RecentOpen } from "@/lib/recent-list"
 
 /** The icon of a page someone opened: its format, or what kind of page it is. */
 export function RecentOpenIcon({

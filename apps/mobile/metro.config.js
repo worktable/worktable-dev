@@ -38,15 +38,17 @@ generate(
     )
 )
 // Someone can pick any Lucide icon. Each is loaded when it's first drawn.
+const names = fs
+  .readdirSync(
+    path.join(path.dirname(require.resolve("lucide-react-native")), "icons")
+  )
+  .flatMap((file) => /^([a-z0-9-]+)\.js$/.exec(file)?.[1] ?? [])
+  .filter((name) => name !== "index")
+generate("icon-names.js", "module.exports=" + JSON.stringify(names))
 generate(
   "icons.js",
   "module.exports={" +
-    fs
-      .readdirSync(
-        path.join(path.dirname(require.resolve("lucide-react-native")), "icons")
-      )
-      .flatMap((file) => /^([a-z0-9-]+)\.js$/.exec(file)?.[1] ?? [])
-      .filter((name) => name !== "index")
+    names
       .map(
         (name) =>
           JSON.stringify(name.replaceAll("-", "")) +

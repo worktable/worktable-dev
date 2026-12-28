@@ -60,9 +60,8 @@ import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { searchQueryOptions, useSpaces, useWorkspace } from "@/lib/queries"
 import {
   readRecentOpens,
-  recentOpenSpace,
-  type RecentOpen,
 } from "@/lib/recent-opens"
+import { recentOpenSpace, type RecentOpen } from "@/lib/recent-list"
 import { countMessageOpening } from "@/lib/message-openings"
 import { matchPlaces } from "@/lib/search-places"
 import { openSettings } from "@/lib/settings-open"

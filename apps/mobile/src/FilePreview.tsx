@@ -22,19 +22,23 @@ import { File } from "expo-file-system"
 import { shareAsync } from "expo-sharing"
 import { useQueryClient } from "@tanstack/react-query"
 import FileText from "lucide-react-native/icons/file-text"
+import Download from "lucide-react-native/icons/download"
 import Share from "lucide-react-native/icons/share"
 import FolderPlus from "lucide-react-native/icons/folder-plus"
 import {
+  radius,
   Action,
   Empty,
   FullScreen,
+  isPhoto,
   Photo,
   Top,
   layout as s,
   useColors,
 } from "./ui"
 import { notice } from "./Notice"
-import { SpaceChoices } from "./Spaces"
+import { Failure } from "./states"
+import { SpaceChoices } from "./SpaceChoices"
 import { refreshWork, useSession, useSpaces } from "./session"
 import { device, request } from "./device"
 import { font } from "./theme"
@@ -153,7 +157,7 @@ function PdfPage({
       style={{
         width,
         height: width / shape,
-        borderRadius: 6,
+        borderRadius: radius.small,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: c.line,
         backgroundColor: "#fff",
@@ -250,6 +254,18 @@ function SaveToSpace({ path, done }: { path: string; done: () => void }) {
     </ScrollView>
   )
 }
+/** Copies a file to where the phone keeps downloads. */
+async function keepCopy(uri: string, name: string) {
+  try {
+    await device.saveFile(uri, name)
+    notice("Saved to Downloads")
+  } catch {
+    Alert.alert("Couldn’t download this file")
+  }
+}
+// An iPhone's own share sheet has this in it, and so do older Androids'.
+const downloads = Platform.OS === "android" && Number(Platform.Version) >= 29
+
 export function FilePreview({
   name,
   uri,
@@ -260,6 +276,7 @@ export function FilePreview({
 }: {
   name: string
   uri?: string
+  /** Where the server has it, for saving it to a Space. */
   path?: string
   loading?: boolean
   retry?: () => void
@@ -271,7 +288,7 @@ export function FilePreview({
     try {
       if (uri) await shareAsync(uri)
     } catch {
-      Alert.alert("Couldn’t share this file.")
+      Alert.alert("Couldn’t share this file")
     }
   }
   async function open() {
@@ -280,9 +297,49 @@ export function FilePreview({
     try {
       await device.openFile(uri)
     } catch {
-      Alert.alert("No app on this phone opens this file.")
+      Alert.alert("No app on this phone opens this file")
     }
   }
+  const actions = (tone?: string) => (
+    <View style={s.row}>
+      {uri && downloads && (
+        <Action
+          compact
+          icon={Download}
+          tone={tone}
+          label="Download"
+          onPress={() => void keepCopy(uri, name)}
+        />
+      )}
+      {path && (
+        <Action
+          compact
+          icon={FolderPlus}
+          tone={tone}
+          label="Save to Space"
+          onPress={() => setChoose(true)}
+        />
+      )}
+      {uri && (
+        <Action
+          compact
+          icon={Share}
+          tone={tone}
+          label="Share"
+          onPress={() => void share()}
+        />
+      )}
+    </View>
+  )
+  if (choose && path)
+    return (
+      <FullScreen close={() => setChoose(false)}>
+        <Top title="Save to Space" sub={name} back={() => setChoose(false)} />
+        <SaveToSpace path={path} done={() => setChoose(false)} />
+      </FullScreen>
+    )
+  if (uri && isPhoto(name))
+    return <Photo uri={uri} close={close} actions={actions("#fff")} />
   const other = (
     <View style={s.center}>
       <FileText size={28} strokeWidth={1.6} color={c.muted} />
@@ -291,40 +348,12 @@ export function FilePreview({
     </View>
   )
   return (
-    <FullScreen close={choose ? () => setChoose(false) : close}>
-      <Top
-        title={choose ? "Save to Space" : name}
-        sub={choose ? name : undefined}
-        back={choose ? () => setChoose(false) : close}
-        right={
-          choose ? null : (
-            <View style={s.row}>
-              {path && (
-                <Action
-                  compact
-                  icon={FolderPlus}
-                  label="Save to Space"
-                  onPress={() => setChoose(true)}
-                />
-              )}
-              {uri && (
-                <Action
-                  compact
-                  icon={Share}
-                  label="Share File"
-                  onPress={share}
-                />
-              )}
-            </View>
-          )
-        }
-      />
-      {choose && path ? (
-        <SaveToSpace path={path} done={close} />
-      ) : loading ? (
+    <FullScreen close={close}>
+      <Top title={name} back={close} right={actions()} />
+      {loading ? (
         <ActivityIndicator style={s.fill} />
       ) : retry ? (
-        <Action label="Try Again" onPress={retry} />
+        <Failure title="Couldn’t open this file" retry={retry} />
       ) : uri &&
         /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
           name

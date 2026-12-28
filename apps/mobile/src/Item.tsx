@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Pressable, ScrollView, Text, View } from "react-native"
 import { useQueryClient } from "@tanstack/react-query"
 import { randomUUID } from "expo-crypto"
@@ -14,7 +14,8 @@ import type { Waiting } from "./model"
 import { FadeIn } from "./motion"
 import { open, useFollow, type Screen } from "./navigation"
 import { AnswerBox, QuestionCard } from "./Question"
-import { useAnswer, useQuestions } from "./questions"
+import { useDraft } from "./drafts"
+import { useAnswer, useClosed, useQuestions } from "./questions"
 import { RichMessage } from "./RichMessage"
 import { forgetPending } from "./sending"
 import {
@@ -76,9 +77,23 @@ export function ItemScreen({ route, navigation: nav }: Screen<"Item">) {
   const [place, setPlace] = useState(0)
   const found = rows.findIndex((row) => row.id === id)
   const at = found < 0 ? Math.min(place, rows.length - 1) : found
-  const row = rows[at]
+  // Answered somewhere else while someone writes here: what they wrote about
+  // stays in front of them until they are done with it.
+  const closed = useClosed()
+  const writing = useRef(false)
+  const last = useRef<Waiting>(undefined)
+  const stays =
+    found < 0 &&
+    writing.current &&
+    last.current?.id === id &&
+    !closed.has(id) &&
+    !closed.has(last.current.messageId ?? "")
+      ? last.current
+      : undefined
+  const row = stays ?? rows[at]
+  last.current = row
   if (found >= 0 && found !== place) setPlace(found)
-  if (found < 0 && row) show(row.id)
+  if (found < 0 && row && !stays) show(row.id)
   return (
     <>
       <Top
@@ -113,6 +128,9 @@ export function ItemScreen({ route, navigation: nav }: Screen<"Item">) {
           row={row}
           nav={nav}
           undone={() => show(row.id)}
+          writing={(on) => {
+            writing.current = on
+          }}
         />
       ) : pending.data ? (
         <Empty icon={Check} title="You’re all caught up" />
@@ -125,17 +143,17 @@ export function ItemScreen({ route, navigation: nav }: Screen<"Item">) {
   )
 }
 
-/** Unsent replies, kept while the app is open: Undo and Back find them. */
-const replies = new Map<string, string>()
-
 function Opened({
   row,
   nav,
   undone,
+  writing,
 }: {
   row: Waiting
   nav: Nav
   undone: () => void
+  /** Told whether something is written here that hasn't gone. */
+  writing: (on: boolean) => void
 }) {
   const c = useColors()
   const cache = useQueryClient()
@@ -144,11 +162,11 @@ function Opened({
   const letGo = useLetGo()
   const send = useAnswer()
   // The same while others write there, as this screen is.
-  const draft = row.messageId || row.id
-  const [reply, set] = useState(() => replies.get(draft) ?? "")
+  const { draft, store } = useDraft("inbox/" + (row.messageId || row.id))
+  const reply = draft.text
   const write = (text: string) => {
-    replies.set(draft, text)
-    set(text)
+    store.change({ text })
+    store.persist()
   }
   const asked = {
     space: row.spaceId,
@@ -161,16 +179,28 @@ function Opened({
   const questions = useQuestions(
     row.question && { ...asked, set: row.question }
   )
+  const written = !!(questions ? questions.text : reply).trim()
+  useEffect(() => {
+    writing(written)
+    return () => writing(false)
+  }, [written])
   const visit = () => open(nav, fromRow(row))
   function sendReply() {
     const body = reply.trim()
+    const back = () => write(body)
+    write("")
     if (row.threadId)
-      // A reply asks an agent to go on, and asks a person nothing.
-      return send(asked, body, {
-        to: row.fromAgent ? row.actorId : undefined,
-        // What they read, whatever has come since.
-        read: row.wordsId ?? row.messageId,
-      })
+      return send(
+        asked,
+        body,
+        {
+          // A reply asks an agent to go on, and asks a person nothing.
+          to: row.fromAgent ? row.actorId : undefined,
+          // What they read, whatever has come since.
+          read: row.wordsId ?? row.messageId,
+        },
+        back
+      )
     const { person } = workspace
     const idempotencyKey = randomUUID()
     holdSend(
@@ -179,6 +209,7 @@ function Opened({
         said: "Sent to " + row.who,
         problem: "Couldn’t send your reply",
         undone,
+        back,
         send: async () => {
           await request(
             origin,
@@ -195,7 +226,6 @@ function Opened({
             },
             workspace.contentEpoch
           )
-          replies.delete(draft)
           forgetPending(cache, row.id)
           refresh(cache, "pending")
         },
@@ -282,7 +312,7 @@ function Opened({
           ) : (
             <AnswerBox
               value={reply}
-              change={write}
+              change={(text) => store.change({ text })}
               send={sendReply}
               placeholder={"Reply to " + row.who}
             />

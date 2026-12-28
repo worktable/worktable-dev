@@ -1,3 +1,4 @@
+import { Platform } from "react-native"
 import { RECOGNITION_COLORS } from "../../../packages/types/src/recognition"
 import { light, dark } from "./theme"
 
@@ -45,9 +46,17 @@ function legacyColors(mode: "light" | "dark", c: typeof light) {
  */
 export const start = (nonce: string, theme: "light" | "dark") => `
 if (window.top === window) {
-  window.__worktableApp = ${JSON.stringify({ nonce, theme })};
+  window.__worktableApp = ${JSON.stringify({ nonce, theme, prints: Platform.OS === "android" })};
   const embedded = () => document.documentElement.dataset.worktableEmbed === "1";
-  const loading = () => embedded() && document.querySelector(".initial-loader") &&
+  const loader = () => document.querySelector(".initial-loader");
+  // The page is there before anything in it. Until then the app's own
+  // loading view stays.
+  const empty = () => {
+    const main = document.querySelector("main");
+    return main && !main.textContent.trim() &&
+      !main.querySelector("img, canvas, iframe, video, svg, input, button");
+  };
+  const loading = () => embedded() && (loader() || empty()) &&
     !document.querySelector("#worktable-opening-preview:not(:empty)");
   const tell = (ready) => window.ReactNativeWebView?.postMessage(JSON.stringify({
     worktable: 1, nonce: ${JSON.stringify(nonce)}, type: "page",
@@ -56,12 +65,20 @@ if (window.top === window) {
   const shown = () => {
     if (!loading()) return tell(true);
     tell(false);
-    const watch = new MutationObserver(() => {
-      if (loading()) return;
+    let last;
+    const show = () => {
       watch.disconnect();
+      clearTimeout(last);
       tell(true);
-    });
+    };
+    const check = () => {
+      if (!loading()) return show();
+      // Whatever it is showing by then is better than waiting on.
+      if (!loader()) last ??= setTimeout(show, 4000);
+    };
+    const watch = new MutationObserver(check);
     watch.observe(document.body, { childList: true, subtree: true });
+    check();
   };
   if (document.body && document.readyState !== "loading") shown();
   else document.addEventListener("DOMContentLoaded", shown, { once: true });

@@ -79,6 +79,7 @@ interface OutgoingMessage {
     | "visitor_comments_changed"
     | "storage_counted"
     | "pending_changed"
+    | "work_changed"
     | "error"
     | "subscribed"
   revision?: number
@@ -170,6 +171,13 @@ export class WsManager {
       this.broadcastAll({ type: "spaces_changed" })
       return
     }
+
+    // The phone app holds one connection for the whole Worktable. It hears which
+    // Space changed, and reads what it shows of it again.
+    this.broadcast(THREADS_SCOPE, {
+      type: "work_changed",
+      spaceId: event.spaceId,
+    })
 
     const clients = this.subscriptions.get(event.spaceId)
     if (!clients || clients.size === 0) return
@@ -554,6 +562,7 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
       return ws.data.canReadThreads === true
     case "space_update":
     case "spaces_changed":
+    case "work_changed":
       return (
         ws.data.canReadDocs === true ||
         ws.data.canReadWidgets === true ||

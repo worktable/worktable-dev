@@ -22,6 +22,7 @@ function harness({ jobs, check = async () => "go", send } = {}) {
       check,
       save: (jobs) => (log.saved = JSON.parse(JSON.stringify(jobs))),
       passing: (error) => !error.refused,
+      answered: (error) => !!error.answered,
       explain: () => "Couldn’t send this message.",
       sent: ({ job, result }) => log.sent.push([job.key, result.threadId]),
     },
@@ -66,6 +67,26 @@ test("messages leave in the order they were written, and one lost on the way is 
   assert.deepEqual(attempts, ["one", "one", "two"])
   assert.deepEqual(outbox.snapshot(), [])
   assert.deepEqual(log.saved, [])
+  outbox.close()
+})
+
+test("trouble with one thread's message doesn't hold up another thread", async () => {
+  const { outbox, log } = harness({
+    send: async (job) => {
+      if (job.thread === "thr_a")
+        throw Object.assign(Error("busy"), { answered: true })
+      return { threadId: job.thread, message: { id: "msg_" + job.key } }
+    },
+  })
+  outbox.add(job("stuck"))
+  await settle()
+  outbox.add(job("other", { thread: "thr_b" }))
+  await settle()
+  assert.deepEqual(log.sent, [["other", "thr_b"]])
+  assert.deepEqual(
+    log.saved.map((item) => [item.key, item.state]),
+    [["stuck", "waiting"]]
+  )
   outbox.close()
 })
 

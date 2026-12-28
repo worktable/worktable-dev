@@ -10,10 +10,9 @@ import { listRecent, useFolderColumnFits, useRecentListed } from "@/lib/list-bes
 import { useSpaces, useWorkspace } from "@/lib/queries"
 import {
   openFromRecent,
-  recentOpenSpace,
   useRecentOpens,
-  type RecentOpen,
 } from "@/lib/recent-opens"
+import { recentOpenSpace, type RecentOpen } from "@/lib/recent-list"
 import { markTreeNavigation } from "@/lib/sidebar-live"
 
 /** Rows Recent shows in the sidebar before See All. */

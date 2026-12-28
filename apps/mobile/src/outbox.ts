@@ -43,6 +43,8 @@ type Work = {
   check: (job: Job) => Promise<"go" | "wait" | { stop: string }>
   save: (jobs: Job[]) => void
   passing: (error: unknown) => boolean
+  /** The server got the message and had trouble with it. */
+  answered: (error: unknown) => boolean
   explain: (error: unknown, job: Job) => string
   sent: (sent: Sent) => void
 }
@@ -66,6 +68,9 @@ export class Outbox {
   #timer?: ReturnType<typeof setTimeout>
   #due?: ReturnType<typeof setTimeout>
   #tries = 0
+  // Trouble with one message is no reason to hold back the other threads.
+  #later = new Map<string, ReturnType<typeof setTimeout>>()
+  #troubles = new Map<string, number>()
   #closed = false
 
   constructor(work: Work, jobs: Job[] = []) {
@@ -143,10 +148,17 @@ export class Outbox {
     this.#pump()
     return job
   }
+  /** Put back a message that was just taken out. */
+  restore(job: Job) {
+    this.#set([...this.#jobs, job].sort((a, b) => a.at - b.at))
+    this.#pump()
+  }
   /** The connection is back, or may be: stop waiting out the last failure. */
   wake() {
     clearTimeout(this.#timer)
     this.#timer = undefined
+    this.#later.forEach(clearTimeout)
+    this.#later.clear()
     this.#asked.clear()
     this.#pump()
   }
@@ -160,6 +172,7 @@ export class Outbox {
     this.#closed = true
     clearTimeout(this.#timer)
     clearTimeout(this.#due)
+    this.#later.forEach(clearTimeout)
   }
 
   #pump() {
@@ -182,7 +195,8 @@ export class Outbox {
     if (due < Infinity)
       this.#due = setTimeout(() => this.#pump(), due - now + 1)
     for (const [name, job] of lanes)
-      if (!this.#busy.has(name)) void this.#run(name, job.key)
+      if (!this.#busy.has(name) && !this.#later.has(name))
+        void this.#run(name, job.key)
   }
   async #run(name: string, key: string) {
     this.#busy.add(name)
@@ -212,6 +226,7 @@ export class Outbox {
       // Sending may have added what the server calls its files.
       job = current() ?? job
       this.#tries = 0
+      this.#troubles.delete(name)
       this.#set(
         this.#jobs
           .filter((item) => item.key !== key)
@@ -227,10 +242,24 @@ export class Outbox {
       this.#fresh.delete(key)
       if (this.#work.passing(error)) {
         this.update(key, (job) => ({ ...job, state: "waiting" }))
-        this.#timer ??= setTimeout(
-          () => this.wake(),
-          Math.min(30000, 2000 * 2 ** this.#tries++)
-        )
+        if (this.#work.answered(error)) {
+          const tries = this.#troubles.get(name) ?? 0
+          this.#troubles.set(name, tries + 1)
+          this.#later.set(
+            name,
+            setTimeout(
+              () => {
+                this.#later.delete(name)
+                this.#pump()
+              },
+              Math.min(30000, 2000 * 2 ** tries)
+            )
+          )
+        } else
+          this.#timer ??= setTimeout(
+            () => this.wake(),
+            Math.min(30000, 2000 * 2 ** this.#tries++)
+          )
       } else
         this.update(key, (job) => ({
           ...job,

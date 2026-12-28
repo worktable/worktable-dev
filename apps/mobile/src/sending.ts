@@ -9,7 +9,13 @@ import type {
 } from "../../../packages/types/src/threads"
 import { ThreadFileSchema } from "../../../packages/types/src/thread-files"
 import { Outbox, held, type Job, type Sent } from "./outbox"
-import { outgoingRequest, withReceipt, type Attachment } from "./message"
+import {
+  docsIn,
+  outgoingRequest,
+  withReceipt,
+  withTokens,
+  type Attachment,
+} from "./message"
 import { passing, request, RequestError, upload } from "./device"
 import { digest } from "./seen"
 import { refresh, threadLists, type Workspace } from "./routes"
@@ -75,7 +81,11 @@ export function forgetPending(client: QueryClient, ...ids: string[]) {
   })
 }
 
+/** Something in the message keeps it from going, however often it's tried. */
+class Unsendable extends Error {}
+
 function explain(error: unknown, job: Job) {
+  if (error instanceof Unsendable) return error.message
   if (error instanceof RequestError) {
     if (error.status === 403) return "You can’t post in this thread anymore."
     if (error.status === 404) return "This thread is gone."
@@ -99,7 +109,11 @@ export function sendingFor(
   const arrivals = new Set<(sent: Sent) => void>()
   let jobs: Job[] = []
   try {
-    if (file.exists) jobs = JSON.parse(file.textSync()) as Job[]
+    if (file.exists)
+      jobs = (JSON.parse(file.textSync()) as Job[]).map((job) => ({
+        ...job,
+        draft: withTokens(job.draft),
+      }))
   } catch {}
 
   async function answer(job: Job) {
@@ -139,6 +153,35 @@ export function sendingFor(
         outbox.update(job.key, (held) => ({ ...held, draft: job.draft }))
       }
     }
+    async function link() {
+      for (const doc of docsIn(job.draft)) {
+        if (doc.documentId) continue
+        try {
+          const { documentId } = await request<{ documentId: string }>(
+            origin,
+            "spaces/" +
+              encodeURIComponent(doc.spaceId) +
+              "/documents/reference?path=" +
+              encodeURIComponent(doc.path),
+            "POST",
+            {},
+            workspace.contentEpoch
+          )
+          const docs = job.draft.docs.map((item) =>
+            item.token === doc.token ? { ...item, documentId } : item
+          )
+          job = { ...job, draft: { ...job.draft, docs } }
+          outbox.update(job.key, (held) => ({ ...held, draft: job.draft }))
+        } catch (error) {
+          if (
+            error instanceof RequestError &&
+            [403, 404].includes(error.status ?? 0)
+          )
+            throw new Unsendable(`“${doc.title}” isn’t there anymore.`)
+          throw error
+        }
+      }
+    }
     const post = () =>
       request<ThreadPostResponse>(
         origin,
@@ -147,6 +190,7 @@ export function sendingFor(
         outgoingRequest(job),
         workspace.contentEpoch
       )
+    await link()
     await transfer(false)
     let result
     try {
@@ -198,7 +242,8 @@ export function sendingFor(
     {
       send,
       check,
-      passing,
+      passing: (error) => !(error instanceof Unsendable) && passing(error),
+      answered: (error) => error instanceof RequestError,
       explain,
       save(jobs) {
         try {

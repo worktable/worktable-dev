@@ -41,52 +41,56 @@ import {
   Zap,
 } from "lucide-react"
 import type { LucideProps } from "lucide-react"
+import { POPULAR_ICONS, type PopularIcon } from "./popular-icons"
 
 // The icons offered before searching, in picker order. Spaces mostly use
 // these, so they render at once; any other Lucide name loads the catalog.
-const COMMON_ICONS = new Map<string, ComponentType<LucideProps>>([
-  ["folder", Folder],
-  ["file-text", FileText],
-  ["star", Star],
-  ["heart", Heart],
-  ["bookmark", Bookmark],
-  ["target", Target],
-  ["zap", Zap],
-  ["rocket", Rocket],
-  ["lightbulb", Lightbulb],
-  ["code", Code],
-  ["database", Database],
-  ["globe", Globe],
-  ["search", Search],
-  ["settings", Settings],
-  ["users", Users],
-  ["briefcase", Briefcase],
-  ["calendar", Calendar],
-  ["map", MapIcon],
-  ["music", Music],
-  ["camera", Camera],
-  ["shield", Shield],
-  ["layers", Layers],
-  ["package", Package],
-  ["brain", Brain],
-  ["palette", Palette],
-  ["cpu", Cpu],
-  ["eye", Eye],
-  ["flask-conical", FlaskConical],
-  ["layout-dashboard", LayoutDashboard],
-  ["tag", Tag],
-  ["bar-chart-3", ChartColumn],
-  ["message-square", MessageSquare],
-  ["book-open", BookOpen],
-  ["pen-tool", PenTool],
-  ["compass", Compass],
-  ["trophy", Trophy],
-  ["wrench", Wrench],
-  ["box", Box],
-  ["grid-3x3", Grid3x3],
-])
+const COMMON: Record<PopularIcon, ComponentType<LucideProps>> = {
+  folder: Folder,
+  "file-text": FileText,
+  star: Star,
+  heart: Heart,
+  bookmark: Bookmark,
+  target: Target,
+  zap: Zap,
+  rocket: Rocket,
+  lightbulb: Lightbulb,
+  code: Code,
+  database: Database,
+  globe: Globe,
+  search: Search,
+  settings: Settings,
+  users: Users,
+  briefcase: Briefcase,
+  calendar: Calendar,
+  map: MapIcon,
+  music: Music,
+  camera: Camera,
+  shield: Shield,
+  layers: Layers,
+  package: Package,
+  brain: Brain,
+  palette: Palette,
+  cpu: Cpu,
+  eye: Eye,
+  "flask-conical": FlaskConical,
+  "layout-dashboard": LayoutDashboard,
+  tag: Tag,
+  "bar-chart-3": ChartColumn,
+  "message-square": MessageSquare,
+  "book-open": BookOpen,
+  "pen-tool": PenTool,
+  compass: Compass,
+  trophy: Trophy,
+  wrench: Wrench,
+  box: Box,
+  "grid-3x3": Grid3x3,
+}
+const COMMON_ICONS = new Map<string, ComponentType<LucideProps>>(
+  Object.entries(COMMON)
+)
 
-export const POPULAR_ICONS = [...COMMON_ICONS.keys()]
+export { POPULAR_ICONS }
 
 /** The full Lucide catalog: every name and a loader per icon (about 44 KB gzip). */
 export const loadIconCatalog = () => import("./icon-catalog")

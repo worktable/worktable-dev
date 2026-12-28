@@ -184,7 +184,7 @@ export function Capture({
                   position: "absolute",
                   right: 8,
                   top: 8,
-                  borderRadius: 24,
+                  borderRadius: radius.sheet,
                   backgroundColor: c.paper,
                 }}
               >

@@ -283,7 +283,7 @@ export function More({
           minHeight: 32,
           paddingLeft: 13,
           paddingRight: open === undefined ? 13 : 9,
-          borderRadius: 16,
+          borderRadius: radius.card,
           borderWidth: 1,
           borderColor: c.edge,
           backgroundColor: pressed ? c.press : c.panel,

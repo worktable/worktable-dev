@@ -4,11 +4,12 @@ import type {
 } from "../../../packages/types/src/threads"
 import {
   commentMarkdown,
+  docToken,
+  withDocLinks,
   type DraftComment,
 } from "../../../packages/types/src/thread-compose"
 import {
   threadFileMarkdown,
-  threadLinkLabel,
   type ThreadFile,
 } from "../../../packages/types/src/thread-files"
 import { documentPath } from "./model"
@@ -21,9 +22,12 @@ export type Attachment = {
   file?: ThreadFile
 }
 export type DocLink = {
+  /** Where it stands in the text. */
+  token: string
   title: string
   path: string
   spaceId: string
+  /** What the server calls it. Asked for as the message goes. */
   documentId: string
 }
 export type Draft = {
@@ -40,26 +44,52 @@ export type Draft = {
 export function empty(): Draft {
   return { text: "", comments: [], docs: [], files: [] }
 }
-export function docMarkup(d: DocLink) {
-  const href = documentPath(d.spaceId, d.path)
-    .replaceAll("(", "%28")
-    .replaceAll(")", "%29")
-  return (
-    "[" +
-    threadLinkLabel(d.title) +
-    "](" +
-    href +
-    "?wtRef=" +
-    encodeURIComponent(d.documentId) +
-    ")"
-  )
+/** Links a Doc where someone is writing, as its name in the text. */
+export function docLink(
+  text: string,
+  doc: Pick<DocLink, "title" | "path" | "spaceId">
+): DocLink {
+  return { ...doc, token: docToken(doc.title, text), documentId: "" }
+}
+/** Up to 0.9 a linked Doc stood apart from the text. Now it is in it. */
+export function withTokens(draft: Draft): Draft {
+  let { text } = draft
+  const docs = draft.docs.map((doc) => {
+    if (doc.token) return doc
+    const token = docToken(doc.title, text)
+    text = [text, token].filter(Boolean).join("\n\n")
+    return { ...doc, token }
+  })
+  return { ...draft, text, docs }
+}
+/** The Docs still named in the text. */
+export const docsIn = (d: Pick<Draft, "text" | "docs">) =>
+  d.docs.filter((doc) => d.text.includes(doc.token))
+/** What was written, as someone reads it. */
+export const readable = (text: string) =>
+  text.replace(/〔([^〔〕\n]+)〕/g, "$1")
+/** Taking a bit off a Doc's name takes all of it out. */
+export function withoutBroken(text: string, docs: DocLink[]) {
+  for (const { token } of docs)
+    if (!text.includes(token))
+      text = text.replace(token.slice(0, -1), "").replace(token.slice(1), "")
+  return text
 }
 export function messageBody(d: Draft) {
   if (d.files.some((f) => !f.file)) throw Error("Finish uploading attachments.")
   return [
     ...d.comments.map(commentMarkdown),
-    d.text.trim(),
-    ...d.docs.map(docMarkup),
+    readable(
+      withDocLinks(
+        d.text.trim(),
+        d.docs.map((doc) => ({
+          ...doc,
+          href:
+            documentPath(doc.spaceId, doc.path) +
+            (doc.documentId && "?wtRef=" + encodeURIComponent(doc.documentId)),
+        }))
+      )
+    ),
     ...d.files.map((f) => threadFileMarkdown(f.file!)),
   ]
     .filter(Boolean)
@@ -134,12 +164,4 @@ export function withReceipt(
   )
   messages.push(receipt.message)
   return { ...read, messages }
-}
-
-/** The name being typed after an @ at the end of the message. */
-export function mentionAt(text: string) {
-  const match = /(?:^|[^\p{L}\p{N}_@])@([^\n@]{0,40})$/u.exec(text)
-  return match
-    ? { start: text.length - match[1]!.length - 1, query: match[1]!.trim() }
-    : undefined
 }

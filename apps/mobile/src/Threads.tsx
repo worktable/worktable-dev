@@ -8,23 +8,17 @@ import {
   type ReactNode,
 } from "react"
 import { FlatList, Text, View } from "react-native"
-import { Alert } from "./alert"
-import ChevronDown from "lucide-react-native/icons/chevron-down"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
-import Pencil from "lucide-react-native/icons/pencil"
 import Plus from "lucide-react-native/icons/plus"
-import Send from "lucide-react-native/icons/send"
-import Trash from "lucide-react-native/icons/trash-2"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
 import { threadsInView } from "../../../packages/types/src/thread-updates"
 import { preview } from "./model"
 import type { Nav, Screen } from "./navigation"
 import { usePref } from "./prefs"
-import { summary, useEditJob } from "./Queued"
-import { dropFiles, useOutgoing, useSending, type Job } from "./sending"
+import { summary, UnsentSheet } from "./Queued"
+import { useOutgoing, type Job } from "./sending"
 import {
   archiveList,
-  base,
   Offline,
   threadList,
   usePending,
@@ -35,13 +29,14 @@ import {
   useSpaces,
   type Conversation,
 } from "./session"
-import { Busy, Failure, listStyle, Notice } from "./states"
+import { Busy, Failure, listStyle, Notice, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
-import { RenameThread, ThreadChoices } from "./ThreadActions"
+import { Actions } from "./actions"
+import { nextThreadDraft } from "./drafts"
+import { RenameThread, useThreadActs } from "./ThreadActions"
 import {
   Avatar,
   Chip,
-  Choice,
   Dot,
   Empty,
   FaceDivider,
@@ -49,13 +44,14 @@ import {
   PressRow,
   RowLink,
   Sheet,
-  Sideways,
   SpaceIcon,
+  WorktableTile,
   Time,
   Top,
   layout as s,
   useColors,
 } from "./ui"
+import { Filter, Filters } from "./Filters"
 
 const views = [
   ["people", "People"],
@@ -84,6 +80,32 @@ export function useLook() {
   }
 }
 
+/** What an agent is doing with this thread, in the words the thread has. */
+function agentState(
+  activity: ThreadListItem["activity"],
+  thread: ThreadListItem
+) {
+  const member =
+    activity &&
+    thread.members.find(
+      (m) => m.kind === "agent" && m.id === activity.participantId
+    )
+  if (!member) return {}
+  if (["receiving", "working"].includes(activity.state))
+    return { worker: member }
+  if (activity.error?.code === "DELIVERY_RETIRED") return {}
+  if (activity.state === "failed")
+    return { trouble: { failed: true, text: member.name + " didn’t finish" } }
+  return activity.state === "queued" && activity.attempts > 0
+    ? { trouble: { failed: false, text: "Trying " + member.name + " again" } }
+    : {}
+}
+
+/** Stands for the Worktable itself, which no Space is called. */
+const everywhere = "*"
+const placeOf = ({ location }: ThreadListItem) =>
+  location.kind === "space" ? location.spaceId : everywhere
+
 export const ThreadLink = memo(function ThreadLink({
   scoped = false,
   thread,
@@ -100,22 +122,19 @@ export const ThreadLink = memo(function ThreadLink({
   const c = useColors(),
     { workspace } = useSession(),
     look = useLook(),
+    offline = useContext(Offline),
     spaces = useSpaces()
-  const other =
-    thread.members.find((m) => m.kind === "agent") ??
-    thread.members.find((m) => m.id !== workspace.person?.id) ??
-    thread.members[0]
+  // Everyone else in it, agents first. Alone in it, this person.
+  const others = thread.members
+    .filter((m) => m.id !== workspace.person?.id)
+    .sort((a, b) => Number(b.kind === "agent") - Number(a.kind === "agent"))
+  const shown = (others.length ? others : thread.members).slice(0, 2)
   const space =
     thread.location.kind === "space" ? thread.location.spaceId : undefined
   const location = !scoped && spaces.rows.find((r) => r.spaceId === space)
   const { activity } = thread
   const last = useOutgoing(thread.id).at(-1)
-  const worker =
-    activity && ["receiving", "working"].includes(activity.state)
-      ? thread.members.find(
-          (m) => m.kind === "agent" && m.id === activity.participantId
-        )
-      : undefined
+  const { worker, trouble } = agentState(activity, thread)
   return (
     <PressRow
       onPress={() => open(thread)}
@@ -127,17 +146,36 @@ export const ThreadLink = memo(function ThreadLink({
         location && location.title,
         worker
           ? worker.name + " is working"
-          : preview(thread.lastMessage.excerpt),
+          : (trouble?.text ?? preview(thread.lastMessage.excerpt)),
       ]
         .filter(Boolean)
         .join(", ")}
       style={[s.item, { minHeight: 68 }]}
     >
-      <Avatar
-        name={other?.name || thread.title}
-        id={other?.id}
-        {...look(other?.id)}
-      />
+      {shown.length > 1 ? (
+        <View style={{ width: 36, height: 36 }}>
+          {shown.map(({ id, name }, index) => (
+            <View
+              key={id}
+              style={{
+                position: "absolute",
+                ...(index ? { right: -2, bottom: -2 } : { left: 0, top: 0 }),
+                borderRadius: 14,
+                borderWidth: index ? 2 : 0,
+                borderColor: c.paper,
+              }}
+            >
+              <Avatar size={24} name={name} id={id} {...look(id)} />
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Avatar
+          name={shown[0]?.name || thread.title}
+          id={shown[0]?.id}
+          {...look(shown[0]?.id)}
+        />
+      )}
       <View style={[s.fill, { gap: 2 }]}>
         <View style={s.row}>
           <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
@@ -155,7 +193,7 @@ export const ThreadLink = memo(function ThreadLink({
               s.fill,
               {
                 color:
-                  last?.state === "failed"
+                  last?.state === "failed" || (!last && trouble?.failed)
                     ? c.warning
                     : !last && (worker || thread.guestReviews)
                       ? c.focus
@@ -167,13 +205,18 @@ export const ThreadLink = memo(function ThreadLink({
               <Text style={{ color: c.muted }}>{location.title} · </Text>
             )}
             {last
-              ? (last.state === "failed" ? "Not Sent: " : "Sending: ") +
-                summary(last)
+              ? (last.state === "failed"
+                  ? "Not Sent: "
+                  : offline
+                    ? "Waiting to Send: "
+                    : "Sending: ") + summary(last)
               : worker
                 ? worker.name + " is working…"
-                : thread.guestReviews
-                  ? "Guests need review"
-                  : preview(thread.lastMessage.excerpt)}
+                : trouble
+                  ? trouble.text
+                  : thread.guestReviews
+                    ? "Guests need review"
+                    : preview(thread.lastMessage.excerpt)}
           </Text>
         </View>
       </View>
@@ -184,27 +227,49 @@ export const ThreadLink = memo(function ThreadLink({
 /** Long-press on a thread in a list. */
 export function useThreadMenu(archived = false) {
   const [picked, pick] = useState<ThreadListItem>()
-  const [renaming, rename] = useState<ThreadListItem>()
-  const close = () => pick(undefined)
   return {
     menu: pick,
-    sheet: renaming ? (
-      <RenameThread t={target(renaming)} close={() => rename(undefined)} />
-    ) : picked ? (
-      <Sheet title={picked.title} close={close}>
-        <ThreadChoices
-          t={target(picked)}
-          kept={picked.lifetime?.state === "kept"}
-          archived={archived}
-          rename={() => {
-            close()
-            rename(picked)
-          }}
-          close={close}
-        />
-      </Sheet>
-    ) : null,
+    sheet: picked && (
+      <ThreadMenu
+        thread={picked}
+        archived={archived}
+        close={() => pick(undefined)}
+      />
+    ),
   }
+}
+function ThreadMenu({
+  thread,
+  archived,
+  close,
+}: {
+  thread: ThreadListItem
+  archived: boolean
+  close: () => void
+}) {
+  const [naming, name] = useState(false)
+  const t = target(thread)
+  const place = useSpaces().rows.find((row) => row.spaceId === t.space)
+  const actions = useThreadActs({
+    t,
+    kept: thread.lifetime?.state === "kept",
+    archived,
+    change: !place?.readOnly,
+    rename: () => name(true),
+  })
+  return (
+    <Sheet
+      title={naming ? "Rename Thread" : thread.title}
+      close={close}
+      back={naming ? () => name(false) : undefined}
+    >
+      {naming ? (
+        <RenameThread t={t} close={close} />
+      ) : (
+        <Actions of={actions} close={close} />
+      )}
+    </Sheet>
+  )
 }
 
 const spaceOf = (job: Job) => {
@@ -216,10 +281,9 @@ const spaceOf = (job: Job) => {
 function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
   const c = useColors()
   const look = useLook()
-  const { outbox } = useSending()
-  const edit = useEditJob()
   const [open, show] = useState(false)
   const failed = job.state === "failed"
+  const offline = useContext(Offline)
   const space = spaceOf(job)
   return (
     <>
@@ -247,7 +311,7 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
               {summary(job)}
             </Text>
             <Text style={[s.small, { color: failed ? c.warning : c.muted }]}>
-              {failed ? "Not Sent" : "Sending…"}
+              {failed ? "Not Sent" : offline ? "Waiting" : "Sending…"}
             </Text>
           </View>
           {!!job.to && (
@@ -258,53 +322,12 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
         </View>
       </PressRow>
       {open && (
-        <Sheet title={summary(job)} close={() => show(false)}>
-          {!!job.error && (
-            <Text
-              style={[s.body, s.inset, { color: c.muted, marginBottom: 6 }]}
-            >
-              {job.error}
-            </Text>
-          )}
-          <Choice
-            icon={Send}
-            label="Send Again"
-            onPress={() => {
-              show(false)
-              outbox.retry(job.key)
-            }}
-          />
-          {!job.tried && (
-            <Choice
-              icon={Pencil}
-              label="Edit"
-              onPress={() => {
-                show(false)
-                if (edit(job, base(space) + "/new"))
-                  nav.push("New", { space, to: job.to?.id })
-              }}
-            />
-          )}
-          <Choice
-            danger
-            icon={Trash}
-            label="Delete"
-            onPress={() => {
-              show(false)
-              Alert.alert("Delete this message?", undefined, [
-                { text: "Cancel", style: "cancel" },
-                {
-                  text: "Delete",
-                  style: "destructive",
-                  onPress: () => {
-                    outbox.remove(job.key)
-                    dropFiles(job.draft.files)
-                  },
-                },
-              ])
-            }}
-          />
-        </Sheet>
+        <UnsentSheet
+          job={job}
+          path={nextThreadDraft}
+          edited={() => nav.push("New", { space, to: job.to?.id })}
+          close={() => show(false)}
+        />
       )}
     </>
   )
@@ -324,11 +347,16 @@ export function Threads({
   choose?: (thread: Conversation) => void
   head?: ReactNode
 }) {
-  const c = useColors()
+  const { workspace } = useSession()
   const offline = useContext(Offline)
   const [saved, remember] = usePref("threads")
-  const view: View_ = choose ? "people" : (saved ?? "people")
-  const archived = view === "archived"
+  // Looked at now and then, so the list doesn't open on it again.
+  const [archived, showArchived] = useState(false)
+  const view: View_ = choose
+    ? "people"
+    : archived
+      ? "archived"
+      : (saved ?? "people")
   const q = useRead<{ threads: ThreadListItem[] }>(
     archived ? archiveList : threadList
   )
@@ -349,21 +377,31 @@ export function Threads({
     () => threadsInView(q.data?.threads ?? [], view),
     [q.data, view]
   )
+  /** Where these threads are: the Worktable itself, then its Spaces. */
   const places = useMemo(() => {
-    const used = new Set(
-      seen.map((t) => t.location.kind === "space" && t.location.spaceId)
-    )
-    return spaces.rows.filter((row) => used.has(row.spaceId!))
-  }, [seen, spaces.rows])
-  const chosen =
-    space ?? (places.some((row) => row.spaceId === filter) ? filter : "")
+    const used = new Set(seen.map(placeOf))
+    return [
+      ...(used.has(everywhere)
+        ? [
+            {
+              id: everywhere,
+              title: workspace.name,
+              icon: <WorktableTile size={15} />,
+            },
+          ]
+        : []),
+      ...spaces.rows
+        .filter((row) => used.has(row.spaceId!))
+        .map((row) => ({
+          id: row.spaceId!,
+          title: row.title,
+          icon: <SpaceIcon row={row} size={15} bare />,
+        })),
+    ]
+  }, [seen, spaces.rows, workspace.name])
+  const chosen = space ?? (places.some(({ id }) => id === filter) ? filter : "")
   const shown = useMemo(
-    () =>
-      chosen
-        ? seen.filter(
-            (t) => t.location.kind === "space" && t.location.spaceId === chosen
-          )
-        : seen,
+    () => (chosen ? seen.filter((t) => placeOf(t) === chosen) : seen),
     [seen, chosen]
   )
   const open = useCallback(
@@ -381,47 +419,30 @@ export function Threads({
         data={shown}
         ItemSeparatorComponent={FaceDivider}
         keyExtractor={(item) => item.id}
-        {...pull}
+        refreshControl={<Refresh {...pull} />}
         contentContainerStyle={listStyle}
         ListHeaderComponent={
           <>
             {head}
             {!choose && (
-              <Sideways
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={[
-                  s.row,
-                  s.inset,
-                  { gap: 6, paddingTop: 6, paddingBottom: 2 },
-                ]}
-              >
-                <Chip
+              <Filters>
+                <Filter
                   title={views.find(([key]) => key === view)![1]}
                   on={view !== "people"}
                   onPress={() => pick(true)}
-                  trailing={
-                    <ChevronDown
-                      size={14}
-                      color={view === "people" ? c.muted : c.focus}
-                    />
-                  }
                 />
                 {!space &&
                   places.length > 1 &&
-                  places.map((row) => (
+                  places.map(({ id, title, icon }) => (
                     <Chip
-                      key={row.spaceId}
-                      title={row.title}
-                      on={chosen === row.spaceId}
-                      icon={<SpaceIcon row={row} size={15} bare />}
-                      onPress={() =>
-                        setFilter(
-                          chosen === row.spaceId ? "" : (row.spaceId ?? "")
-                        )
-                      }
+                      key={id}
+                      title={title}
+                      on={chosen === id}
+                      icon={icon}
+                      onPress={() => setFilter(chosen === id ? "" : id)}
                     />
                   ))}
-              </Sideways>
+              </Filters>
             )}
             {offline && <Notice>Offline</Notice>}
             {!archived &&
@@ -436,8 +457,27 @@ export function Threads({
             <Busy round />
           ) : (
             <Empty
-              title={archived ? "No archived threads" : "No threads yet"}
+              title={
+                view === "archived"
+                  ? "No archived threads"
+                  : view === "agents"
+                    ? "No threads between agents"
+                    : "No threads yet"
+              }
               icon={MessagesSquare}
+              action={
+                // What agents say to each other is out of view, not missing.
+                view === "people" &&
+                !choose &&
+                threadsInView(q.data?.threads ?? [], "agents").some(
+                  (t) => !chosen || placeOf(t) === chosen
+                )
+                  ? {
+                      label: "Show Agents",
+                      onPress: () => remember("agents"),
+                    }
+                  : undefined
+              }
             />
           )
         }
@@ -461,7 +501,8 @@ export function Threads({
               on={key === view}
               onPress={() => {
                 pick(false)
-                remember(key)
+                showArchived(key === "archived")
+                if (key !== "archived") remember(key)
               }}
             />
           ))}

@@ -26,6 +26,7 @@ export function Top({
   right,
   onPress,
   menu = false,
+  hint,
 }: {
   title: string
   sub?: string
@@ -36,6 +37,8 @@ export function Top({
   onPress?: () => void
   /** Shows that the name opens a menu. */
   menu?: boolean
+  /** Said after the name, where pressing it leads somewhere. */
+  hint?: string
 }) {
   const c = useColors()
   return (
@@ -53,11 +56,16 @@ export function Top({
         <Action compact icon={ChevronLeft} label="Back" onPress={back} />
       )}
       <Pressable
-        style={[layout.row, layout.fill, { minHeight: 44 }]}
+        style={({ pressed }) => [
+          layout.row,
+          layout.fill,
+          { minHeight: 44, opacity: pressed ? 0.6 : 1 },
+        ]}
         disabled={!onPress}
         onPress={onPress}
         accessibilityRole={onPress ? "button" : "header"}
         accessibilityLabel={menu ? title + ", Menu" : undefined}
+        accessibilityHint={hint}
       >
         {leading}
         <View style={{ flexShrink: 1 }}>
@@ -92,7 +100,7 @@ export function Top({
   )
 }
 
-const tabs: [Page, LucideIcon][] = [
+export const tabs: [Page, LucideIcon][] = [
   ["Home", House],
   ["Inbox", Inbox],
   ["Threads", MessagesSquare],

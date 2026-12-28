@@ -70,6 +70,8 @@ declare const require: {
 // metro.config.js writes both: every Lucide icon by name, including the names
 // older releases used, and the packaged product marks.
 const icons = require("../.expo/icons") as Record<string, () => LucideIcon>
+/** Every name a Space's icon can have, to search. */
+export const iconNames = require("../.expo/icon-names") as string[]
 const logos = require("../.expo/agent-logos") as Record<string, string>
 /** A Lucide icon by the name the web app gives it. */
 export function symbol(key?: string) {

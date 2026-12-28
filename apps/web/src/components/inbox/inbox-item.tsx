@@ -15,6 +15,7 @@ import { ActorAvatar } from "@/components/home/home-latest"
 import { shortWhen } from "@/lib/activity-format"
 import { itemWords } from "@/lib/inbox-words"
 import { openSettings } from "@/lib/settings-open"
+import { threadExcerpt } from "@/lib/thread-presentation"
 
 export function ItemAvatar({
   item,
@@ -78,7 +79,7 @@ export function ItemSummary({
           <span className="shrink-0">{shortWhen(item.at)}</span>
         </span>
         <span className="mt-0.5 line-clamp-2 text-[0.9375rem] leading-[1.3125rem] font-medium break-words text-foreground">
-          {words.title}
+          {threadExcerpt(words.title, 280)}
         </span>
         {(several || link) && (
           <span className="mt-0.5 flex items-center gap-1.5 text-[0.8125rem] leading-[1.125rem] text-muted-foreground">

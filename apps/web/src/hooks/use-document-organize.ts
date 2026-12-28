@@ -171,7 +171,7 @@ export function useDocumentOrganizeActions(
     pinned
       ? {
           id: "unpin",
-          label: "Unpin",
+          label: "Unpin From Space",
           icon: PinOff,
           onSelect: () =>
             void updatePins(currentPins.filter((pin) => pin.path !== path)),

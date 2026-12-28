@@ -7,6 +7,8 @@
 export interface EmbeddedStart {
   nonce: string
   theme: "light" | "dark"
+  /** Whether it can print the page. */
+  prints?: boolean
 }
 
 /**

@@ -55,6 +55,14 @@ import { documentQueryKeys } from "@/lib/documents-queries"
 import { createRecordCollection } from "@/lib/records-api"
 import { createWidget } from "@/lib/widgets-api"
 import { refusalReason } from "@/lib/http"
+import {
+  buildWidgetShellHtml,
+  MAX_WIDGET_DESCRIPTION_LENGTH,
+  MAX_WIDGET_NAME_LENGTH,
+  nameSlug,
+  sanitizeWidgetName,
+  validateWidgetName,
+} from "@/lib/new-items"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 
 const NewCollectionDialog = lazy(() =>
@@ -219,12 +227,7 @@ export function SpaceNewActions({
   const createCollection = async (name: string, description?: string) => {
     // The server route upserts by slug, so a colliding name would silently
     // edit the existing collection's schema — refuse it here instead.
-    const slug =
-      name
-        .toLowerCase()
-        .trim()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "collection"
+    const slug = nameSlug(name, "collection")
     try {
       // staleTime 0 forces a network read: a 30s-stale cached list could miss
       // a collection another client just created and fall into the upsert.
@@ -383,26 +386,6 @@ export function SpaceNewActions({
   )
 }
 
-const INVALID_WIDGET_CHARS = /[<>:"|?*\\]/
-const MAX_WIDGET_NAME_LENGTH = 80
-const MAX_WIDGET_DESCRIPTION_LENGTH = 180
-
-function sanitizeWidgetName(raw: string): string {
-  return raw
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/\.{2,}/g, ".")
-}
-
-function validateWidgetName(name: string): string | null {
-  if (!name) return null
-  if (INVALID_WIDGET_CHARS.test(name)) return "Name contains invalid characters"
-  if (name.length > MAX_WIDGET_NAME_LENGTH)
-    return `Name must be under ${MAX_WIDGET_NAME_LENGTH} characters`
-  if (name === "." || name === "..") return "Invalid name"
-  return null
-}
-
 function NewWidgetDialog({
   open,
   onClose,
@@ -511,68 +494,4 @@ function NewWidgetDialog({
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )
-}
-
-function buildWidgetShellHtml(name: string): string {
-  const escapedName = escapeHtml(name)
-  return `<!doctype html>
-<html data-theme="dark">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapedName}</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --ad-bg: #f7f4ee;
-      --ad-surface: rgba(255, 255, 255, 0.86);
-      --ad-text: #20252d;
-      --ad-muted: #667085;
-      --ad-border: rgba(32, 37, 45, 0.13);
-    }
-    html[data-theme="dark"] {
-      --ad-bg: #0d1117;
-      --ad-surface: rgba(255, 255, 255, 0.035);
-      --ad-text: #f4f7fb;
-      --ad-muted: #9aa7b2;
-      --ad-border: rgba(255, 255, 255, 0.12);
-    }
-    body {
-      min-height: 100vh;
-      margin: 0;
-      display: grid;
-      place-items: center;
-      background: var(--ad-bg);
-      color: var(--ad-text);
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
-    main {
-      max-width: 520px;
-      margin: 24px;
-      padding: 20px;
-      border: 1px dashed var(--ad-border);
-      border-radius: 14px;
-      background: var(--ad-surface);
-      text-align: center;
-    }
-    h1 { margin: 0 0 6px; font-size: 16px; font-weight: 500; line-height: 1.3; }
-    p { margin: 0; color: var(--ad-muted); font-size: 13px; line-height: 1.5; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>${escapedName}</h1>
-    <p>Empty HTML doc. Ask an agent to build it out.</p>
-  </main>
-</body>
-</html>`
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;")
 }

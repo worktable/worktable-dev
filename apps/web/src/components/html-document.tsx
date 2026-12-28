@@ -1043,7 +1043,7 @@ function WidgetDetailPage({
         onSelect: handleCopyHtml,
       },
       {
-        id: "print-pdf",
+        id: "print-html",
         label: "Print PDF",
         icon: Printer,
         onSelect: printPage,

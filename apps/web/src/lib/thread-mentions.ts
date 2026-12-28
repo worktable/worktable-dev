@@ -1,8 +1,11 @@
 import {
-  THREAD_IDENTITY_NAME_MAX_LENGTH,
+  replaceThreadMention,
   threadBodyMentionsIdentity,
   type ParticipantRef,
+  type ThreadMentionQuery,
 } from "@worktable/types"
+
+export { threadMentionQuery, type ThreadMentionQuery } from "@worktable/types"
 
 export interface ThreadMentionTarget {
   id: string
@@ -12,43 +15,12 @@ export interface ThreadMentionTarget {
   participant?: ParticipantRef
 }
 
-export interface ThreadMentionQuery {
-  start: number
-  end: number
-  query: string
-}
-
-const THREAD_MENTION_QUERY_PATTERN = new RegExp(
-  `(?:^|[^\\p{L}\\p{N}_@])@([^\\n@]{0,${THREAD_IDENTITY_NAME_MAX_LENGTH}})$`,
-  "u"
-)
-
-export function threadMentionQuery(
-  value: string,
-  cursor: number
-): ThreadMentionQuery | undefined {
-  const prefix = value.slice(0, cursor)
-  const match = THREAD_MENTION_QUERY_PATTERN.exec(prefix)
-  if (!match) return undefined
-  const query = match[1] ?? ""
-  return {
-    start: cursor - query.length - 1,
-    end: cursor,
-    query: query.trimStart(),
-  }
-}
-
 export function insertThreadMention(
   value: string,
   mention: ThreadMentionQuery,
   target: ThreadMentionTarget
 ): { value: string; cursor: number } {
-  const suffix = value.slice(mention.end)
-  const token = `@${target.name}${/^\s/u.test(suffix) ? "" : " "}`
-  return {
-    value: `${value.slice(0, mention.start)}${token}${suffix}`,
-    cursor: mention.start + token.length,
-  }
+  return replaceThreadMention(value, mention, "@" + target.name)
 }
 
 export function retainedThreadMentionIds(

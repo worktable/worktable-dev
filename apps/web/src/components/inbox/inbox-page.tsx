@@ -10,6 +10,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   answerText,
+  markdownPlainText,
   type ActivityActor,
   type PendingItem,
   type PendingResult,
@@ -584,7 +585,7 @@ function Words({ item }: { item: Asked }) {
   })
   return (
     <p className="mt-5 text-[1.0625rem] leading-[1.65rem] break-words whitespace-pre-line text-foreground">
-      {data?.message.body ?? item.excerpt}
+      {markdownPlainText(data?.message.body ?? item.excerpt)}
     </p>
   )
 }

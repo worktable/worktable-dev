@@ -43,3 +43,10 @@ html[data-worktable-embed] .dialog-backdrop {
   background-color: var(--navigation-backdrop);
   backdrop-filter: none !important;
 }
+
+/* Android prints backgrounds, which browsers leave off. Paper is white. */
+@media print {
+  html[data-worktable-embed] {
+    --background: #fff;
+  }
+}

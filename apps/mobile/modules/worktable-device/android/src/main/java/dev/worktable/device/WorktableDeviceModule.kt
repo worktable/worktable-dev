@@ -1,12 +1,18 @@
 package dev.worktable.device
 
+import android.app.UiModeManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.TimeUnit
@@ -41,11 +47,15 @@ class WorktableDeviceModule : Module() {
       AsyncFunction("clear") { view: SelectWords -> view.clear() }
     }
     View(SidewaysArea::class) {}
+    View(PasteArea::class) {
+      Events("onFiles")
+      Prop("words") { view: PasteArea, words: List<String> -> view.words = words }
+      Prop("marks") { view: PasteArea, marks: List<List<Double>> -> view.marks = marks.map(::markOf) }
+    }
     View(KeyboardRoom::class) { Events("onMove") }
     View(TextMarks::class) {
-      // Each mark is its color, radius, reach above and below the baseline, and to its sides.
       Prop("marks") { view: TextMarks, marks: List<List<Double>> ->
-        view.marks = marks.map { Mark(it[0].toLong().toInt(), it[1].toFloat(), it[2].toFloat(), it[3].toFloat(), it[4].toFloat()) }
+        view.marks = marks.map(::markOf)
       }
       Prop("text") { view: TextMarks, _: String -> view.invalidate() }
     }
@@ -65,8 +75,35 @@ class WorktableDeviceModule : Module() {
     AsyncFunction("openBrowser") { url: String ->
       openBrowser(requireNotNull(appContext.currentActivity), url)
     }
+    // The whole screen for a page. A swipe from an edge shows the bars for a moment.
+    AsyncFunction("fullScreen") { on: Boolean ->
+      val window = requireNotNull(appContext.currentActivity).window
+      WindowCompat.getInsetsController(window, window.decorView).run {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val bars = WindowInsetsCompat.Type.systemBars()
+        if (on) hide(bars) else show(bars)
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("print") { name: String ->
+      print(requireNotNull(appContext.currentActivity), name)
+    }.runOnQueue(Queues.MAIN)
+    // Android 12 keeps this itself, so even its launch screen is in the chosen look.
+    AsyncFunction("startIn") { look: String ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        appContext.reactContext?.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+          when (look) {
+            "light" -> UiModeManager.MODE_NIGHT_NO
+            "dark" -> UiModeManager.MODE_NIGHT_YES
+            else -> UiModeManager.MODE_NIGHT_AUTO
+          })
+      }
+    }
     AsyncFunction("openFile") { uri: String ->
       openFile(requireNotNull(appContext.currentActivity), uri)
+    }
+    AsyncFunction("saveFile") { uri: String, name: String ->
+      check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+      saveFile(requireNotNull(appContext.reactContext), uri, name)
     }
     AsyncFunction("pdfPages") { uri: String -> pdfPages(uri) }
     AsyncFunction("pdfPage") { uri: String, index: Int, width: Int ->

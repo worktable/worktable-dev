@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.webkit.CookieManager
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -49,26 +50,32 @@ internal object Routes {
   private const val MESSAGE = "$THREAD/messages/msg_[a-zA-Z0-9_-]+"
   private const val ATTACHMENT = "att_[a-f0-9]{32}"
   private const val COLLECTION = "$SPACE/records/[a-zA-Z0-9_-]+"
+  private const val DOC = "$SPACE/docs/[a-zA-Z0-9_%.~!*'()-]+(?:/[a-zA-Z0-9_%.~!*'()-]+)*"
   private val attachment = Regex("$THREAD/files/$ATTACHMENT")
   private val document = Regex("$SPACE/documents/file")
   private val allowed = mapOf(
-    "GET" to "workspace|spaces|home|pending(?:/history)?|search|recent|$SPACE(?:/(?:documents(?:/reference)?|records))?|$THREADS(?:/participants)?|$THREAD(?:/shared)?|$MESSAGE",
-    "POST" to "spaces|$THREADS|$THREAD/messages|$MESSAGE/(?:answer|reactions|retry|withdraw)|$THREAD/files/$ATTACHMENT/save|pending/done|$SPACE/(?:docs|documents/(?:reference|lifetime)|annotations/[a-zA-Z0-9_-]+/replies)|$COLLECTION/query",
-    "PUT" to "$THREAD/(?:place|lifetime)|$MESSAGE/assignment|home/pins|profile/navigation",
+    "GET" to "workspace|spaces|home|pending(?:/history)?|search|recent|activity(?:/agents)?|$SPACE(?:/(?:documents(?:/(?:reference|uses))?|records))?|$DOC|$THREADS(?:/participants)?|$THREAD(?:/shared)?|$MESSAGE",
+    "POST" to "spaces|$THREADS|$THREAD/messages|$MESSAGE/(?:answer|reactions|retry|withdraw)|$THREAD/files/$ATTACHMENT/save|pending/done|$SPACE/(?:docs|archive|restore|widgets|records|documents(?:/(?:reference|lifetime|(?:move|archive|restore|delete)(?:-folder)?))?|annotations/[a-zA-Z0-9_-]+/replies)|$DOC/title|$COLLECTION/query",
+    "PUT" to "$THREAD/(?:place|lifetime)|$MESSAGE/assignment|home/pins|profile/navigation|$SPACE(?:/(?:pins|doc-order))?",
     "PATCH" to THREAD,
-    "DELETE" to "$THREADS/uploads/$ATTACHMENT",
+    "DELETE" to "$THREADS/uploads/$ATTACHMENT|$SPACE",
   ).mapValues { Regex(it.value) }
-  private val uploads = Regex("$THREADS/uploads")
+  private val uploads = Regex("$THREADS/uploads|$SPACE/documents/file")
 
-  private fun path(route: String) = route.substringBefore('?').also {
-    require(!it.contains("..") && !it.contains('\\'))
+  private val climbs = Regex("\\.\\.|\\\\|%2e|%2f|%5c", RegexOption.IGNORE_CASE)
+
+  // Trying a refused address again can't help, so it says which it is.
+  private fun allow(route: String, pattern: Regex?) {
+    val path = route.substringBefore('?')
+    if (pattern?.matches(path) != true || climbs.containsMatchIn(path))
+      throw CodedException("ERR_ROUTE", "The app doesn't make this request", null)
   }
-  fun call(method: String, route: String) = require(allowed[method]?.matches(path(route)) == true)
-  fun upload(route: String) = require(uploads.matches(path(route)))
+  fun call(method: String, route: String) = allow(route, allowed[method])
+  fun upload(route: String) = allow(route, uploads)
   /** Whether the address always names the same bytes, as an attachment's does. */
   fun download(route: String): Boolean {
-    val kept = attachment.matches(path(route))
-    require(kept || document.matches(path(route)))
+    val kept = attachment.matches(route.substringBefore('?'))
+    allow(route, if (kept) attachment else document)
     return kept
   }
 }
@@ -132,8 +139,9 @@ internal class WorktableRequests {
   fun upload(context: Context, origin: String, route: String, uri: String, epoch: String, promise: Promise) {
     Routes.upload(route)
     val file = File(requireNotNull(Uri.parse(uri).path)).canonicalFile
-    require(listOf(context.cacheDir, context.filesDir).any { file.startsWith(it.canonicalFile) })
-    require(file.isFile && file.length() <= FILE_LIMIT)
+    if (listOf(context.cacheDir, context.filesDir).none { file.startsWith(it.canonicalFile) } ||
+      !file.isFile || file.length() > FILE_LIMIT)
+      throw CodedException("ERR_FILE", "This file can't be sent", null)
     val request = worktableRequest(origin, "/api/$route")
       .put(file.asRequestBody("application/octet-stream".toMediaType()))
     if (epoch.isNotEmpty()) request.header("X-Worktable-Content-Epoch", epoch)

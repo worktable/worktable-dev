@@ -1,7 +1,8 @@
-import type {
-  ConversationIdentity,
-  ThreadMember,
-  ParticipantRef,
+import {
+  THREAD_IDENTITY_NAME_MAX_LENGTH,
+  type ConversationIdentity,
+  type ThreadMember,
+  type ParticipantRef,
 } from "./threads"
 import { threadLinkLabel } from "./thread-files"
 export type ConversationIdentityOption = Pick<
@@ -57,6 +58,75 @@ export function commentMarkdown(comment: DraftComment) {
     "",
     ...literal(comment.text.trim()),
   ].join("\n")
+}
+
+/**
+ * How a Doc linked in a message reads while it is written: its name in brackets
+ * nobody types. It becomes a link when the message goes, unless its name was
+ * changed or taken out.
+ */
+export function docToken(title: string, value: string) {
+  const name =
+    title
+      .replace(/[〔〕\r\n]/g, " ")
+      .replaceAll("@", "＠")
+      .trim() || "Doc"
+  let token = `〔${name}〕`
+  for (let n = 2; value.includes(token); n++) token = `〔${name} ${n}〕`
+  return token
+}
+
+export function withDocLinks(
+  value: string,
+  docs: Array<{ token: string; title?: string; href: string }>
+) {
+  const byToken = new Map(docs.map((doc) => [doc.token, doc]))
+  return value.replace(/〔[^〔〕\n]+〕/g, (token) => {
+    const doc = byToken.get(token)
+    if (!doc) return token
+    const href = doc.href.replaceAll("(", "%28").replaceAll(")", "%29")
+    return `[${threadLinkLabel(doc.title ?? token.slice(1, -1))}](${href})`
+  })
+}
+
+/** An @ being typed, and the words after it up to the cursor. */
+export interface ThreadMentionQuery {
+  start: number
+  end: number
+  query: string
+}
+
+const THREAD_MENTION_QUERY_PATTERN = new RegExp(
+  `(?:^|[^\\p{L}\\p{N}_@])@([^\\n@]{0,${THREAD_IDENTITY_NAME_MAX_LENGTH}})$`,
+  "u"
+)
+
+export function threadMentionQuery(
+  value: string,
+  cursor: number
+): ThreadMentionQuery | undefined {
+  const match = THREAD_MENTION_QUERY_PATTERN.exec(value.slice(0, cursor))
+  if (!match) return undefined
+  const query = match[1] ?? ""
+  return {
+    start: cursor - query.length - 1,
+    end: cursor,
+    query: query.trimStart(),
+  }
+}
+
+/** Puts something in place of what was typed after the @. */
+export function replaceThreadMention(
+  value: string,
+  mention: Pick<ThreadMentionQuery, "start" | "end">,
+  words: string
+): { value: string; cursor: number } {
+  const suffix = value.slice(mention.end)
+  const token = words + (/^\s/u.test(suffix) ? "" : " ")
+  return {
+    value: value.slice(0, mention.start) + token + suffix,
+    cursor: mention.start + token.length,
+  }
 }
 
 export interface ThreadSubmissionIdentity {

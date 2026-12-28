@@ -2,8 +2,11 @@
 
 import { send, type EmbeddedAction, type EmbeddedHeader } from "./bridge"
 
-/** What a WebView can't do: it has no tabs and no print. */
-const NOT_HERE = new Set(["open-new-tab", "print-pdf"])
+/** What a WebView can't do: it has no tabs, and can't print a frame alone. */
+const NOT_HERE = new Set(["open-new-tab", "print-html", "print-pdf"])
+
+/** Newer versions of the app print the page it shows. */
+export const offerPrint = () => void NOT_HERE.delete("print-pdf")
 
 export interface HeaderAction extends EmbeddedAction {
   run: () => void

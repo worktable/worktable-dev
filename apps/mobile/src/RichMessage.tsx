@@ -18,7 +18,7 @@ import {
   threadFileFromHref,
   type ThreadFile,
 } from "../../../packages/types/src/thread-files"
-import { Photo, layout as s, useColors } from "./ui"
+import { radius, isPhoto, Photo, layout as s, useColors } from "./ui"
 import { font } from "./theme"
 import { useQuery } from "@tanstack/react-query"
 import { useSession } from "./session"
@@ -73,7 +73,6 @@ export function QuoteSource({ name }: { name: string }) {
     </View>
   )
 }
-const photo = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
 /** A thread's file, copied to this phone once. */
 export function useFile(
   path: string,
@@ -99,13 +98,12 @@ function OpenFile({
   close: () => void
 }) {
   const q = useFile(path, file, true)
-  if (q.data && photo(file.name)) return <Photo uri={q.data} close={close} />
   return (
     <FilePreview
       path={path + "/files/" + file.id}
       name={file.name}
       uri={q.data}
-      loading={q.isFetching}
+      loading={!q.data && q.isFetching}
       retry={q.isError ? () => void q.refetch() : undefined}
       close={close}
     />
@@ -113,7 +111,15 @@ function OpenFile({
 }
 // A picture keeps the room it needed, so coming back to it moves nothing.
 const shapes = new Map<string, number>()
-export function Picture({ id, uri }: { id: string; uri?: string }) {
+export function Picture({
+  id,
+  uri,
+  failed,
+}: {
+  id: string
+  uri?: string
+  failed?: () => void
+}) {
   const c = useColors()
   const [shape, setShape] = useState(shapes.get(id) ?? 1.25)
   const width = Math.min(240, 300 * shape)
@@ -121,6 +127,7 @@ export function Picture({ id, uri }: { id: string; uri?: string }) {
     <Image
       source={{ uri }}
       resizeMode="cover"
+      onError={failed}
       onLoad={({ nativeEvent: { source } }) => {
         if (!source.width || !source.height) return
         const next = Math.max(0.4, Math.min(3, source.width / source.height))
@@ -152,7 +159,7 @@ export function FileChip({ name, size }: { name: string; size?: number }) {
           alignSelf: "flex-start",
           gap: 8,
           minHeight: 44,
-          borderRadius: 12,
+          borderRadius: radius.control,
           paddingHorizontal: 10,
           paddingVertical: 6,
           backgroundColor: c.inset,
@@ -186,7 +193,7 @@ function Attachment({
   menu: () => void
 }) {
   const [full, show] = useState(false)
-  const image = photo(file.name)
+  const image = isPhoto(file.name)
   // A larger picture waits for a tap, so a scroll never spends someone's data.
   const q = useFile(path, file, image && file.size <= 12 * 1024 * 1024)
   return (
@@ -204,6 +211,51 @@ function Attachment({
         )}
       </Pressable>
       {full && <OpenFile file={file} path={path} close={() => show(false)} />}
+    </>
+  )
+}
+/** A picture from the web. One that doesn't load stays a link to it. */
+function WebPicture({
+  uri,
+  name,
+  menu,
+  visit,
+}: {
+  uri: string
+  name: string
+  menu: () => void
+  visit: () => void
+}) {
+  const c = useColors()
+  const [full, show] = useState(false)
+  const [failed, fail] = useState(false)
+  return (
+    <>
+      <Pressable
+        accessibilityLabel={name}
+        accessibilityRole={failed ? "link" : "imagebutton"}
+        onPress={failed ? visit : () => show(true)}
+        onLongPress={menu}
+        style={{ alignSelf: "flex-start" }}
+      >
+        {failed ? (
+          <Text
+            style={[
+              reading,
+              {
+                fontFamily: font.medium,
+                color: c.focus,
+                textDecorationLine: "underline",
+              },
+            ]}
+          >
+            {name}
+          </Text>
+        ) : (
+          <Picture id={uri} uri={uri} failed={() => fail(true)} />
+        )}
+      </Pressable>
+      {full && <Photo uri={uri} close={() => show(false)} />}
     </>
   )
 }
@@ -532,14 +584,27 @@ export const RichMessage = memo(function RichMessage({
   function line(t: Token, key: number, face: Face) {
     const children = t.children ?? []
     // Files on their own show as files. One named in a sentence stays there.
-    const files = children.flatMap((node) => {
+    const files = children.flatMap((node, index) => {
       const at =
         node.type === "link_open"
           ? node.attrGet("href")
           : node.type === "image"
             ? node.attrGet("src")
             : null
-      return (at && threadFileFromHref(at)) || []
+      const file = at && threadFileFromHref(at)
+      if (file)
+        return <Attachment key={index} file={file} path={path} menu={menu} />
+      return at && node.type === "image" && /^https:\/\//i.test(at) ? (
+        <WebPicture
+          key={index}
+          uri={at}
+          name={node.content || "Picture"}
+          menu={menu}
+          visit={() => link(at)}
+        />
+      ) : (
+        []
+      )
     })
     let within = 0
     const alone = children.every((node) => {
@@ -556,9 +621,7 @@ export const RichMessage = memo(function RichMessage({
     if (files.length && alone)
       return (
         <View key={key} style={{ gap: 6 }}>
-          {files.map((file) => (
-            <Attachment key={file.id} file={file} path={path} menu={menu} />
-          ))}
+          {files}
         </View>
       )
     const href =
@@ -830,7 +893,7 @@ export const RichMessage = memo(function RichMessage({
           minHeight: 44,
           paddingHorizontal: 15,
           paddingVertical: 10,
-          borderRadius: 16,
+          borderRadius: radius.card,
           borderWidth: 1,
           borderColor: chosen ? c.focus : answer ? c.edge : c.line,
           backgroundColor: pressed ? c.press : answer ? c.raised : undefined,

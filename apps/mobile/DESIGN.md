@@ -53,10 +53,14 @@ card, 24 for a sheet.
 | Who did it, to what, and when           | `Latest`, `Byline`, `WorkRow`       |
 | Two weeks at a glance                   | `Tracker`                           |
 | Views of one thing                      | `SwipeTabs`                         |
-| Narrowing a list                        | `Chip`, `Find`                      |
+| Narrowing a list                        | `Filters` with `Filter`, `Find`     |
 | The rest of a list                      | `More` in place, `Onward` to a page |
-| Things to do with what was held         | `Sheet` with `Choice`               |
+| Things to do with what was held         | `ActionSheet`, or `Actions`         |
 | Picking one of several                  | `Sheet` with `Option`               |
+| Picking a Space, a group, an icon       | `SpaceChoices`, `Groups`, `Icons`   |
+| Naming or renaming                      | `NameForm`                          |
+| Saying that something was done          | `notice`, with its undo             |
+| A day or a time                         | `dates.ts`                          |
 | An agent's question, wherever it shows  | `QuestionCard`, `AnswerBox`         |
 | Loading, nothing there, something wrong | `Busy`, `Empty`, `Failure`          |
 
@@ -67,6 +71,11 @@ is a link among words.
 **Icons.** `docIcon` gives a Doc the icon it has in the web app's sidebar. A Doc
 has the same icon wherever it is listed. No row has a chevron to say that it can
 be tapped.
+
+**Menus.** A thing has one menu, wherever it is listed: `DocSheet`, `SpaceSheet`,
+`GroupSheet`, `ThreadSheet`, `MessageSheet`. Its actions are a list of `Act`, made
+with `acts` so that one that doesn't apply is left out. What can be made is in
+`CreateSheet`, and what is about the person or this phone is in `AccountSheet`.
 
 **Color.** Cobalt means something to do, something chosen or something new. A
 Space's own color stays on its icon and the wells around its Docs, never on
@@ -90,6 +99,11 @@ the four places at the bottom don't swipe either. Use `Sideways`, or `Shelf` for
 cards, for anything that scrolls sideways: a plain ScrollView grows to fill the
 page, and inside a tab it can lose its swipe to the tabs.
 
+An action that needs an answer first leads on inside its sheet, with a way back.
+Return the same `<Sheet>` for each step and change its title and what is in it;
+another component's sheet would close and open again. What was typed stays while
+someone looks at another step.
+
 A sheet closes by pulling it down, tapping outside it or going back. The page
 behind it darkens where it is. Only the sheet moves.
 
@@ -110,11 +124,25 @@ motion gets none of it.
 Haptics are for Done, a reaction and a long press on a message. Nothing else
 buzzes.
 
+## Changing things
+
+`useWrite` makes a change: it shows at once, is taken back if the server says no,
+and then the lists that hold it are read again. `docs.ts`, `space-changes.ts`,
+`thread-changes.ts` and `arrange.ts` have every change there is, in words from
+one place. A screen calls those and never the server.
+
+A change that only takes something away can be undone from its notice. One that
+can't be undone asks first, in the same sheet.
+
 ## Loading and trouble
 
 A screen shows what this phone saw last, then reads again without a spinner.
 Only a first visit shows `Busy`, in the shape of what is coming. A spinner is
 for something someone just asked for.
+
+`live.tsx` listens for what others change. A screen that shows a list of work is
+kept up to date there, not with a timer. `Refresh` is for someone who pulls down
+to be sure. `Safe` keeps one part that breaks from taking the screen with it.
 
 Being offline is said once, above the list or in the thread. It never blocks
 what is already here.
@@ -123,4 +151,18 @@ what is already here.
 
 What a list holds, its order and its names come from `apps/web/src/lib`, such as
 `latest-docs.ts`, `space-files.ts` and `archiving.ts`. Change the rule there and
-both follow. Only drawing it belongs here.
+both follow. A rule both need goes in a file of its own that imports nothing but
+other rules, as `recent-list.ts` and `activity-sentence.ts` do. Only drawing it belongs here.
+
+## The phone's own parts
+
+What Android does better than JavaScript can is in `modules/worktable-device`,
+each a small view or function: `SelectWords` for words in a message,
+`KeyboardRoom` for the box above the keyboard, `PasteArea` for pictures pasted
+into it, `TextMarks` for the fill behind names and code, `SidewaysArea` for
+swipes inside tabs. The screen works without them on iPhone, where the plain
+view takes their place.
+
+Web pages open in `WorktableView`, which gives them the app's bar, menu and Back.
+A page says what it is called and what can be done with it, and the app draws
+that. `embedded/` in the web app is the other half.

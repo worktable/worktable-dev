@@ -1,4 +1,4 @@
-import { StyleSheet } from "react-native"
+import { StyleSheet, useWindowDimensions } from "react-native"
 import { font } from "./theme"
 
 // The app's one scale. DESIGN.md says what each is for. A screen that needs a
@@ -9,6 +9,10 @@ export const edge = 16
 /** Where a row's text starts, after a picture and after an icon. */
 export const inset = { face: 64, icon: 50, none: edge }
 export const radius = { small: 6, tile: 10, control: 12, card: 16, sheet: 24 }
+
+/** A height made for words, grown for someone who reads them larger. */
+export const useGrown = (height: number) =>
+  Math.round(height * Math.max(1, useWindowDimensions().fontScale))
 
 const sans = { includeFontPadding: false, fontFamily: font.medium }
 

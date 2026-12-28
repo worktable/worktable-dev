@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import {
   Image,
   Platform,
@@ -89,10 +89,21 @@ function ZoomPhoto({ uri }: { uri: string }) {
     </View>
   )
 }
-export function Photo({ uri, close }: { uri: string; close: () => void }) {
+export const isPhoto = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
+export function Photo({
+  uri,
+  close,
+  actions,
+}: {
+  uri: string
+  close: () => void
+  /** What can be done with it, in white. */
+  actions?: ReactNode
+}) {
   return (
     <FullScreen dark close={close}>
       <View style={[layout.bar, { justifyContent: "flex-end" }]}>
+        {actions}
         <Action
           compact
           icon={X}

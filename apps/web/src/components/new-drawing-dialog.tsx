@@ -16,6 +16,7 @@ import { listDocuments, writeDocumentSource } from "@/lib/documents-api"
 import { documentQueryKeys } from "@/lib/documents-queries"
 import { refusalReason } from "@/lib/http"
 import { documentPathKey } from "@/lib/document-views"
+import { freePath, nameSlug } from "@/lib/new-items"
 
 export function NewDrawingDialog({
   spaceId,
@@ -41,19 +42,12 @@ export function NewDrawingDialog({
     setError(null)
     try {
       const title = name.trim() || "Untitled drawing"
-      const slug =
-        title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "") || "drawing"
       const paths = new Set(
         (await listDocuments(spaceId, true)).map((item) =>
           documentPathKey(item.kind === "document" ? item.path : item.pathKey)
         )
       )
-      let path = `${folder}/${slug}`
-      for (let suffix = 2; paths.has(documentPathKey(path)); suffix += 1)
-        path = `${folder}/${slug}-${suffix}`
+      const path = freePath(`${folder}/${nameSlug(title, "drawing")}`, paths)
       const result = await writeDocumentSource(spaceId, {
         path,
         format: { id: QUICKDRAW_FORMAT, sourceVersion: 1 },

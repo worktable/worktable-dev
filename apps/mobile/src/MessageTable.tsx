@@ -3,7 +3,7 @@ import { ScrollView, View } from "react-native"
 import Maximize from "lucide-react-native/icons/maximize-2"
 import { BlockButton } from "./CodeBlock"
 import { Sideways } from "./controls"
-import { FullScreen, Top, useColors } from "./ui"
+import { radius, FullScreen, Top, useColors } from "./ui"
 
 /**
  * A message's table: ruled rows that scroll sideways when they're wider than
@@ -66,7 +66,7 @@ export function MessageTable({
             position: "absolute",
             top: 5,
             right: 0,
-            borderRadius: 6,
+            borderRadius: radius.small,
             borderWidth: 1,
             borderColor: c.line,
             backgroundColor: c.card,

@@ -1,8 +1,8 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
+import { startingNavigation } from "../../web/src/lib/navigation-changes.ts"
 import {
   arranged,
-  startingArrangement,
   destination,
   incomingPath,
   linkedTarget,
@@ -10,9 +10,9 @@ import {
   originFor,
   webMessage,
   within,
-  homeSections,
-  threads,
+  spaceRows,
   pending,
+  threadPath,
   parseNote,
   worktableName,
 } from "../src/model.ts"
@@ -52,7 +52,7 @@ test("connect only to an HTTPS origin, keeping ports and excluding credentials, 
   ])
     assert.equal(within(origin, url), false)
 })
-test("Home omits archived and missing pins, and identifies the same Doc by Space AND path", () => {
+test("an archived Space is listed apart from the ones in use", () => {
   const spaces = [
     {
       id: "a",
@@ -60,45 +60,28 @@ test("Home omits archived and missing pins, and identifies the same Doc by Space
       icon: "audio-lines",
       settings: { color: "purple" },
     },
-    { id: "b", name: "Design" },
+    { id: "b", name: "Design", permissions: { edit: true, manage: false } },
     {
       id: "old",
       name: "Old",
       settings: { archive: { archivedAt: "2026-12-23", archivedBy: "me" } },
     },
   ]
-  const docs = [{ path: "band/Set 1?#", title: "Set" }]
-  const runs = ["a", "a", "b", "unknown"].map((spaceId) => ({ spaceId, docs }))
-  const pins = ["missing", "active", "archived"].map((status) => ({
-    ...docs[0],
-    spaceId: "b",
-    status,
-  }))
-  const [first, middle, last] = homeSections({ spaces }, { runs, pins })
-  assert.equal(first.rows.length, 1)
-  assert.equal(middle.rows.length, 2)
-  assert.equal(middle.rows[0].symbol, "audio-lines")
-  assert.equal(middle.rows[0].color, "purple")
+  const [music, design] = spaceRows({ spaces })
+  assert.equal(music.symbol, "audio-lines")
+  assert.equal(music.color, "purple")
+  assert.equal(music.fixed, false)
+  assert.equal(design.fixed, true)
   assert.deepEqual(
-    last.rows.map((r) => r.path),
-    [
-      "/spaces/a/documents/band/Set%201%3F%23",
-      "/spaces/b/documents/band/Set%201%3F%23",
-    ]
+    [spaceRows({ spaces }), spaceRows({ spaces }, true)].map((rows) =>
+      rows.map((row) => row.spaceId)
+    ),
+    [["a", "b"], ["old"]]
   )
   assert.throws(() => worktableName({ name: "Invalid" }))
 })
 test("open the specific message or comment, preserving personal and Space locations", () => {
-  const personal = {
-    id: "thr_x",
-    location: { kind: "worktable" },
-    title: "Music",
-    lastMessage: { excerpt: "Hello" },
-  }
-  assert.equal(
-    threads({ threads: [personal] })[0].path,
-    "/threads/worktable/thr_x"
-  )
+  assert.equal(threadPath("thr_x"), "/threads/worktable/thr_x")
   const items = [
     {
       kind: "threadRequest",
@@ -137,11 +120,10 @@ test("open the specific message or comment, preserving personal and Space locati
       "/spaces/band/documents/concert/schedule#comment-abc",
     ]
   )
-  assert.throws(() =>
-    pending({ items: [{ ...items[1], docPath: "../other" }] })
-  )
-  assert.throws(() =>
-    threads({ threads: [{ ...personal, location: { kind: "space" } }] })
+  // One that can't be opened leaves the rest.
+  assert.equal(
+    pending({ items: [{ ...items[1], docPath: "../other" }, items[1]] }).length,
+    1
   )
 })
 test("a shared photo may be untitled, an empty or mismatched record cannot replace a capture", () => {
@@ -160,7 +142,6 @@ import {
   empty,
   messageBody,
   answering,
-  mentionAt,
   outgoingRequest,
   withReceipt,
 } from "../src/message.ts"
@@ -203,15 +184,10 @@ test("a message asks the one agent in the thread, answers what it replies to, an
   // Something written for later never counts as the answer.
   assert.equal(outgoingRequest({ ...job, apart: true }).responseTo, null)
 })
-test("typing @ finds a name, and an address isn't one", () => {
-  assert.deepEqual(mentionAt("Could @Sc"), { start: 6, query: "Sc" })
-  assert.deepEqual(mentionAt("@"), { start: 0, query: "" })
-  assert.equal(mentionAt("Write to me@home"), undefined)
-  assert.equal(mentionAt("@Scout\nThanks"), undefined)
-})
 test("a grouped comment and Doc reference survive together, a local photo is never sent as a path", () => {
   const d = {
     ...empty(),
+    text: "See 〔Sunday〕 first",
     comments: [
       {
         author: "Scout",
@@ -222,6 +198,7 @@ test("a grouped comment and Doc reference survive together, a local photo is nev
     ],
     docs: [
       {
+        token: "〔Sunday〕",
         spaceId: "music",
         path: "Sunday (final)",
         title: "Sunday",
@@ -231,7 +208,7 @@ test("a grouped comment and Doc reference survive together, a local photo is nev
   }
   assert.equal(
     messageBody(d),
-    "> [Scout](#msg_source)\n> &#64;Sam &#91;this&#93;(url)\n\nKeep it.\n\n[Sunday](/spaces/music/documents/Sunday%20%28final%29?wtRef=doc_x)"
+    "> [Scout](#msg_source)\n> &#64;Sam &#91;this&#93;(url)\n\nKeep it.\n\nSee [Sunday](/spaces/music/documents/Sunday%20%28final%29?wtRef=doc_x) first"
   )
   assert.throws(() => messageBody({ ...d, files: [{ uri: "file:///secret" }] }))
   const file = { id: "att_" + "a".repeat(32), name: "photo.jpg", size: 40 }
@@ -343,7 +320,9 @@ test("Spaces keep the pins and groups the web app shows", () => {
   const names = (sections) =>
     sections.map((s) => [s.title, s.data.map((r) => r.spaceId).join("")])
   assert.deepEqual(names(arranged(rows)), [["", "abc"]])
-  const start = startingArrangement(rows)
+  const start = startingNavigation(
+    rows.map((row) => ({ id: row.spaceId, group: row.group }))
+  )
   assert.deepEqual(names(arranged(rows, start)), [
     ["Side Quests", "ac"],
     ["Spaces", "b"],

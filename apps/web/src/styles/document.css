@@ -9,6 +9,11 @@ html[data-worktable-embed] .worktable-document-content {
   @apply px-4.5 pt-5 sm:px-8 sm:pt-10;
 }
 
+/* There is no web header or sidebar for the first view of a Doc to clear. */
+html[data-worktable-embed] #worktable-opening-preview:not(:empty) {
+  inset: 0;
+}
+
 /* Its bar shows that a Doc is still opening: its actions aren't there yet. */
 html[data-worktable-embed]
   #worktable-opening-preview

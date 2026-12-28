@@ -27,6 +27,7 @@ import {
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
 import { Clock, Notices } from "./Notice"
+import { Safe } from "./states"
 import {
   device,
   forget,
@@ -36,19 +37,20 @@ import {
   savedWorkspace,
 } from "./device"
 import { originFor, webLink, worktableName } from "./model"
+import { Session } from "./live"
 import { browser, useIncomingLink } from "./links"
 import { Action, Brand, layout as s, useColors } from "./ui"
 import {
-  Session,
   useSession,
   type Workspace,
   refresh,
   scopeOf,
   refreshWork,
-  threadLists,
 } from "./session"
 import { Capture } from "./Capture"
 import { WarmWeb, WorktableView } from "./WorktableView"
+import { Activity } from "./Activity"
+import { Archived } from "./Archived"
 import { Browse } from "./Browse"
 import { NewThread } from "./New"
 import { NotesScreen } from "./Notes"
@@ -59,6 +61,7 @@ import { ConversationView } from "./Conversation"
 import { ItemScreen } from "./Item"
 import { useKeepNewThreadDrafts } from "./drafts"
 import { noteOpened } from "./visit"
+import { noteRecent } from "./recent"
 import type { Routes, Screen } from "./navigation"
 import { dropAnswers } from "./questions"
 
@@ -72,12 +75,18 @@ const disconnected = { origin: "", workspace: { id: "", name: "Worktable" } }
 function Web({ route }: Screen<"Web">) {
   const { origin } = useSession()
   const cache = useQueryClient()
-  useEffect(() => noteOpened(route.params.path), [route.params.path])
+  useEffect(() => {
+    noteOpened(route.params.path)
+    // Its own page says the rest, once it is there.
+    noteRecent(route.params.path, route.params.title)
+  }, [route.params.path])
   useEffect(
     () => () => {
+      // The stream says when a thread or the Inbox changes. A Doc's own page
+      // is the only one to say what it did to the Doc.
       const space = /^\/spaces\/([\w-]+)/.exec(route.params.path)?.[1]
-      refreshWork(cache, space)
-      refresh(cache, "pending", ...threadLists)
+      if (space) refreshWork(cache, space)
+      else refresh(cache, "workspace")
     },
     [cache, route.params.path]
   )
@@ -401,6 +410,11 @@ function Phone() {
         }}
       >
         <Stack.Navigator
+          screenLayout={({ navigation, children }) => (
+            <Safe back={navigation.canGoBack() ? navigation.goBack : undefined}>
+              {children}
+            </Safe>
+          )}
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: c.paper },
@@ -426,7 +440,9 @@ function Phone() {
           />
           <Stack.Screen name="Item" component={ItemScreen} />
           <Stack.Screen name="Notes" component={NotesScreen} />
+          <Stack.Screen name="Activity" component={Activity} />
           <Stack.Screen name="Space" component={Space} />
+          <Stack.Screen name="Archived" component={Archived} />
           <Stack.Screen
             name="Capture"
             component={NoteScreen}

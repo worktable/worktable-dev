@@ -16,6 +16,7 @@ import type {
   ThreadMessage,
 } from "../../../packages/types/src/threads"
 import { markdownPlainText } from "../../../packages/types/src/markdown"
+import { timeOf } from "./dates"
 import { preview } from "./model"
 import { messageBody } from "./message"
 import { Passage } from "./Passage"
@@ -23,7 +24,7 @@ import { FadeIn, Presence, TypingDots } from "./motion"
 import { font } from "./theme"
 import { FileChip, Picture, quoted, RichMessage } from "./RichMessage"
 import type { Job } from "./sending"
-import { Avatar, layout as s, useColors } from "./ui"
+import { radius, Avatar, layout as s, useColors } from "./ui"
 
 export type Look = { platform?: string; icon?: string | null }
 /** What a row can ask of its thread. One object that never changes. */
@@ -39,26 +40,6 @@ export type MessageActions = {
   details: () => void
 }
 
-export const clock = (iso: string | number) =>
-  new Date(iso).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  })
-
-export function dayLabel(iso: string | number) {
-  const date = new Date(iso),
-    today = new Date(),
-    yesterday = new Date()
-  yesterday.setDate(today.getDate() - 1)
-  if (date.toDateString() === today.toDateString()) return "Today"
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday"
-  return date.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
-  })
-}
 export function Day({ label, first }: { label: string; first?: boolean }) {
   const c = useColors()
   const rule = <View style={{ flex: 1, height: 1, backgroundColor: c.line }} />
@@ -217,7 +198,7 @@ function ReadAvatars({
               marginLeft: index ? -6 : -2,
               borderWidth: 2,
               borderColor: c.chat,
-              borderRadius: 12,
+              borderRadius: radius.control,
             }}
           >
             <Avatar
@@ -319,7 +300,7 @@ export const MessageRow = memo(function MessageRow({
               justifyContent: mine ? "flex-end" : "flex-start",
               marginTop: gap(grouped, first && !day),
               gap: 10,
-              borderRadius: 12,
+              borderRadius: radius.control,
               backgroundColor: highlighted ? c.focus + "16" : undefined,
             },
           ]}
@@ -366,7 +347,7 @@ export const MessageRow = memo(function MessageRow({
                   {who}
                 </Text>
                 <Text style={[small, { color: c.muted + "bf" }]}>
-                  {clock(m.createdAt)}
+                  {timeOf(m.createdAt)}
                 </Text>
               </View>
             )}
@@ -421,7 +402,6 @@ export const MessageRow = memo(function MessageRow({
                   return (
                     <Pressable
                       key={item}
-                      hitSlop={5}
                       accessibilityRole="button"
                       accessibilityLabel={
                         item + ", " + by.map((r) => r.name).join(", ")
@@ -431,10 +411,12 @@ export const MessageRow = memo(function MessageRow({
                       onLongPress={() =>
                         Alert.alert(item, by.map((r) => r.name).join(", "))
                       }
-                      style={[
+                      hitSlop={{ top: 6, bottom: 8, left: 2, right: 2 }}
+                      style={({ pressed }) => [
                         s.row,
                         {
-                          height: 26,
+                          opacity: pressed ? 0.6 : 1,
+                          minHeight: 26,
                           gap: 4,
                           backgroundColor: own ? c.selected : c.inset,
                           borderWidth: 1,
@@ -455,11 +437,11 @@ export const MessageRow = memo(function MessageRow({
             )}
             <Presence open={timed}>
               <Text style={[small, { color: c.muted + "bf", paddingTop: 4 }]}>
-                {clock(m.createdAt)}
+                {timeOf(m.createdAt)}
               </Text>
             </Presence>
             <Presence open={!!failed || readers.length > 0}>
-              <View style={[s.row, { gap: 6, height: 28, paddingTop: 4 }]}>
+              <View style={[s.row, { gap: 6, minHeight: 28, paddingTop: 4 }]}>
                 {failed && (
                   <FadeIn>
                     <Pressable

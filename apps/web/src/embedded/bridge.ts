@@ -23,6 +23,8 @@ export interface EmbeddedHeader {
   title?: string
   subtitle?: string
   status?: string
+  /** A document's format, for the icon it is remembered by. */
+  format?: string
   actions: EmbeddedAction[]
 }
 
@@ -32,6 +34,7 @@ type Message =
   | { type: "navigate"; path: string; title?: string }
   | { type: "replace"; path: string }
   | { type: "close" }
+  | { type: "print" }
   | { type: "download"; path: string; name: string }
   | { type: "download"; name: string; mime: string; data: string }
 

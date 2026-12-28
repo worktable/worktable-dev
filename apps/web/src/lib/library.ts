@@ -1,5 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 import { useSkillLibrariesEnabled } from "@/hooks/use-deployment-info"
+import type { SkillLibraryRef } from "@worktable/types"
 import { fetchJSON } from "./http.ts"
 
 // Skill libraries: Docs people add for agents, live at a saved version.
@@ -8,10 +9,7 @@ import { fetchJSON } from "./http.ts"
 // screen shows of it in library-view.ts. A Doc learns whether it is a skill
 // from its own page, not from here.
 
-export type LibraryRef =
-  | { kind: "worktable" }
-  | { kind: "space"; spaceId: string }
-  | { kind: "agent"; participantId: string }
+export type LibraryRef = SkillLibraryRef
 
 /** One library entry as GET /api/library shows it to a person. */
 export interface LibraryEntry {
@@ -55,13 +53,7 @@ export const skillTitle = (
   entry: Pick<LibraryEntry, "docTitle" | "docArchived" | "name">
 ) => entry.docTitle?.trim() || entry.docArchived?.title.trim() || entry.name
 
-/** One key per library, to group and filter by. */
-export const libraryKey = (library: LibraryRef) =>
-  library.kind === "space"
-    ? `space:${library.spaceId}`
-    : library.kind === "agent"
-      ? `agent:${library.participantId}`
-      : "worktable"
+export { libraryKey } from "@worktable/types"
 
 export const libraryQueryKey = ["library"] as const
 

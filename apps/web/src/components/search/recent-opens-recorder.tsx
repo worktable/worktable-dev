@@ -2,8 +2,8 @@ import { useEffect } from "react"
 import { useRouterState } from "@tanstack/react-router"
 import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
 import { useWorkspace } from "@/lib/queries"
+import { isRecentOpenRole } from "@/lib/recent-list"
 import {
-  isRecentOpenRole,
   noteRecentRoute,
   recordRecentOpen,
 } from "@/lib/recent-opens"

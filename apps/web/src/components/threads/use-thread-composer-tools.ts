@@ -43,7 +43,8 @@ function useDocOptions(query: string | undefined, location: ThreadLocation) {
     ...searchQueryOptions(
       {
         query: settled ?? "",
-        kind: "doc",
+        // Anything with a page of its own can be linked.
+        kind: ["doc", "html", "drawing", "file"],
         maxResults: 30,
       },
       { refreshWhileIndexing: false }

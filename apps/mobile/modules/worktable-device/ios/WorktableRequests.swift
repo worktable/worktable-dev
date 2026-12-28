@@ -1,4 +1,5 @@
 import CryptoKit
+import ExpoModulesCore
 import Foundation
 import WebKit
 
@@ -14,20 +15,28 @@ private enum Routes {
   static let message = "\(thread)/messages/msg_[a-zA-Z0-9_-]+"
   static let attachment = "att_[a-f0-9]{32}"
   static let collection = "\(space)/records/[a-zA-Z0-9_-]+"
+  static let doc = "\(space)/docs/[a-zA-Z0-9_%.~!*'()-]+(?:/[a-zA-Z0-9_%.~!*'()-]+)*"
   static let allowed = [
-    "GET": "workspace|spaces|home|pending(?:/history)?|search|recent|\(space)(?:/(?:documents(?:/reference)?|records))?|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
-    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:answer|reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|\(space)/(?:docs|documents/(?:reference|lifetime)|annotations/[a-zA-Z0-9_-]+/replies)|\(collection)/query",
-    "PUT": "\(thread)/(?:place|lifetime)|\(message)/assignment|home/pins|profile/navigation",
+    "GET": "workspace|spaces|home|pending(?:/history)?|search|recent|activity(?:/agents)?|\(space)(?:/(?:documents(?:/(?:reference|uses))?|records))?|\(doc)|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
+    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:answer|reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|\(space)/(?:docs|archive|restore|widgets|records|documents(?:/(?:reference|lifetime|(?:move|archive|restore|delete)(?:-folder)?))?|annotations/[a-zA-Z0-9_-]+/replies)|\(doc)/title|\(collection)/query",
+    "PUT": "\(thread)/(?:place|lifetime)|\(message)/assignment|home/pins|profile/navigation|\(space)(?:/(?:pins|doc-order))?",
     "PATCH": thread,
-    "DELETE": "\(threads)/uploads/\(attachment)",
+    "DELETE": "\(threads)/uploads/\(attachment)|\(space)",
   ]
+  static let uploads = "\(threads)/uploads|\(space)/documents/file"
 
   static func matches(_ route: String, _ pattern: String) -> Bool {
     let path = String(route.prefix { $0 != "?" })
-    return !path.contains("..") && !path.contains("\\")
+    return path.range(of: "\\.\\.|\\\\|%2e|%2f|%5c", options: [.regularExpression, .caseInsensitive]) == nil
       && path.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
   }
 }
+
+// Trying a refused address or file again can't help, so each says which it is.
+private let refusedRoute = Exception(
+  name: "RefusedRoute", description: "The app doesn't make this request", code: "ERR_ROUTE")
+private let refusedFile = Exception(
+  name: "RefusedFile", description: "This file can't be sent", code: "ERR_FILE")
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
   func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -74,7 +83,7 @@ enum WorktableRequests {
   static func call(_ origin: String, _ route: String, _ method: String,
                    _ payload: String, _ epoch: String) async throws -> [String: Any] {
     let login = method == "POST" && route == "login"
-    guard login || Routes.matches(route, Routes.allowed[method] ?? "(?!)") else { throw URLError(.badURL) }
+    guard login || Routes.matches(route, Routes.allowed[method] ?? "(?!)") else { throw refusedRoute }
     var request = try await request(origin, login ? "/auth/login" : "/api/" + route)
     request.httpMethod = method
     if !login && !epoch.isEmpty { request.setValue(epoch, forHTTPHeaderField: "X-Worktable-Content-Epoch") }
@@ -88,11 +97,12 @@ enum WorktableRequests {
 
   /** Send one of the app's own files without copying it through JavaScript. */
   static func upload(_ origin: String, _ route: String, _ uri: String, _ epoch: String) async throws -> [String: Any] {
-    guard Routes.matches(route, "\(Routes.threads)/uploads"), let file = URL(string: uri), file.isFileURL,
+    guard Routes.matches(route, Routes.uploads) else { throw refusedRoute }
+    guard let file = URL(string: uri), file.isFileURL,
           file.standardizedFileURL.resolvingSymlinksInPath().path
             .hasPrefix(URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"),
           let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= fileLimit
-    else { throw URLError(.badURL) }
+    else { throw refusedFile }
     var request = try await request(origin, "/api/" + route)
     request.httpMethod = "PUT"
     // A photo on a slow connection can take minutes. Idle time still ends it.
@@ -106,7 +116,7 @@ enum WorktableRequests {
   /** Read a file into the app's cache, once for an attachment. */
   static func download(_ origin: String, _ route: String, _ name: String) async throws -> [String: Any] {
     let kept = Routes.matches(route, "\(Routes.thread)/files/\(Routes.attachment)")
-    guard kept || Routes.matches(route, "\(Routes.space)/documents/file") else { throw URLError(.badURL) }
+    guard kept || Routes.matches(route, "\(Routes.space)/documents/file") else { throw refusedRoute }
     let files = FileManager.default
     let key = SHA256.hash(data: Data("\(origin)/\(route)".utf8)).prefix(16)
       .map { String(format: "%02x", $0) }.joined()

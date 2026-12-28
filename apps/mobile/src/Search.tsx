@@ -1,36 +1,88 @@
-import { useMemo, useRef, useState, type ComponentRef } from "react"
+import { useRef, useState, type ComponentRef, type ReactNode } from "react"
 import { FlatList, TextInput, View } from "react-native"
-import { useQueryClient } from "@tanstack/react-query"
-import type { HomeFeed } from "../../../packages/types/src/activity"
+import type { LucideIcon } from "lucide-react-native"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
 import Database from "lucide-react-native/icons/database"
+import History from "lucide-react-native/icons/history"
+import Library from "lucide-react-native/icons/library"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import SearchIcon from "lucide-react-native/icons/search"
+import Settings from "lucide-react-native/icons/settings"
 import X from "lucide-react-native/icons/x"
-import type { ThreadListItem } from "../../../packages/types/src/threads"
-import { documentPath, preview, type Row } from "./model"
-import type { Screen } from "./navigation"
-import { useSearch, type Hit } from "./search"
-import { homeFeed, spaceFeed, threadList, useSpaces } from "./session"
+import { searchResultKind } from "../../../packages/types/src/search-kinds"
+import { libraryKey } from "../../../packages/types/src/library-key"
+import { recentOpenSpace, type RecentOpen } from "../../web/src/lib/recent-list"
+import { matchPlaces } from "../../web/src/lib/search-places"
+import { tabs } from "./bars"
+import { Filter, Filters, SpaceFilter, SpaceFilterSheet } from "./Filters"
+import { documentPath, preview } from "./model"
+import { useDestination, type Screen } from "./navigation"
+import { recentOpens } from "./recent"
+import { useRecentDocs, useSearch, type Hit, type Kind } from "./search"
+import { useSpaces } from "./session"
 import { Busy, Failure, listStyle } from "./states"
-import { target, ThreadLink } from "./Threads"
 import {
   Action,
   docIcon,
   Empty,
-  IconDivider,
+  Option,
   RowLink,
   SectionTitle,
+  Sheet,
   SpaceIcon,
   layout as s,
   useColors,
 } from "./ui"
-import { docRow, openDoc } from "./work"
+import { openDoc } from "./work"
 
-type Result = { space: Row; hit?: undefined } | { hit: Hit; space?: undefined }
+const kinds: [Kind | undefined, string][] = [
+  [undefined, "Everything"],
+  ["doc", "Docs"],
+  ["html", "HTML Docs"],
+  ["drawing", "Drawings"],
+  ["file", "Files"],
+  ["record", "Records"],
+  ["thread", "Threads"],
+]
+
+type Result = {
+  key: string
+  title: string
+  icon?: LucideIcon
+  leading?: ReactNode
+  detail?: string
+  /** The heading over it, when it starts a group. */
+  heading?: string
+  open: () => void
+}
+
+/** What a page someone opened is, for the filter. */
+function kindOf(open: RecentOpen): Kind | undefined {
+  if (open.role === "thread") return "thread"
+  if (open.role === "document")
+    return searchResultKind({
+      type: "doc",
+      format: open.formatId ? { id: open.formatId } : undefined,
+    })
+  return open.role === "skill" ? undefined : "record"
+}
+
+function recentIcon(open: RecentOpen) {
+  if (open.role === "document") return docIcon(open.formatId, open.path)
+  if (open.role === "thread") return MessagesSquare
+  return open.role === "skill" ? Library : Database
+}
+
+function hitIcon(hit: Hit) {
+  if (hit.skill) return Library
+  if (hit.type === "thread") return MessagesSquare
+  return hit.type === "record" ? Database : docIcon(hit.format?.id, hit.path)
+}
 
 /** Where a hit that isn't a message opens. */
 function hitPath(hit: Hit) {
+  if (hit.skill)
+    return `/library/${encodeURIComponent(libraryKey(hit.skill.library))}/${encodeURIComponent(hit.skill.id)}`
   const space = "/spaces/" + encodeURIComponent(hit.spaceId!)
   if (hit.type === "record" && hit.collectionId)
     return [space, "records", hit.collectionId, hit.recordId]
@@ -43,58 +95,64 @@ function hitPath(hit: Hit) {
 export function Search({ route, navigation: nav }: Screen<"Search">) {
   const [query, set] = useState("")
   const field = useRef<ComponentRef<typeof TextInput>>(null)
-  const { thread, threads, space } = route.params,
+  const { thread } = route.params,
     c = useColors()
-  const q = useSearch(query, route.params)
-  const cache = useQueryClient()
+  const [kind, only] = useState<Kind | undefined>(
+    route.params.threads ? "thread" : undefined
+  )
+  const [space, within] = useState(route.params.space)
+  const [picking, pick] = useState<"kind" | "space">()
+  const q = useSearch(query, { thread, space, kind, archived: true })
   const spaceRows = useSpaces().rows
-  const recentThreads = cache
-    .getQueryData<{ threads: ThreadListItem[] }>([threadList])
-    ?.threads.filter(
-      (t) =>
-        !space || (t.location.kind === "space" && t.location.spaceId === space)
-    )
-    .slice(0, 4)
-  const recent = useMemo(() => {
-    const home = cache.getQueryData<HomeFeed>([
-      space ? spaceFeed(space) : homeFeed,
-    ])
-    const found = new Map<string, Row>()
-    for (const run of home?.runs ?? []) {
-      const place = spaceRows.find((row) => row.spaceId === run.spaceId)
-      if (!place) continue
-      for (const doc of run.docs) {
-        const row = docRow(run.spaceId, doc, place.title)
-        if (!found.has(row.path)) found.set(row.path, row)
-      }
-    }
-    return [...found.values()].slice(0, 6)
-  }, [cache, space, spaceRows])
+  const visit = useDestination(nav)
   const text = query.trim()
   const marked = [query, ...(q.data?.corrected ?? [])].join(" ")
-  const results = useMemo<Result[]>(() => {
-    const words = text.toLowerCase().split(/\s+/).filter(Boolean)
-    return [
-      // Spaces are already here, so they match as someone types.
-      ...(thread || threads || space || !words.length
-        ? []
-        : spaceRows
-            .filter((row) => {
-              const name = row.title.toLowerCase()
-              return words.every((word) => name.includes(word))
-            })
-            .slice(0, 5)
-            .map((row) => ({ space: row }))),
-      ...(q.waiting ? [] : (q.data?.results ?? [])).map((hit) => ({ hit })),
-    ]
-  }, [text, spaceRows, q.data, q.waiting, thread, threads, space])
+  const place = spaceRows.find((row) => row.spaceId === space)
   const label = thread
     ? "Search This Thread"
-    : threads
-      ? "Search Threads"
-      : space
-        ? "Search This Space"
-        : "Search"
+    : place
+      ? "Search " + place.title
+      : "Search"
+  // Read as search opens, so the list holds still while its pages open.
+  const [opened] = useState(recentOpens)
+  const recent = opened
+    .filter((open) => {
+      const at = recentOpenSpace(open)
+      return (
+        // Only pages in Spaces this person can still open.
+        (!at || spaceRows.some((row) => row.spaceId === at)) &&
+        (!space || at === space) &&
+        (!kind || kindOf(open) === kind)
+      )
+    })
+    .slice(0, 12)
+  // Until something has been opened on this phone, what others changed.
+  const latest = useRecentDocs(space)
+  const recentRows: Result[] = recent.length
+    ? recent.map((open) => ({
+        key: open.path,
+        title: open.title,
+        icon: recentIcon(open),
+        detail: space
+          ? undefined
+          : spaceRows.find((row) => row.spaceId === recentOpenSpace(open))
+              ?.title,
+        open: () => {
+          if (!visit(open.path, open.title))
+            nav.push("Web", { path: open.path, title: open.title })
+        },
+      }))
+    : kind || opened.length
+      ? []
+      : latest.map((row) => ({
+          key: row.path,
+          title: row.title,
+          icon: docIcon(row.format, row.pathInSpace),
+          detail: space ? undefined : row.detail,
+          open: () => openDoc(nav, row),
+        }))
+  if (recentRows[0])
+    recentRows[0].heading = recent.length ? "Recent" : "Recent Docs"
   function openHit(hit: Hit) {
     if (hit.threadId && thread)
       nav.popTo("Conversation", {
@@ -112,6 +170,65 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
     else if (hit.spaceId)
       nav.push("Web", { title: hit.title, path: hitPath(hit) })
   }
+  /** The app's own pages and the Spaces, which match as someone types. */
+  const places = [
+    ...tabs.map(([name, icon]) => ({
+      id: name,
+      name,
+      icon,
+      open: () => nav.popTo("Start", { page: name }),
+    })),
+    {
+      id: "Activity",
+      name: "Activity",
+      icon: History,
+      open: () => nav.push("Activity"),
+    },
+    {
+      id: "Library",
+      name: "Library",
+      icon: Library,
+      open: () => nav.push("Web", { path: "/library/", title: "Library" }),
+    },
+    {
+      id: "Settings",
+      name: "Settings",
+      icon: Settings,
+      open: () => nav.push("Web", { path: "/settings", title: "Settings" }),
+    },
+    ...spaceRows.map((row) => ({
+      id: row.path,
+      name: row.title,
+      detail: "Space",
+      leading: <SpaceIcon row={row} />,
+      open: () => nav.push("Space", { row }),
+    })),
+  ]
+  const hits = q.data?.results ?? []
+  const archived = hits.findIndex((hit) => hit.archived)
+  const results: Result[] = [
+    // A filter narrows to content.
+    ...(thread || kind || space ? [] : matchPlaces(places, text)).map(
+      ({ id, name, ...place }) => ({ ...place, key: id, title: name })
+    ),
+    ...hits.map((hit, index) => ({
+      key: index + (hit.messageId ?? hit.path ?? hit.recordId ?? ""),
+      title: hit.title,
+      icon: hitIcon(hit),
+      detail: [
+        !place &&
+          (hit.skill
+            ? (hit.skill.libraryName ?? "Library")
+            : spaceRows.find((row) => row.spaceId === hit.spaceId)?.title),
+        hit.author,
+        hit.excerpt && preview(hit.excerpt),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      heading: index === archived ? "Archived" : undefined,
+      open: () => openHit(hit),
+    })),
+  ]
   return (
     <>
       <View
@@ -157,106 +274,69 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
           />
         )}
       </View>
-      {!text ? (
-        !thread && (
-          <FlatList
-            data={threads ? [] : recent}
-            keyExtractor={(row) => row.path}
-            ItemSeparatorComponent={IconDivider}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={listStyle}
-            ListHeaderComponent={
-              <>
-                {!!recentThreads?.length && (
-                  <>
-                    <SectionTitle title="Recent Threads" />
-                    {recentThreads.map((t) => (
-                      <ThreadLink
-                        key={t.id}
-                        thread={t}
-                        waiting={false}
-                        open={(t) => nav.push("Conversation", target(t))}
-                      />
-                    ))}
-                  </>
-                )}
-                {!threads && !!recent.length && (
-                  <SectionTitle title="Recent Docs" />
-                )}
-              </>
-            }
-            renderItem={({ item }) => (
-              <RowLink
-                title={item.title}
-                detail={space ? undefined : item.detail}
-                icon={docIcon(item.format, item.pathInSpace)}
-                at={item.at}
-                onPress={() => openDoc(nav, item)}
-              />
-            )}
+      {!thread && (
+        <Filters>
+          <Filter
+            title={kinds.find(([key]) => key === kind)![1]}
+            on={!!kind}
+            onPress={() => pick("kind")}
           />
-        )
-      ) : (
+          <SpaceFilter space={place} onPress={() => pick("space")} />
+        </Filters>
+      )}
+      {(!!text || !thread) && (
         <FlatList
-          data={results}
-          keyExtractor={(item, index) =>
-            item.space ? item.space.path : index + (item.hit.messageId ?? "")
-          }
+          data={text ? results : recentRows}
+          keyExtractor={(row) => row.key}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={listStyle}
           ListEmptyComponent={
-            q.waiting ? (
+            !text ? undefined : q.waiting || q.data?.indexing ? (
               <Busy />
             ) : q.isError ? (
               <Failure retry={() => void q.refetch()} />
             ) : (
-              <Empty
-                title={q.data?.indexing ? "Still indexing" : "Nothing found"}
-                icon={SearchIcon}
-              />
+              <Empty title="Nothing found" icon={SearchIcon} />
             )
           }
           ListFooterComponent={
-            results.length && q.waiting ? (
+            text && results.length && (q.waiting || q.data?.indexing) ? (
               <Busy />
-            ) : q.data?.indexing ? (
-              <Action label="Search Again" onPress={() => void q.refetch()} />
             ) : undefined
           }
-          renderItem={({ item: { space, hit } }) => {
-            if (space)
-              return (
-                <RowLink
-                  title={space.title}
-                  highlight={marked}
-                  detail="Space"
-                  leading={<SpaceIcon row={space} />}
-                  onPress={() => nav.push("Space", { row: space })}
-                />
-              )
-            const place = spaceRows.find((row) => row.spaceId === hit.spaceId)
-            return (
+          renderItem={({ item: { heading, open, ...row } }) => (
+            <>
+              {heading && <SectionTitle title={heading} />}
               <RowLink
-                title={hit.title}
-                highlight={marked}
-                detail={[
-                  place?.title,
-                  hit.author,
-                  hit.excerpt && preview(hit.excerpt),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-                icon={
-                  hit.type === "thread"
-                    ? MessagesSquare
-                    : hit.type === "record"
-                      ? Database
-                      : docIcon(hit.format?.id, hit.path)
-                }
-                onPress={() => openHit(hit)}
+                {...row}
+                highlight={text ? marked : undefined}
+                onPress={open}
               />
-            )
-          }}
+            </>
+          )}
+        />
+      )}
+      {picking === "kind" && (
+        <Sheet title="Show" close={() => pick(undefined)}>
+          {kinds.map(([key, label]) => (
+            <Option
+              key={label}
+              label={label}
+              on={key === kind}
+              onPress={() => {
+                pick(undefined)
+                only(key)
+              }}
+            />
+          ))}
+        </Sheet>
+      )}
+      {picking === "space" && (
+        <SpaceFilterSheet
+          title="Search In"
+          space={space}
+          pick={within}
+          close={() => pick(undefined)}
         />
       )}
     </>

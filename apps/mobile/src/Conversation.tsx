@@ -5,39 +5,22 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentRef,
 } from "react"
 import {
   ActivityIndicator,
-  BackHandler,
   FlatList,
   Keyboard,
   Platform,
   Pressable,
-  ScrollView,
-  Text,
-  TextInput,
   View,
 } from "react-native"
 import { Alert } from "./alert"
 import { useQueryClient } from "@tanstack/react-query"
 import { useIsFocused } from "@react-navigation/native"
-import { setStringAsync } from "expo-clipboard"
-import { randomUUID } from "expo-crypto"
 import { selectionAsync } from "expo-haptics"
 import ArrowDown from "lucide-react-native/icons/arrow-down"
-import AtSign from "lucide-react-native/icons/at-sign"
-import Copy from "lucide-react-native/icons/copy"
 import More from "lucide-react-native/icons/ellipsis"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
-import Pencil from "lucide-react-native/icons/pencil"
-import Quote from "lucide-react-native/icons/quote"
-import Reply from "lucide-react-native/icons/reply"
-import RotateCw from "lucide-react-native/icons/rotate-cw"
-import TextSelect from "lucide-react-native/icons/text-select"
-import Trash from "lucide-react-native/icons/trash-2"
-import Undo from "lucide-react-native/icons/undo-2"
-import X from "lucide-react-native/icons/x"
 import { directAgentIdentity } from "../../../packages/types/src/thread-compose"
 import type {
   ThreadActivity,
@@ -54,7 +37,6 @@ import {
   workingMembers,
 } from "../../../packages/types/src/thread-chat"
 import { continueThread } from "../../../packages/types/src/thread-updates"
-import { withReaction } from "../../../packages/types/src/reactions"
 import { markdownPlainText } from "../../../packages/types/src/markdown"
 import { useFollow, type Screen } from "./navigation"
 import {
@@ -62,8 +44,6 @@ import {
   detail,
   Live,
   Offline,
-  refresh,
-  threadLists,
   usePeople,
   usePlace,
   useRead,
@@ -71,43 +51,33 @@ import {
   useSession,
 } from "./session"
 import { preview, threadPath } from "./model"
+import { dayLabel } from "./dates"
 import { request } from "./device"
 import { Failure } from "./states"
+import { Action, Empty, Top, layout as s, useColors } from "./ui"
 import {
-  Action,
-  Avatar,
-  Choice,
-  Empty,
-  FullScreen,
-  Sheet,
-  Top,
-  layout as s,
-  useColors,
-  RowLink,
-  useKeyboard,
-} from "./ui"
-import {
-  clock,
-  dayLabel,
   Working,
   MessageRow,
   OutgoingRow,
   type MessageActions,
 } from "./Message"
-import { QuoteSource } from "./RichMessage"
 import { inPlace, SelectWords, type WordSelection } from "./SelectWords"
 import { Composer } from "./Composer"
+import { CommentBox, SelectText, type Commenting } from "./Commenting"
 import { Docked } from "./Docked"
+import { FailureSheet, MessageSheet } from "./MessageSheet"
+import { useThreadChanges } from "./thread-changes"
 import { KeyboardRoom } from "./KeyboardRoom"
 import { useClosed, useQuestions } from "./questions"
+import { noteRecent } from "./recent"
 import {
   messageQuestion,
   questionMessage,
 } from "../../../packages/types/src/thread-questions"
-import { newThreadDraft } from "./drafts"
+import { newThreadDraft, nextThreadDraft } from "./drafts"
 import type { Draft } from "./message"
-import { useEditJob } from "./Queued"
-import { dropFiles, held, useOutgoing, useSending, type Job } from "./sending"
+import { UnsentSheet } from "./Queued"
+import { held, useOutgoing, useSending, type Job } from "./sending"
 import { ThreadSheet } from "./ThreadSheet"
 import { WorktableView } from "./WorktableView"
 
@@ -115,109 +85,6 @@ type Row = { key: string; at: number; author?: string } & (
   | { message: ThreadMessage; job?: undefined }
   | { job: Job; message?: undefined }
 )
-const quickReactions = ["👍", "❤️", "😂", "🎉", "👀", "✅"]
-
-// Keep the draft and the selected message in the same timeline. Changing
-// passages never rewrites the original message or submits an intermediate reply.
-function Comment({
-  name,
-  quote,
-  close,
-  save,
-}: {
-  name: string
-  quote: string
-  close: () => void
-  save: (text: string) => void
-}) {
-  const [text, set] = useState("")
-  const c = useColors()
-  // With its words already chosen, what's left is to write.
-  const field = useRef<ComponentRef<typeof TextInput>>(null)
-  useKeyboard(field, inPlace)
-  // Back closes this and keeps what was written, as a draft does.
-  const back = useRef(() => {})
-  back.current = () => (text.trim() && quote ? save(text.trim()) : close())
-  useEffect(() => {
-    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
-      back.current()
-      return true
-    })
-    return () => listener.remove()
-  }, [])
-  return (
-    <View
-      style={{
-        marginHorizontal: 12,
-        marginBottom: 10,
-        borderRadius: 22,
-        padding: 10,
-        backgroundColor: c.raised,
-        borderColor: c.edge,
-        borderWidth: 1,
-      }}
-    >
-      <View style={s.row}>
-        <View
-          style={[
-            s.fill,
-            { paddingLeft: 10, borderLeftWidth: 2, borderColor: c.focus },
-          ]}
-        >
-          <QuoteSource name={name} />
-          <Text numberOfLines={2} style={[s.detail, { color: c.reading }]}>
-            {quote}
-          </Text>
-        </View>
-        <Action compact icon={X} label="Cancel Comment" onPress={close} />
-      </View>
-      <View style={s.row}>
-        <TextInput
-          ref={field}
-          multiline
-          selectionColor={c.focus}
-          value={text}
-          onChangeText={set}
-          placeholder="Add a comment…"
-          placeholderTextColor={c.muted}
-          accessibilityLabel="Comment"
-          style={[
-            s.fill,
-            s.body,
-            {
-              color: c.ink,
-              paddingHorizontal: 8,
-              minHeight: 44,
-              maxHeight: 140,
-            },
-          ]}
-        />
-        <Action
-          label="Add"
-          disabled={!text.trim() || !quote}
-          onPress={() => save(text.trim())}
-        />
-      </View>
-    </View>
-  )
-}
-function SelectText({ text, close }: { text: string; close: () => void }) {
-  const c = useColors()
-  return (
-    <FullScreen close={close}>
-      <Top title="Select Text" back={close} />
-      <ScrollView contentContainerStyle={{ padding: 18 }}>
-        <Text
-          selectable
-          selectionColor={c.focus + "55"}
-          style={[s.label, { lineHeight: 25, color: c.reading }]}
-        >
-          {text}
-        </Text>
-      </ScrollView>
-    </FullScreen>
-  )
-}
 /** Nothing at first: most threads are here before a spinner would be. */
 function Opening() {
   const c = useColors()
@@ -249,8 +116,7 @@ function useWorking(turns: ThreadHeldTurn[] | undefined) {
 type Menu =
   | { kind: "details" }
   | { kind: "message"; message: ThreadMessage }
-  | { kind: "assign"; message: ThreadMessage }
-  | { kind: "failure"; message: ThreadMessage; activity: ThreadActivity }
+  | { kind: "failure"; activity: ThreadActivity }
   | { kind: "unsent"; key: string }
 
 export function ConversationView({
@@ -264,7 +130,7 @@ export function ConversationView({
     c = useColors(),
     cache = useQueryClient(),
     { origin, workspace } = useSession(),
-    { outbox, rowKey, arrived } = useSending()
+    { rowKey, arrived } = useSending()
   const focused = useIsFocused()
   // Reading a thread acknowledges replies. An inactive screen should become
   // stale but must not fetch while another view covers it.
@@ -296,6 +162,10 @@ export function ConversationView({
       at: Date.now(),
       seen: new Set(),
     }
+  const named = read?.thread.title
+  useEffect(() => {
+    if (!starting && named) noteRecent(threadPath(t.id, t.space), named)
+  }, [starting, named, t.id, t.space])
   const jobs = useOutgoing(starting ? undefined : t.id)
   const outgoing = useMemo(
     () => jobs.filter((job) => !held(job) && (!starting || job.key === t.job)),
@@ -309,20 +179,15 @@ export function ConversationView({
   const newest = useRef<string>(undefined)
   const [intent, act] = useState<
     | { reply: NonNullable<Draft["reply"]>; answer?: string }
-    | { comment: Draft["comments"][number] }
     | { edit: Partial<Draft> }
   >()
   const [menu, setMenu] = useState<Menu>()
-  const [comment, annotate] = useState<{
-    message: ThreadMessage
-    quote: string
-  }>()
+  const [comment, annotate] = useState<Commenting>()
   const words = useRef<WordSelection>(null)
   const [plain, showPlain] = useState<string>()
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
   const follow = useFollow(nav)
-  const editJob = useEditJob()
   const list = useRef<FlatList<Row>>(null)
   const hidden = useRef(0)
   /** Puts a message halfway up what the keyboard leaves in sight. */
@@ -559,92 +424,12 @@ export function ConversationView({
       },
     })
   }
-  async function react(m: ThreadMessage, emoji: string) {
-    setMenu(undefined)
-    if (!viewer) return
-    void selectionAsync().catch(() => {})
-    const remove = !!m.reactions?.some(
-      (r) => r.by === viewer && r.emoji === emoji
-    )
-    const me = {
-      id: viewer,
-      kind: "human" as const,
-      name:
-        thread?.members.find((member) => member.id === viewer)?.name ?? "You",
-    }
-    // Shown as it's pressed. The server's copy of the thread follows.
-    cache.setQueryData<ThreadReadResult>(
-      [path],
-      (read) =>
-        read && {
-          ...read,
-          messages: read.messages.map((item) =>
-            item.id === m.id
-              ? {
-                  ...item,
-                  reactions: withReaction(
-                    item.reactions,
-                    me,
-                    emoji,
-                    remove,
-                    new Date().toISOString()
-                  ),
-                }
-              : item
-          ),
-        }
-    )
-    try {
-      await request(
-        origin,
-        path + "/messages/" + m.id + "/reactions",
-        "POST",
-        { emoji, remove },
-        workspace.contentEpoch
-      )
-    } catch {
-      refresh(cache, path)
-      Alert.alert("Couldn’t update the reaction.")
-    }
-  }
-  async function settle(
-    m: ThreadMessage,
-    activity: ThreadActivity,
-    action: "retry" | "withdraw"
-  ) {
-    setMenu(undefined)
-    try {
-      await request(
-        origin,
-        path + "/messages/" + m.id + "/" + action,
-        "POST",
-        { identityId: activity.identityId },
-        workspace.contentEpoch
-      )
-    } catch {
-      Alert.alert(
-        action === "retry"
-          ? "Couldn’t try this again."
-          : "Couldn’t withdraw this."
-      )
-    }
-    refresh(cache, path, "pending", ...threadLists)
-  }
-  async function assign(m: ThreadMessage, identityId: string | null) {
-    setMenu(undefined)
-    try {
-      await request(
-        origin,
-        path + "/messages/" + m.id + "/assignment",
-        "PUT",
-        { identityId },
-        workspace.contentEpoch
-      )
-    } catch {
-      Alert.alert("Couldn’t change who replies.")
-    }
-    refresh(cache, path, "pending", ...threadLists)
-  }
+  const changes = useThreadChanges(t)
+  const about = (message: ThreadMessage, quote: string): Commenting => ({
+    messageId: message.id,
+    author: nameOf(message),
+    quote,
+  })
   // Rows keep one object of actions, so only a row that changed draws again.
   const current = useRef({} as MessageActions)
   current.current = {
@@ -654,14 +439,16 @@ export function ConversationView({
       setMenu({ kind: "message", message })
     },
     reply,
-    react: (message, emoji) => void react(message, emoji),
+    react: (message, emoji) => {
+      void selectionAsync().catch(() => {})
+      changes.react(message.id, emoji)
+    },
     jump: (id) => {
       mark(undefined)
       select(id)
     },
     follow,
-    failure: (message, activity) =>
-      setMenu({ kind: "failure", message, activity }),
+    failure: (_, activity) => setMenu({ kind: "failure", activity }),
     quote: (quote) => annotate((now) => now && { ...now, quote }),
     details: () => setMenu({ kind: "details" }),
     unsent: (job) => {
@@ -820,7 +607,7 @@ export function ConversationView({
         }
         highlighted={target === m.id}
         commenting={!!comment}
-        selecting={!inPlace && comment?.message.id === m.id}
+        selecting={!inPlace && comment?.messageId === m.id}
         path={path}
         viewer={viewer}
         actions={actions}
@@ -851,11 +638,13 @@ export function ConversationView({
                   change={({ id, text }) => {
                     const message = messageOf(id)
                     if (message)
-                      annotate((now) => now && { message, quote: text })
+                      annotate(
+                        (now) => now && { ...now, ...about(message, text) }
+                      )
                   }}
                   comment={({ id, text }) => {
                     const message = messageOf(id)
-                    if (message) annotate({ message, quote: text })
+                    if (message) annotate(about(message, text))
                   }}
                   more={(id) => {
                     const message = messageOf(id)
@@ -990,23 +779,11 @@ export function ConversationView({
           }
           bar={
             comment ? (
-              <Comment
-                name={nameOf(comment.message)}
-                quote={comment.quote}
+              <CommentBox
+                key={comment.key}
+                about={comment}
+                path={draftPath}
                 close={() => annotate(undefined)}
-                save={(text) => {
-                  Keyboard.dismiss()
-                  act({
-                    comment: {
-                      key: randomUUID(),
-                      messageId: comment.message.id,
-                      author: nameOf(comment.message),
-                      quote: comment.quote,
-                      text,
-                    },
-                  })
-                  annotate(undefined)
-                }}
               />
             ) : (
               <>
@@ -1031,6 +808,7 @@ export function ConversationView({
                   seed={t.note}
                   intent={intent}
                   clearIntent={() => act(undefined)}
+                  comment={annotate}
                   sent={() => {
                     sending.current = Date.now()
                     list.current?.scrollToOffset({ offset: 0, animated: false })
@@ -1059,192 +837,46 @@ export function ConversationView({
         />
       )}
       {menu?.kind === "failure" && (
-        <Sheet title="Didn’t finish" close={() => setMenu(undefined)}>
-          <Text
-            style={[s.body, s.inset, { color: c.reading, marginBottom: 8 }]}
-          >
-            {menu.activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"
-              ? "No reply received. Check the agent before trying again."
-              : menu.activity.error?.message ||
-                "The agent didn’t receive this message."}
-          </Text>
-          {read?.canRename && menu.activity.identityId && (
-            <>
-              <Choice
-                icon={RotateCw}
-                label="Retry"
-                onPress={() =>
-                  void settle(menu.message, menu.activity, "retry")
-                }
-              />
-              <Choice
-                icon={Undo}
-                label="Withdraw"
-                onPress={() =>
-                  void settle(menu.message, menu.activity, "withdraw")
-                }
-              />
-            </>
-          )}
-        </Sheet>
+        <FailureSheet
+          activity={menu.activity}
+          change={!!read?.canRename}
+          changes={changes}
+          close={() => setMenu(undefined)}
+        />
       )}
       {unsent && (
-        <Sheet
-          title={unsent.state === "failed" ? "Not sent" : "Sending"}
+        <UnsentSheet
+          job={unsent}
+          path={starting ? nextThreadDraft : path}
+          edited={() => {
+            if (starting)
+              nav.replace("New", { space: t.space, to: unsent.to?.id })
+            // The cursor goes where its words went.
+            else act({ edit: {} })
+          }}
+          gone={starting ? () => nav.goBack() : undefined}
           close={() => setMenu(undefined)}
-        >
-          {!!unsent.error && (
-            <Text
-              style={[s.body, s.inset, { color: c.muted, marginBottom: 6 }]}
-            >
-              {unsent.error}
-            </Text>
-          )}
-          <Choice
-            icon={RotateCw}
-            label="Try Again"
-            onPress={() => {
-              setMenu(undefined)
-              outbox.retry(unsent.key)
-            }}
-          />
-          {!unsent.tried && !unsent.answers && unsent.state !== "sending" && (
-            <Choice
-              icon={Pencil}
-              label="Edit"
-              onPress={() => {
-                setMenu(undefined)
-                const place = starting ? base(t.space) + "/new" : path
-                if (!editJob(unsent, place)) return
-                if (!starting) act({ edit: {} })
-                else nav.replace("New", { space: t.space, to: unsent.to?.id })
-              }}
-            />
-          )}
-          {unsent.state !== "sending" && (
-            <Choice
-              icon={Trash}
-              danger
-              label="Delete"
-              onPress={() => {
-                setMenu(undefined)
-                outbox.remove(unsent.key)
-                dropFiles(unsent.draft.files)
-                if (starting) nav.goBack()
-              }}
-            />
-          )}
-        </Sheet>
+        />
       )}
-      {menu?.kind === "assign" && (
-        <Sheet title="Assign" close={() => setMenu(undefined)}>
-          {[
-            ...(identities ?? []).filter(
-              (i) => i.status === "active" && i.default
-            ),
-          ].map((identity) => (
-            <RowLink
-              key={identity.id}
-              title={identity.name}
-              leading={
-                <Avatar
-                  name={identity.name}
-                  id={identity.memberId}
-                  {...look(identity.memberId)}
-                />
-              }
-              onPress={() => void assign(menu.message, identity.id)}
-            />
-          ))}
-          <Choice
-            icon={X}
-            label="No One"
-            onPress={() => void assign(menu.message, null)}
-          />
-        </Sheet>
-      )}
-      {chosen && (
-        <Sheet
-          title={
-            (chosen.authorMemberId === viewer ? "You" : nameOf(chosen)) +
-            "  ·  " +
-            dayLabel(chosen.createdAt) +
-            ", " +
-            clock(chosen.createdAt)
-          }
+      {chosen && read && (
+        <MessageSheet
+          message={chosen}
+          who={chosen.authorMemberId === viewer ? "You" : nameOf(chosen)}
+          read={read}
+          look={look}
+          changes={changes}
+          reply={() => reply(chosen)}
+          comment={() => {
+            annotate(about(chosen, markdownPlainText(chosen.body).trim()))
+            const index = rows.findIndex((row) => row.message?.id === chosen.id)
+            if (index >= 0) requestAnimationFrame(() => jump(index, true))
+          }}
+          select={() => {
+            if (inPlace) void words.current?.select(chosen.id)
+            else showPlain(markdownPlainText(chosen.body))
+          }}
           close={() => setMenu(undefined)}
-        >
-          <View
-            style={[
-              s.row,
-              s.inset,
-              { justifyContent: "space-between", gap: 2 },
-            ]}
-          >
-            {quickReactions.map((emoji) => {
-              const own = chosen.reactions?.some(
-                (r) => r.by === viewer && r.emoji === emoji
-              )
-              return (
-                <Pressable
-                  key={emoji}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: own }}
-                  style={[
-                    s.target,
-                    { borderRadius: 22 },
-                    own && { backgroundColor: c.focus + "1c" },
-                  ]}
-                  onPress={() => void react(chosen, emoji)}
-                >
-                  <Text style={{ fontSize: 24 }}>{emoji}</Text>
-                </Pressable>
-              )
-            })}
-          </View>
-          <Choice icon={Reply} label="Reply" onPress={() => reply(chosen)} />
-          {!inPlace && (
-            <Choice
-              icon={Quote}
-              label="Quote and Comment"
-              onPress={() => {
-                annotate({
-                  message: chosen,
-                  quote: markdownPlainText(chosen.body),
-                })
-                setMenu(undefined)
-                const index = rows.findIndex(
-                  (row) => row.message?.id === chosen.id
-                )
-                if (index >= 0) requestAnimationFrame(() => jump(index, true))
-              }}
-            />
-          )}
-          {(thread?.members.length ?? 0) > 2 && (
-            <Choice
-              icon={AtSign}
-              label="Assign"
-              onPress={() => setMenu({ kind: "assign", message: chosen })}
-            />
-          )}
-          <Choice
-            icon={Copy}
-            label="Copy"
-            onPress={() => {
-              void setStringAsync(markdownPlainText(chosen.body))
-              setMenu(undefined)
-            }}
-          />
-          <Choice
-            icon={TextSelect}
-            label="Select Text"
-            onPress={() => {
-              if (inPlace) void words.current?.select(chosen.id)
-              else showPlain(markdownPlainText(chosen.body))
-              setMenu(undefined)
-            }}
-          />
-        </Sheet>
+        />
       )}
       {plain !== undefined && (
         <SelectText text={plain} close={() => showPlain(undefined)} />

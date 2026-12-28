@@ -114,8 +114,11 @@ function controlsChunk(id: string) {
     id.endsWith("/apps/web/src/hooks/use-new-doc.ts") ||
     id.endsWith("/apps/web/src/hooks/use-stable-callback.ts") ||
     id.endsWith("/apps/web/src/lib/clipboard.ts") ||
+    id.endsWith("/apps/web/src/lib/new-items.ts") ||
+    id.endsWith("/apps/web/src/lib/recent-list.ts") ||
     id.endsWith("/apps/web/src/lib/recent-opens.ts") ||
-    id.endsWith("/apps/web/src/lib/message-openings.ts")
+    id.endsWith("/apps/web/src/lib/message-openings.ts") ||
+    id.endsWith("/packages/types/src/library-key.ts")
   )
     return "sidebar-actions"
   // What Home, Space Home, folders and All Spaces are made of.

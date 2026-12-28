@@ -14,12 +14,13 @@ import Settings from "lucide-react-native/icons/settings"
 import { device, type AlertsStatus } from "./device"
 import { cloudOrigin } from "./model"
 import { scopeOf, useSession } from "./session"
-import { Choice, Sheet, layout as s, useColors } from "./ui"
+import { usePref } from "./prefs"
+import { Choice, layout as s, Option, useColors } from "./ui"
 
 export const hasNotifications =
   Platform.OS === "android" && Number(Platform.Version) >= 26
 
-export function Notifications({ close }: { close: () => void }) {
+export function NotificationSettings() {
   const { origin, workspace } = useSession()
   const scope = scopeOf(workspace)
   const c = useColors()
@@ -75,7 +76,7 @@ export function Notifications({ close }: { close: () => void }) {
   }
   const on = status === "on"
   return (
-    <Sheet title="Notifications" close={close}>
+    <>
       <Text style={[s.body, s.inset, { color: c.muted, marginBottom: 8 }]}>
         {problem ||
           (on
@@ -122,11 +123,11 @@ export function Notifications({ close }: { close: () => void }) {
           )}
         </>
       )}
-    </Sheet>
+    </>
   )
 }
 
-export function LinkSettings({ close }: { close: () => void }) {
+export function LinkSettings() {
   const { origin } = useSession()
   const c = useColors()
   const [hosts, setHosts] = useState<Record<string, boolean>>()
@@ -144,7 +145,7 @@ export function LinkSettings({ close }: { close: () => void }) {
     ([host]) => host === direct || host === new URL(cloudOrigin).hostname
   )
   return (
-    <Sheet title="Open Links in Worktable" close={close}>
+    <>
       {!hosts ? (
         <ActivityIndicator color={c.focus} />
       ) : (
@@ -184,6 +185,30 @@ export function LinkSettings({ close }: { close: () => void }) {
           />
         </>
       )}
-    </Sheet>
+    </>
   )
+}
+
+const looks = [
+  [undefined, "System"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+] as const
+export function useLook() {
+  const [look] = usePref("look")
+  return looks.find(([key]) => key === look)![1]
+}
+export function LookSettings({ done }: { done: () => void }) {
+  const [look, choose] = usePref("look")
+  return looks.map(([key, label]) => (
+    <Option
+      key={label}
+      label={label}
+      on={key === look}
+      onPress={() => {
+        done()
+        choose(key)
+      }}
+    />
+  ))
 }

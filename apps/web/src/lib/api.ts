@@ -238,8 +238,8 @@ export function searchWorkspace(
     query: string
     spaceId?: string
     threadId?: string
-    /** Only results of this kind. */
-    kind?: SearchKind
+    /** Only results of this kind, or of any of these. */
+    kind?: SearchKind | readonly SearchKind[]
     includeArchived?: boolean
     /** With includeArchived: archived results marked, after the rest. */
     archivedLast?: boolean
@@ -251,7 +251,7 @@ export function searchWorkspace(
   params.set("documentMode", "common")
   if (opts.spaceId) params.set("spaceId", opts.spaceId)
   if (opts.threadId) params.set("threadId", opts.threadId)
-  if (opts.kind) params.set("kinds", opts.kind)
+  if (opts.kind) params.set("kinds", String(opts.kind))
   if (opts.includeArchived !== undefined)
     params.set("includeArchived", String(opts.includeArchived))
   if (opts.archivedLast) params.set("archivedLast", "true")

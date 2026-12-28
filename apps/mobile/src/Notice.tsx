@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import {
   AccessibilityInfo,
   Animated,
@@ -7,43 +7,71 @@ import {
   View,
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { layout as s, useColors } from "./ui"
+import { radius, layout as s } from "./layout"
+import { useColors } from "./theme"
 
-type Said = { text: string; undo?: () => void; top?: boolean }
-let show: (said: Said) => void = () => {}
+type Said = { text: string; undo?: () => void; top?: boolean; going?: boolean }
+let said: Said | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
+/** Where it can show, what covers the rest last: a sheet, then the screen. */
+let hosts: readonly symbol[] = []
+const listeners = new Set<() => void>()
+const changed = () => listeners.forEach((listener) => listener())
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+function put(next: Said | undefined) {
+  said = next
+  changed()
+}
+function leave() {
+  clearTimeout(timer)
+  if (!said) return
+  put({ ...said, going: true })
+  timer = setTimeout(() => put(undefined), fade)
+}
+const fade = 160
 
 /**
  * Says that something was done when the screen itself doesn't show it. At the
  * `top` it is clear of the next thing to answer and who asks it.
  */
 export function notice(text: string, undo?: () => void, top = false) {
-  show({ text, undo, top })
+  clearTimeout(timer)
+  put({ text, undo, top })
+  timer = setTimeout(leave, undo ? 5000 : 2500)
   AccessibilityInfo.announceForAccessibility(text)
 }
 
+/** Shows what is said. One stands in every Modal, which covers the others. */
 export function Notices() {
   const c = useColors(),
     insets = useSafeAreaInsets()
-  const [said, set] = useState<Said>()
-  const [seen] = useState(() => new Animated.Value(0))
+  const [me] = useState(() => Symbol())
   useEffect(() => {
-    show = set
+    hosts = [...hosts, me]
+    changed()
     return () => {
-      show = () => {}
+      hosts = hosts.filter((host) => host !== me)
+      changed()
     }
-  }, [])
+  }, [me])
+  const now = useSyncExternalStore(subscribe, () =>
+    hosts.at(-1) === me ? said : undefined
+  )
+  const [seen] = useState(() => new Animated.Value(0))
+  const on = !!now && !now.going
   useEffect(() => {
-    if (!said) return
-    const fade = (toValue: number) =>
-      Animated.timing(seen, { toValue, duration: 160, useNativeDriver: true })
-    fade(1).start()
-    const gone = setTimeout(
-      () => fade(0).start(({ finished }) => finished && set(undefined)),
-      said.undo ? 5000 : 2500
-    )
-    return () => clearTimeout(gone)
-  }, [said, seen])
-  if (!said) return null
+    Animated.timing(seen, {
+      toValue: on ? 1 : 0,
+      duration: fade,
+      useNativeDriver: true,
+    }).start()
+  }, [on, seen])
+  if (!now) return null
   return (
     <Animated.View
       pointerEvents="box-none"
@@ -51,10 +79,10 @@ export function Notices() {
         position: "absolute",
         // Over the title in a screen's bar, between its buttons, or clear of
         // the tabs and a thread's composer. The app starts below the clock.
-        ...(said.top
+        ...(now.top
           ? { top: 2, left: 44, right: 100 }
           : { bottom: insets.bottom + 76, left: 16, right: 16 }),
-        alignItems: said.top ? "flex-start" : "center",
+        alignItems: now.top ? "flex-start" : "center",
         opacity: seen,
       }}
     >
@@ -64,8 +92,8 @@ export function Notices() {
           alignItems: "center",
           minHeight: 48,
           paddingLeft: 18,
-          paddingRight: said.undo ? 6 : 18,
-          borderRadius: 24,
+          paddingRight: now.undo ? 6 : 18,
+          borderRadius: radius.sheet,
           borderWidth: 1,
           borderColor: c.line,
           backgroundColor: c.raised,
@@ -77,17 +105,17 @@ export function Notices() {
         }}
       >
         <Text
-          numberOfLines={said.top ? 1 : undefined}
+          numberOfLines={now.top ? 1 : undefined}
           style={[s.label, { color: c.ink, flexShrink: 1 }]}
         >
-          {said.text}
+          {now.text}
         </Text>
-        {said.undo && (
+        {now.undo && (
           <Pressable
             accessibilityRole="button"
             onPress={() => {
-              set(undefined)
-              said.undo?.()
+              leave()
+              now.undo?.()
             }}
             style={{ minHeight: 48, justifyContent: "center", padding: 12 }}
           >

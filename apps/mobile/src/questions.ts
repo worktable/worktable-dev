@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react"
+import { useContext, useMemo, useSyncExternalStore } from "react"
 import { AppState } from "react-native"
 import { randomUUID } from "expo-crypto"
 import { File } from "expo-file-system"
@@ -12,6 +12,7 @@ import { HOLD, useHeld } from "./held"
 import { empty } from "./message"
 import { notice } from "./Notice"
 import { base } from "./routes"
+import { Offline } from "./session"
 import { held, threadsFolder, useSending } from "./sending"
 
 /** What someone has answered of a message's questions so far. */
@@ -99,6 +100,7 @@ export type Asked = {
 /** Sends an answer, which can be taken back for a moment. */
 export function useAnswer() {
   const { outbox } = useSending()
+  const offline = useContext(Offline)
   return (
     { space, thread, title, message, asker, undone }: Omit<Asked, "set">,
     text: string,
@@ -129,7 +131,7 @@ export function useAnswer() {
       draft: { ...empty(), text },
     })
     notice(
-      "Sent to " + asker,
+      offline ? "Sends once you’re connected" : "Sent to " + asker,
       () => {
         if (!outbox.remove(key)) return notice("Already sent")
         back?.()

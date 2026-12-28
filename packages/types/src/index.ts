@@ -36,6 +36,8 @@ export * from "./agent-connections";
 export * from "./agent-platforms";
 export * from "./activity";
 export * from "./skills";
+export * from "./library-key";
+export * from "./search-kinds";
 export * from "./teams";
 export * from "./personal-navigation";
 export * from "./recognition";
@@ -153,30 +155,6 @@ export interface ThreadSearchResult {
 
 /** Anything a search finds. */
 export type FoundResult = SearchResult | ThreadSearchResult;
-
-/** The kinds a search can be narrowed to. */
-export const SEARCH_KINDS = ["doc", "html", "drawing", "file", "record", "thread"] as const;
-export type SearchKind = (typeof SEARCH_KINDS)[number];
-
-/** Which kind a search result is, from its type and format. */
-export function searchResultKind(result: {
-  type: FoundResult["type"];
-  format?: { id: string };
-}): SearchKind {
-  if (result.type === "record") return "record";
-  if (result.type === "thread") return "thread";
-  switch (result.format?.id) {
-    case "worktable.html":
-      return "html";
-    case "worktable.file":
-      return "file";
-    case "worktable.quickdraw":
-    case "worktable.excalidraw":
-      return "drawing";
-    default:
-      return "doc";
-  }
-}
 
 export interface DocFile {
   path: string;

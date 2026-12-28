@@ -15,12 +15,14 @@ import {
   isStoredThreadArchived,
   threadLifetimeChoice,
 } from "../../../packages/types/src/constants"
+import { moment, stamp } from "./dates"
 import { request } from "./device"
 import { FilePreview } from "./FilePreview"
 import { documentPath } from "./model"
 import { sharedFiles, useRead, useSession, type Conversation } from "./session"
 import { Busy, Failure } from "./states"
-import { RenameThread, ThreadChoices } from "./ThreadActions"
+import { Actions } from "./actions"
+import { RenameThread, useThreadActs } from "./ThreadActions"
 import { TypingDots } from "./motion"
 import { useFile } from "./RichMessage"
 import {
@@ -32,11 +34,11 @@ import {
   RowLink,
   Sheet,
   layout as s,
-  stamp,
   useColors,
 } from "./ui"
-import { clock, type Look } from "./Message"
+import type { Look } from "./Message"
 
+/** Everything put in a thread, inside the Sheet that led here. */
 function SharedFiles({
   path,
   members,
@@ -73,7 +75,7 @@ function SharedFiles({
   const [open, show] = useState<ThreadSharedItem & { kind: "file" }>()
   const file = useFile(path, open?.file, !!open)
   return (
-    <Sheet title="Shared Files" close={close}>
+    <>
       {q.isError ? (
         <Failure retry={() => void q.refetch()} />
       ) : !q.data ? (
@@ -96,7 +98,7 @@ function SharedFiles({
             title={item.kind === "file" ? item.file.name : item.title}
             detail={[
               members.find((member) => member.id === item.authorMemberId)?.name,
-              stamp(Date.parse(item.createdAt)),
+              stamp(item.createdAt),
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -120,23 +122,15 @@ function SharedFiles({
           path={path + "/files/" + open.file.id}
           name={open.file.name}
           uri={file.data}
-          loading={file.isFetching}
+          loading={!file.data && file.isFetching}
           retry={file.isError ? () => void file.refetch() : undefined}
           close={() => show(undefined)}
         />
       )}
-    </Sheet>
+    </>
   )
 }
 
-const when = (iso: string) => {
-  const date = new Date(iso)
-  return date.toDateString() === new Date().toDateString()
-    ? clock(iso)
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
-        ", " +
-        clock(iso)
-}
 /** One member: how far they've read, and what an agent is doing here. */
 function Member({
   member,
@@ -170,15 +164,15 @@ function Member({
   const request =
     activity && read.messages.find((m) => m.id === activity.messageId)
   const details = [
-    turn?.startedAt && "Started " + when(turn.startedAt),
+    turn?.startedAt && "Started " + moment(turn.startedAt),
     activity?.receivedCharacters
       ? activity.receivedCharacters.toLocaleString() + " characters received"
-      : activity && "Updated " + when(activity.updatedAt),
+      : activity && "Updated " + moment(activity.updatedAt),
     place &&
       (place.sequence >= read.cursor
         ? "Seen latest"
         : seen
-          ? "Seen " + when(seen.createdAt)
+          ? "Seen " + moment(seen.createdAt)
           : "Seen earlier"),
   ].filter(Boolean)
   return (
@@ -257,16 +251,33 @@ export function ThreadSheet({
   const kept = threadLifetimeChoice(thread)?.state === "kept"
   const others = thread.members.filter((m) => m.id !== read.viewerMemberId)
   const conversation = { ...t, title: thread.title }
-  if (view === "rename") return <RenameThread t={conversation} close={close} />
-  if (view === "files")
+  const actions = useThreadActs({
+    t: conversation,
+    kept,
+    archived,
+    change: read.canRename,
+    rename: () => setView("rename"),
+  })
+  const back = () => setView(undefined)
+  if (view)
     return (
-      <SharedFiles
-        path={path}
-        members={thread.members}
+      <Sheet
+        title={view === "rename" ? "Rename Thread" : "Shared Files"}
         close={close}
-        jump={jump}
-        follow={follow}
-      />
+        back={back}
+      >
+        {view === "rename" ? (
+          <RenameThread t={conversation} close={close} />
+        ) : (
+          <SharedFiles
+            path={path}
+            members={thread.members}
+            close={close}
+            jump={jump}
+            follow={follow}
+          />
+        )}
+      </Sheet>
     )
   return (
     <Sheet title={thread.title} close={close}>
@@ -299,14 +310,7 @@ export function ThreadSheet({
         label="Shared Files"
         onPress={() => setView("files")}
       />
-      <ThreadChoices
-        t={conversation}
-        kept={kept}
-        archived={archived}
-        change={read.canRename}
-        rename={() => setView("rename")}
-        close={close}
-      />
+      <Actions of={actions} close={close} />
     </Sheet>
   )
 }

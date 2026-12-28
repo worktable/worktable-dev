@@ -80,6 +80,7 @@ function useHeader(own: PageAction[]): {
           .map((crumb) => crumb.label)
           .join(" / ") || undefined,
       status: meta?.updatedAtLabel,
+      format: page?.node?.format?.id,
     },
     actions: [
       ...(contextual ? [headerAction("selection", contextual)] : []),

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { AppState } from "react-native"
 import { Alert } from "./alert"
+import { why } from "./device"
 import { notice } from "./Notice"
 
 /** How long something sent with one tap can be taken back. */
@@ -37,10 +38,10 @@ export function flushHeld() {
   clearTimeout(timer)
   void held.send().then(
     () => change(held.id, false),
-    () => {
+    (error: unknown) => {
       change(held.id, false)
       held.back?.()
-      Alert.alert(held.problem)
+      Alert.alert(held.problem, why(error, "") || undefined)
     }
   )
 }

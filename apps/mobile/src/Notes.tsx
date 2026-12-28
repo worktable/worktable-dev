@@ -7,7 +7,7 @@ import { NoteLink } from "./Capture"
 import { loadNotes } from "./device"
 import type { Nav, Screen } from "./navigation"
 import { usePull } from "./session"
-import { Busy, Failure, listStyle } from "./states"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import {
   Action,
   Empty,
@@ -34,14 +34,14 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
     })
     return () => l.remove()
   }, [q.refetch])
-  if (q.isError) return <Failure retry={() => void q.refetch()} />
+  if (q.isError && !q.data) return <Failure retry={() => void q.refetch()} />
   return (
     <FlatList
       data={q.data?.items.filter((n) =>
         n.body.toLowerCase().includes(filter.toLowerCase())
       )}
       keyExtractor={(n) => n.id}
-      {...pull}
+      refreshControl={<Refresh {...pull} />}
       contentContainerStyle={listStyle}
       keyboardShouldPersistTaps="handled"
       ItemSeparatorComponent={IconDivider}

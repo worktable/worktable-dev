@@ -15,7 +15,10 @@ export type Routes = {
   Web: { path: string; title?: string }
   Capture: { item: Note | null }
   Notes: undefined
-  Space: { row: Row; folder?: string; create?: boolean; tab?: SpaceTab }
+  Activity: { space?: string } | undefined
+  Space: { row: Row; folder?: string; tab?: SpaceTab }
+  /** What was put away in a Space, or the Spaces that were. */
+  Archived: { space?: Row; folder?: string } | undefined
   Search: { thread?: Conversation; space?: string; threads?: boolean }
   New: { space?: string; note?: Note; to?: string } | undefined
   Destination: { note: Note }
@@ -27,12 +30,26 @@ export function open(nav: Pick<Nav, "push">, item: Item) {
   else nav.push("Web", { path: item.path })
 }
 
+/** Opens a Space or a folder, or goes back to it when that is where Back goes. */
+export function toSpace(nav: Nav, row: Row, folder = "") {
+  const { routes } = nav.getState()
+  const last = routes.at(-2)
+  const params = last?.params as Routes["Space"] | undefined
+  if (
+    last?.name === "Space" &&
+    params?.row.spaceId === row.spaceId &&
+    (params?.folder ?? "") === folder
+  )
+    nav.goBack()
+  else nav.push("Space", { row, folder: folder || undefined })
+}
+
 import { destination } from "./model"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
 import { useQueryClient } from "@tanstack/react-query"
-import { homeSections } from "./model"
+import { spaceRows } from "./model"
 
-export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
+export function useDestination(nav: Pick<Nav, "push" | "popTo" | "getState">) {
   const cache = useQueryClient()
   return (path: string, title?: string) => {
     const dest = destination(path)
@@ -48,12 +65,21 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
                 ? item.location.spaceId
                 : undefined) === dest.space
           )
-        nav.push("Conversation", {
+        const thread = {
           id: dest.id,
           space: dest.space,
           target: dest.target,
           title: item?.title || title || "Thread",
-        })
+        }
+        // The thread that is open, or the one Back goes to, isn't opened again.
+        const near = nav
+          .getState()
+          .routes.slice(-2)
+          .findLast(({ name }) => name === "Conversation")
+        const params = near?.params as Routes["Conversation"] | undefined
+        if (params?.id === dest.id)
+          nav.popTo("Conversation", { ...thread, jump: Date.now() })
+        else nav.push("Conversation", thread)
         break
       }
       case "tab":
@@ -62,9 +88,7 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
       case "space": {
         const spaces = cache.getQueryData(["spaces"])
         const row = spaces
-          ? homeSections(spaces, { runs: [] })[1]?.rows.find(
-              (s) => s.spaceId === dest.id
-            )
+          ? spaceRows(spaces).find((s) => s.spaceId === dest.id)
           : undefined
         // A cold launch can precede the Space list. Space hydrates this row
         // from the same list when it arrives.
@@ -81,6 +105,9 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
         })
         break
       }
+      case "activity":
+        nav.push("Activity", { space: dest.space })
+        break
       case "page":
         nav.push("Web", { path, title })
         break
@@ -90,7 +117,9 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo">) {
 }
 
 /** Opens what a message or a question links to. */
-export function useFollow(nav: Pick<Nav, "push" | "popTo" | "isFocused">) {
+export function useFollow(
+  nav: Pick<Nav, "push" | "popTo" | "getState" | "isFocused">
+) {
   const { origin } = useSession()
   const visit = useDestination(nav)
   return (path: string, title?: string) => {

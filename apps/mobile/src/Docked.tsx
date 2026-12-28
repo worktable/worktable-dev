@@ -4,7 +4,7 @@ import ChevronDown from "lucide-react-native/icons/chevron-down"
 import ChevronUp from "lucide-react-native/icons/chevron-up"
 import { noteHint } from "../../web/src/lib/question-words"
 import { useDraft } from "./drafts"
-import type { Draft } from "./message"
+import { docsIn, type Draft } from "./message"
 import { useRoom } from "./KeyboardRoom"
 import { FadeIn } from "./motion"
 import { QuestionCard } from "./Question"
@@ -19,7 +19,7 @@ export const answersInWords = (draft: Draft) =>
   !draft.ask &&
   !draft.comments.length &&
   !draft.files.length &&
-  !draft.docs.length
+  !docsIn(draft).length
 
 /** Empties the message box, and gives back how to fill it again. */
 export function takeWords(store: ReturnType<typeof useDraft>["store"]) {

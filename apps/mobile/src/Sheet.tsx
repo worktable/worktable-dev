@@ -27,14 +27,16 @@ import {
 import { useIsFocused } from "@react-navigation/native"
 import type { LucideIcon } from "lucide-react-native"
 import Check from "lucide-react-native/icons/check"
+import ChevronLeft from "lucide-react-native/icons/chevron-left"
 import {
   SafeAreaProvider,
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context"
-import { PressRow } from "./controls"
+import { Action, PressRow } from "./controls"
 import { layout, radius } from "./layout"
 import { ease, useStill } from "./motion"
+import { Notices } from "./Notice"
 import { useColors } from "./theme"
 
 /**
@@ -69,6 +71,7 @@ export function FullScreen({
     >
       <SafeAreaProvider style={{ backgroundColor: dark ? "#000000" : c.paper }}>
         <SafeAreaView style={layout.fill}>{children}</SafeAreaView>
+        <Notices />
       </SafeAreaProvider>
     </Modal>
   )
@@ -118,16 +121,27 @@ export function SheetField(props: ComponentProps<typeof TextInput>) {
   )
 }
 
+/**
+ * What comes up over a screen. One that leads on, such as from a menu to a name
+ * to type, stays the same Sheet with other things in it, so it doesn't close
+ * and open again.
+ */
 export function Sheet({
   title,
   sub,
   close,
+  back,
+  footer,
   children,
 }: {
   title?: string
   /** A few words under the title, such as an address. */
   sub?: string
   close: () => void
+  /** To what led here, inside the same Sheet. */
+  back?: () => void
+  /** Stays in sight under what scrolls. */
+  footer?: ReactNode
   children: ReactNode
 }) {
   const c = useColors(),
@@ -182,7 +196,7 @@ export function Sheet({
       animationType="fade"
       navigationBarTranslucent
       onShow={() => setShown(true)}
-      onRequestClose={leave}
+      onRequestClose={back ?? leave}
       statusBarTranslucent
     >
       <KeyboardAvoidingView
@@ -240,15 +254,44 @@ export function Sheet({
               }}
             />
             {!!title && (
-              <View style={[layout.inset, { marginTop: 6, marginBottom: 10 }]}>
-                <Text style={[layout.title, { color: c.ink }]}>{title}</Text>
-                {!!sub && (
-                  <Text style={[layout.detail, { color: c.muted }]}>{sub}</Text>
+              <View
+                style={[
+                  layout.row,
+                  layout.inset,
+                  { gap: 0, marginTop: 6, marginBottom: 10 },
+                  back && { paddingLeft: 4, marginTop: -4, marginBottom: 0 },
+                ]}
+              >
+                {back && (
+                  <Action
+                    compact
+                    icon={ChevronLeft}
+                    label="Back"
+                    onPress={back}
+                  />
                 )}
+                <View style={layout.fill}>
+                  <Text
+                    numberOfLines={2}
+                    accessibilityRole="header"
+                    style={[layout.title, { color: c.ink }]}
+                  >
+                    {title}
+                  </Text>
+                  {!!sub && (
+                    <Text
+                      numberOfLines={1}
+                      style={[layout.detail, { color: c.muted }]}
+                    >
+                      {sub}
+                    </Text>
+                  )}
+                </View>
               </View>
             )}
           </View>
           <ScrollView
+            style={{ flexGrow: 0 }}
             keyboardShouldPersistTaps="handled"
             scrollEnabled={scrolls}
             onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
@@ -256,7 +299,11 @@ export function Sheet({
           >
             <SheetShown value={shown}>{children}</SheetShown>
           </ScrollView>
+          {footer && (
+            <View style={[layout.inset, { paddingTop: 10 }]}>{footer}</View>
+          )}
         </Animated.View>
+        <Notices />
       </KeyboardAvoidingView>
     </Modal>
   )
@@ -303,11 +350,14 @@ export function Choice({
 /** One of several, where a check marks the one in use. */
 export function Option({
   label,
+  detail,
   leading,
   on,
   onPress,
 }: {
   label: string
+  /** A few words under it, such as what it's about. */
+  detail?: string
   leading?: ReactNode
   on: boolean
   onPress: () => void
@@ -317,10 +367,17 @@ export function Option({
     <PressRow
       accessibilityState={{ selected: on }}
       onPress={onPress}
-      style={layout.item}
+      style={[layout.item, { gap: 14 }]}
     >
       {leading}
-      <Text style={[layout.label, layout.fill, { color: c.ink }]}>{label}</Text>
+      <View style={layout.fill}>
+        <Text style={[layout.label, { color: c.ink }]}>{label}</Text>
+        {!!detail && (
+          <Text numberOfLines={2} style={[layout.detail, { color: c.muted }]}>
+            {detail}
+          </Text>
+        )}
+      </View>
       {on && <Check size={20} color={c.focus} strokeWidth={2.2} />}
     </PressRow>
   )

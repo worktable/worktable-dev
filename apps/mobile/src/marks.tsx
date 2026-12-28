@@ -24,20 +24,20 @@ export function useMarks() {
   // faint to see instead, and the rounded one is drawn where that is.
   const fill = (index: number) =>
     TextMarks ? "#0000000" + (index + 1) : looks[index]![0]
+  const said = ([color, ...sizes]: (typeof looks)[number]) => [
+    Number(processColor(color)),
+    ...sizes,
+  ]
   return {
+    /** Behind a name and a Doc in the message someone is writing. */
+    writing: { mention: said(looks[1]), doc: said(looks[2]) },
     code: fill(0),
     mention: fill(1),
     doc: fill(2),
     /** Holds one text with marks in it. */
     around: (text: string, child: ReactElement) =>
       TextMarks ? (
-        <TextMarks
-          text={text}
-          marks={looks.map(([color, ...sizes]) => [
-            Number(processColor(color)),
-            ...sizes,
-          ])}
-        >
+        <TextMarks text={text} marks={looks.map(said)}>
           {child}
         </TextMarks>
       ) : (

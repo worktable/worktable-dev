@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, type ComponentRef } from "react"
-import { AppState, RefreshControl, ScrollView, Text, View } from "react-native"
+import { AppState, ScrollView, Text, View } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
 import FileText from "lucide-react-native/icons/file-text"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import StickyNote from "lucide-react-native/icons/sticky-note"
 import type { HomeFeed, HomeRun } from "../../../packages/types/src/activity"
 import { ArchivingLine } from "./Archiving"
-import { useDocMenu } from "./DocRow"
+import { useDocMenu } from "./DocSheet"
 import { RequestCard } from "./Inbox"
 import type { Row } from "./model"
 import type { Nav } from "./navigation"
@@ -18,7 +18,7 @@ import {
   useRead,
   useSpaces,
 } from "./session"
-import { Busy, Failure, listStyle } from "./states"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   Empty,
@@ -152,14 +152,7 @@ export function Home({
       ref={list}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={listStyle}
-      refreshControl={
-        <RefreshControl
-          {...pull}
-          colors={[c.focus]}
-          tintColor={c.muted}
-          progressBackgroundColor={c.raised}
-        />
-      }
+      refreshControl={<Refresh {...pull} />}
     >
       <Text
         accessibilityRole="header"
@@ -227,12 +220,7 @@ export function Home({
             />
           ))}
           <View style={[s.inset, { marginBottom: 14 }]}>
-            <Onward
-              label="All Activity"
-              onPress={() =>
-                nav.push("Web", { path: "/activity", title: "Activity" })
-              }
-            />
+            <Onward label="All Activity" onPress={() => nav.push("Activity")} />
           </View>
         </>
       ) : (

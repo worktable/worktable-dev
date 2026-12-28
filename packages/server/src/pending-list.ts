@@ -30,7 +30,7 @@ import type {
   ThreadLocation,
   ThreadQuestionSet,
 } from "@worktable/types"
-import { isThreadArchived, threadLocationKey } from "@worktable/types"
+import { isThreadArchived, markdownPlainText, threadLocationKey } from "@worktable/types"
 import { getAppDir } from "./app-storage.ts"
 import { askingTextHash } from "./annotation-requests.ts"
 import { logError } from "./debug-log.ts"
@@ -459,9 +459,16 @@ function repliesTell(): boolean {
   return configuredMcpSurface() === "preview"
 }
 
+/**
+ * The first of what someone wrote. A short message is given as written, so an
+ * agent gets its links; people read it as plain words (pending.ts). A long one
+ * is cut as plain words, never halfway through a link.
+ */
 function excerpt(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length <= 160 ? flat : `${flat.slice(0, 159).trimEnd()}…`
+  const whole = text.replace(/\s+/g, " ").trim()
+  if (whole.length <= 160) return whole
+  const plain = markdownPlainText(text).replace(/\s+/g, " ").trim() || whole
+  return `${plain.slice(0, 159).trimEnd()}…`
 }
 
 // ── Comments ───────────────────────────────────────────────

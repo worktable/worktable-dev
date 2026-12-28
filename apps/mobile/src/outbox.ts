@@ -43,6 +43,8 @@ type Work = {
   check: (job: Job) => Promise<"go" | "wait" | { stop: string }>
   save: (jobs: Job[]) => void
   passing: (error: unknown) => boolean
+  /** The server got the message and had trouble with it. */
+  answered: (error: unknown) => boolean
   explain: (error: unknown, job: Job) => string
   sent: (sent: Sent) => void
 }
@@ -66,6 +68,11 @@ export class Outbox {
   #timer?: ReturnType<typeof setTimeout>
   #due?: ReturnType<typeof setTimeout>
   #tries = 0
+  // Trouble with one message is no reason to hold back the other threads.
+  #later = new Map<string, ReturnType<typeof setTimeout>>()
+  #troubles = new Map<string, number>()
+  // Taken back, with what waited behind each, to put back where it was.
+  #taken = new Map<string, { job: Job; next: string[] }>()
   #closed = false
 
   constructor(work: Work, jobs: Job[] = []) {
@@ -131,22 +138,47 @@ export class Outbox {
   remove(key: string) {
     const job = this.#jobs.find((item) => item.key === key)
     if (!job || job.state === "sending") return
-    this.#set(
-      this.#jobs
-        .filter((item) => item !== job)
-        .map((item) =>
-          item.behind === key
-            ? { ...item, behind: job.behind, after: job.after }
-            : item
-        )
-    )
+    this.#taken.set(key, {
+      job,
+      next: this.#jobs
+        .filter((item) => item.behind === key)
+        .map((item) => item.key),
+    })
+    this.#leave(key, { behind: job.behind, after: job.after })
     this.#pump()
     return job
+  }
+  /** Put back a message that was just taken out. */
+  restore(taken: Job) {
+    const { job, next } = this.#taken.get(taken.key) ?? { job: taken, next: [] }
+    this.#taken.delete(job.key)
+    // What it waits for may have happened while it was out.
+    this.#asked.delete(job.key)
+    const jobs = this.#jobs.map((item) =>
+      // Unless it is on its way, or was told not to wait.
+      next.includes(item.key) &&
+      item.state === "waiting" &&
+      item.behind === job.behind &&
+      item.after === job.after
+        ? { ...item, behind: job.key, after: undefined }
+        : item
+    )
+    this.#set([...jobs, job].sort((a, b) => a.at - b.at))
+    this.#pump()
+  }
+  /** One is gone. What waited behind it, taken back or not, waits for this. */
+  #leave(key: string, links: Pick<Job, "behind" | "after">) {
+    const relink = (job: Job) =>
+      job.behind === key ? { ...job, ...links } : job
+    for (const taken of this.#taken.values()) taken.job = relink(taken.job)
+    this.#set(this.#jobs.filter((job) => job.key !== key).map(relink))
   }
   /** The connection is back, or may be: stop waiting out the last failure. */
   wake() {
     clearTimeout(this.#timer)
     this.#timer = undefined
+    this.#later.forEach(clearTimeout)
+    this.#later.clear()
     this.#asked.clear()
     this.#pump()
   }
@@ -160,6 +192,7 @@ export class Outbox {
     this.#closed = true
     clearTimeout(this.#timer)
     clearTimeout(this.#due)
+    this.#later.forEach(clearTimeout)
   }
 
   #pump() {
@@ -182,7 +215,8 @@ export class Outbox {
     if (due < Infinity)
       this.#due = setTimeout(() => this.#pump(), due - now + 1)
     for (const [name, job] of lanes)
-      if (!this.#busy.has(name)) void this.#run(name, job.key)
+      if (!this.#busy.has(name) && !this.#later.has(name))
+        void this.#run(name, job.key)
   }
   async #run(name: string, key: string) {
     this.#busy.add(name)
@@ -212,25 +246,32 @@ export class Outbox {
       // Sending may have added what the server calls its files.
       job = current() ?? job
       this.#tries = 0
-      this.#set(
-        this.#jobs
-          .filter((item) => item.key !== key)
-          .map((item) =>
-            item.behind === key
-              ? { ...item, behind: undefined, after: result?.message.id }
-              : item
-          )
-      )
+      this.#troubles.delete(name)
+      this.#leave(key, { behind: undefined, after: result?.message.id })
       if (result) this.#work.sent({ job, result })
     } catch (error) {
       if (this.#closed || !current()) return
       this.#fresh.delete(key)
       if (this.#work.passing(error)) {
         this.update(key, (job) => ({ ...job, state: "waiting" }))
-        this.#timer ??= setTimeout(
-          () => this.wake(),
-          Math.min(30000, 2000 * 2 ** this.#tries++)
-        )
+        if (this.#work.answered(error)) {
+          const tries = this.#troubles.get(name) ?? 0
+          this.#troubles.set(name, tries + 1)
+          this.#later.set(
+            name,
+            setTimeout(
+              () => {
+                this.#later.delete(name)
+                this.#pump()
+              },
+              Math.min(30000, 2000 * 2 ** tries)
+            )
+          )
+        } else
+          this.#timer ??= setTimeout(
+            () => this.wake(),
+            Math.min(30000, 2000 * 2 ** this.#tries++)
+          )
       } else
         this.update(key, (job) => ({
           ...job,

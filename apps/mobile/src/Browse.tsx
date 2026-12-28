@@ -1,49 +1,33 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react"
-import { BackHandler, Platform, Text, View } from "react-native"
+import { BackHandler, View } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
 import Bell from "lucide-react-native/icons/bell"
-import FileText from "lucide-react-native/icons/file-text"
-import FolderPlus from "lucide-react-native/icons/folder-plus"
-import History from "lucide-react-native/icons/history"
-import Library from "lucide-react-native/icons/library"
-import Link2 from "lucide-react-native/icons/link-2"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
-import LogOut from "lucide-react-native/icons/log-out"
 import Plus from "lucide-react-native/icons/plus"
 import SearchIcon from "lucide-react-native/icons/search"
-import Settings from "lucide-react-native/icons/settings"
-import SquarePen from "lucide-react-native/icons/square-pen"
-import StickyNote from "lucide-react-native/icons/sticky-note"
+import { CreateSheet } from "./Create"
 import { Home } from "./Home"
 import { Inbox } from "./Inbox"
 import { openLink, type PendingLink } from "./links"
 import type { Page } from "./model"
 import { useDestination, type Screen } from "./navigation"
 import { Notes } from "./Notes"
-import { hasNotifications, LinkSettings, Notifications } from "./PhoneSettings"
-import {
-  useFresh,
-  usePending,
-  useSession,
-  useSpaces,
-  homeFeed,
-} from "./session"
-import { ChooseSpace, NewSpace, Spaces } from "./Spaces"
+import { AccountSheet } from "./AccountSheet"
+import { hasNotifications, NotificationSettings } from "./PhoneSettings"
+import { useFresh, usePending, useSession, homeFeed } from "./session"
+import { Spaces } from "./Spaces"
 import { TopContext } from "./tabs"
 import { Threads } from "./Threads"
 import {
   Action,
   WorktableTile,
-  Choice,
   layout as s,
   Navigation,
   Sheet,
   Top,
-  useColors,
 } from "./ui"
 
-type Menu =
-  "account" | "add" | "doc" | "space" | "notifications" | "links" | undefined
+type Menu = "account" | "add" | "notifications" | undefined
 
 /** The four tabs, or only private notes while no Worktable is connected. */
 export function Browse({
@@ -58,9 +42,7 @@ export function Browse({
   setLink: Dispatch<SetStateAction<PendingLink | undefined>>
 }) {
   const { origin, workspace } = useSession(),
-    c = useColors(),
-    pending = usePending(),
-    spaces = useSpaces()
+    pending = usePending()
   const [page, setPage] = useState<Page>(origin ? "Home" : "Notes")
   const [visited, setVisited] = useState<Page[]>([page])
   const [tops] = useState(() => new Map<Page, () => void>())
@@ -68,7 +50,8 @@ export function Browse({
   const [menu, show] = useState<Menu>()
   const focused = useIsFocused()
   const close = () => show(undefined)
-  useFresh(homeFeed, focused && page === "Home")
+  // Spaces shows what happened in each of them too.
+  useFresh(homeFeed, focused && (page === "Home" || page === "Spaces"))
   useEffect(() => {
     if (!origin || !incoming) return
     let active = true
@@ -109,8 +92,6 @@ export function Browse({
   }
   const capture = go(() => nav.push("Capture", { item: null }))
   const start = go(() => nav.push("New"))
-  const web = (path: string, title: string) =>
-    go(() => nav.push("Web", { path, title }))
   return (
     <TopContext.Provider value={tops}>
       <Top
@@ -186,77 +167,15 @@ export function Browse({
           />
         </View>
       )}
-      {menu === "links" && <LinkSettings close={close} />}
-      {menu === "notifications" && <Notifications close={close} />}
-      {menu === "doc" && (
-        <ChooseSpace
-          pick={(row) => {
-            close()
-            nav.push("Space", { row, create: true })
-          }}
-          close={close}
-        />
-      )}
-      {menu === "space" && (
-        <NewSpace close={close} opened={(row) => nav.push("Space", { row })} />
+      {menu === "notifications" && (
+        <Sheet title="Notifications" close={close}>
+          <NotificationSettings />
+        </Sheet>
       )}
       {menu === "account" && (
-        <Sheet title={workspace.name} sub={new URL(origin).host} close={close}>
-          <Choice
-            icon={History}
-            label="Activity"
-            onPress={web("/activity", "Activity")}
-          />
-          <Choice
-            icon={Library}
-            label="Library"
-            onPress={web("/library/", "Library")}
-          />
-          {hasNotifications && (
-            <Choice
-              icon={Bell}
-              label="Notifications"
-              onPress={() => show("notifications")}
-            />
-          )}
-          {Platform.OS === "android" && (
-            <Choice
-              icon={Link2}
-              label="Open Links in Worktable"
-              onPress={() => show("links")}
-            />
-          )}
-          <Choice
-            icon={Settings}
-            label="Settings"
-            onPress={web("/settings", "Settings")}
-          />
-          <Choice
-            icon={LogOut}
-            label="Forget Worktable"
-            danger
-            onPress={go(disconnect)}
-          />
-        </Sheet>
+        <AccountSheet nav={nav} disconnect={disconnect} close={close} />
       )}
-      {menu === "add" && (
-        <Sheet title="Create" close={close}>
-          <Choice icon={SquarePen} label="New Thread" onPress={start} />
-          {spaces.rows.some((row) => !row.readOnly) && (
-            <Choice
-              icon={FileText}
-              label="New Doc"
-              onPress={() => show("doc")}
-            />
-          )}
-          <Choice
-            icon={FolderPlus}
-            label="New Space"
-            onPress={() => show("space")}
-          />
-          <Choice icon={StickyNote} label="Private Note" onPress={capture} />
-        </Sheet>
-      )}
+      {menu === "add" && <CreateSheet nav={nav} close={close} />}
     </TopContext.Provider>
   )
 }

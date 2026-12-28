@@ -1,6 +1,6 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { FlatList, StyleSheet, Text, View } from "react-native"
-import { SpaceChoices } from "./Spaces"
+import { SpaceChoices } from "./SpaceChoices"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import UserRoundX from "lucide-react-native/icons/user-round-x"
@@ -8,7 +8,14 @@ import X from "lucide-react-native/icons/x"
 import { Composer } from "./Composer"
 import { KeyboardRoom } from "./KeyboardRoom"
 import type { Screen } from "./navigation"
-import { base, usePeople, useSession, useSpaces } from "./session"
+import { nextThreadDraft, useEarlierDraft } from "./drafts"
+import {
+  base,
+  type Participant,
+  usePeople,
+  useSession,
+  useSpaces,
+} from "./session"
 import { Busy, Failure } from "./states"
 import {
   Avatar,
@@ -35,13 +42,15 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
   // Null is a thread with no one, which people use to keep their own notes.
   const [id, pick] = useState<string | null | undefined>(route.params?.to)
   const [choose, setChoose] = useState(false)
-  const participant =
-    id === null ? null : people.data?.participants.find((p) => p.id === id)
+  useEarlierDraft(base(space))
+  const last = useRef<Participant>(undefined)
+  const here = people.data?.participants.find((p) => p.id === id)
+  if (people.data) last.current = here
+  // Someone who isn't in the other place has to be chosen again there.
+  const participant = id === null ? null : id ? last.current : undefined
   function move(to?: string) {
     setChoose(false)
     setSpace(to)
-    // Whoever it is for may not be in the other place.
-    if (to !== space && id) pick(undefined)
   }
   const title =
     spaces.rows.find((r) => r.spaceId === space)?.title || workspace.name
@@ -152,8 +161,8 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
           bar={
             <Composer
               space={space}
-              // One draft, whoever it ends up going to.
-              path={base(space) + "/new"}
+              // One draft, wherever it ends up going.
+              path={nextThreadDraft}
               recipient={participant}
               autoFocus
               seed={route.params?.note}

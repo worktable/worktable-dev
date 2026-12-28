@@ -5,11 +5,19 @@ import {
   ThreadQuestionSetSchema,
   type ThreadQuestionSet,
 } from "../../../packages/types/src/thread-questions.ts"
+import { sortedGroups } from "../../web/src/lib/navigation-changes.ts"
 import { itemWords, type ItemWords } from "../../web/src/lib/inbox-words.ts"
 
 export type Page = "Home" | "Inbox" | "Threads" | "Spaces" | "Notes"
 export type Kind =
-  "space" | "doc" | "html" | "thread" | "comment" | "review" | "request"
+  | "space"
+  | "folder"
+  | "doc"
+  | "html"
+  | "thread"
+  | "comment"
+  | "review"
+  | "request"
 export type Row = {
   title: string
   detail: string
@@ -28,10 +36,13 @@ export type Row = {
   group?: string
   /** A Space this person can read but not change. */
   readOnly?: boolean
+  /** A Space someone else looks after: its name, its look and its end. */
+  fixed?: boolean
+  /** A folder that is a Doc too. */
+  holder?: boolean
   pathInSpace?: string
   format?: string
 }
-export type Section = { title?: string; rows: Row[] }
 
 export function originFor(input: string) {
   const trimmed = input.trim()
@@ -112,6 +123,18 @@ export function documentPath(space: unknown, path: unknown) {
   )
 }
 
+/** The Space and folder a page's Doc is in, from its address. */
+export function placeOf(path: string) {
+  const at = /^\/spaces\/([\w-]+)\/(?:documents|records)\/([^?#]+)/.exec(path)
+  if (!at) return
+  try {
+    const inside = at[2]!.split("/").slice(0, -1).map(decodeURIComponent)
+    // A collection of Records is in no folder.
+    const folder = path.includes("/records/") ? "" : inside.join("/")
+    return { space: at[1]!, folder: folder && folder + "/" }
+  } catch {}
+}
+
 export function threadPath(id: unknown, space: unknown, message?: unknown) {
   const prefix =
     space == null
@@ -126,85 +149,42 @@ export function worktableName(value: unknown) {
   return string(table.name)
 }
 
-export function homeSections(places: unknown, digest: unknown): Section[] {
-  const spaces = list(record(places).spaces).filter(
-    (s) =>
-      !s.archivedAt &&
-      !s.archived &&
-      !record(record(s.settings).archive).archivedAt
+type Listed = Record<string, unknown>
+function spaceRow(s: Listed): Row {
+  const allowed = record(s.permissions)
+  return {
+    title: string(s.name),
+    detail: "",
+    path: "/spaces/" + segment(s.id),
+    kind: "space",
+    spaceId: string(s.id),
+    color: string(record(s.settings).color),
+    symbol: string(s.icon),
+    group: string(s.group) || undefined,
+    readOnly: allowed.edit === false,
+    // On a team, a Space's name and its end are up to who manages it.
+    fixed: (allowed.manage ?? allowed.edit) === false,
+  }
+}
+const spaceArchived = (s: Listed) =>
+  !!(
+    s.archivedAt ||
+    s.archived ||
+    record(record(s.settings).archive).archivedAt
   )
-  const names = new Map(spaces.map((s) => [s.id, string(s.name)]))
-  function doc(space: unknown, d: Record<string, unknown>): Row {
-    return {
-      title: string(d.title) || string(d.path).split("/").at(-1) || "Doc",
-      detail: names.get(space) || "",
-      spaceId: string(space),
-      pathInSpace: string(d.path),
-      format: string(d.formatId),
-      path: documentPath(space, d.path),
-      kind: d.formatId === "worktable.html" ? "html" : "doc",
-      at: Date.parse(string(d.at)),
-    }
-  }
-  const home = record(digest)
-  const seen = new Set<string>()
-  const recent: Row[] = []
-  for (const run of list(home.runs)) {
-    for (const item of list(run.docs)) {
-      if (!names.has(run.spaceId)) continue
-      const row = doc(run.spaceId, item)
-      if (record(run.actor).id !== "local:owner")
-        row.actor = string(record(run.actor).name)
-      if (!seen.has(row.path)) recent.push(row)
-      seen.add(row.path)
-    }
-  }
-  return [
-    {
-      title: "Pinned",
-      rows: list(home.pins ?? [])
-        .filter((p) => p.status === "active" && names.has(p.spaceId))
-        .map((p) => doc(p.spaceId, p)),
-    },
-    {
-      title: "Spaces",
-      rows: spaces.map((s) => ({
-        title: string(s.name),
-        detail: "",
-        path: "/spaces/" + segment(s.id),
-        kind: "space",
-        spaceId: string(s.id),
-        color: string(record(s.settings).color),
-        symbol: string(s.icon),
-        group: string(s.group) || undefined,
-        readOnly: record(s.permissions).edit === false,
-      })),
-    },
-    { title: "Recent", rows: recent },
-  ]
-}
 
-/** Until someone arranges their Spaces, they start from the groups those name. */
-export function startingArrangement(spaces: Row[]): PersonalNavigation {
-  const groups = new Map<string, { id: string; name: string }>()
-  const spaceGroups: Record<string, string> = {}
-  for (const { group, spaceId } of spaces) {
-    const name = (group ?? "")
-      .split("-")
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(" ")
-      .slice(0, 60)
-      .trim()
-    if (!name || !spaceId) continue
-    const key = name.toLocaleLowerCase()
-    if (!groups.has(key))
-      groups.set(key, { id: "shared-" + (groups.size + 1), name })
-    spaceGroups[spaceId] = groups.get(key)!.id
-  }
-  return { revision: 0, groups: [...groups.values()], spaceGroups, pins: [] }
-}
+/** The Spaces someone works in, or the ones put away. */
+export const spaceRows = (places: unknown, archived = false): Row[] =>
+  list(record(places).spaces)
+    .filter((s) => spaceArchived(s) === archived)
+    .map(spaceRow)
 
-export type SpaceSection = { title: string; data: Row[] }
+export type SpaceSection = {
+  title: string
+  data: Row[]
+  /** The person's own group, which they can rename or remove. */
+  id?: string
+}
 /** Pinned Spaces, then each group by name, then whatever is in none. */
 export function arranged(
   spaces: Row[],
@@ -213,17 +193,15 @@ export function arranged(
   if (!arrangement) return [{ title: "", data: spaces }]
   const by = new Map(spaces.map((row) => [row.spaceId, row]))
   const pinned = arrangement.pins.flatMap((id) => by.get(id) ?? [])
-  const groups = arrangement.groups
+  const groups = sortedGroups(arrangement.groups)
     .map((group) => ({
+      id: group.id,
       title: group.name,
       data: spaces.filter(
         (row) => arrangement.spaceGroups[row.spaceId!] === group.id
       ),
     }))
     .filter((group) => group.data.length)
-    .sort((a, b) =>
-      a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
-    )
   const known = new Set(arrangement.groups.map((group) => group.id))
   const rest = spaces.filter(
     (row) => !known.has(arrangement.spaceGroups[row.spaceId!] ?? "")
@@ -234,28 +212,6 @@ export function arranged(
     // Only worth a name beside something else.
     { title: pinned.length || groups.length ? "Spaces" : "", data: rest },
   ].filter((section) => section.data.length)
-}
-
-export function threads(value: unknown): Row[] {
-  return list(record(value).threads).map((t) => {
-    const location = record(t.location)
-    if (location.kind !== "worktable" && location.kind !== "space")
-      throw Error("Missing thread location")
-    if (location.kind === "space" && !location.spaceId)
-      throw Error("Missing Space")
-    return {
-      title: string(t.title) || "Thread",
-      detail: preview(record(t.lastMessage).excerpt),
-      kind: "thread",
-      at: Date.parse(string(t.updatedAt)),
-      threadId: string(t.id),
-      spaceId: string(location.spaceId) || undefined,
-      path: threadPath(
-        t.id,
-        location.kind === "space" ? location.spaceId : null
-      ),
-    }
-  })
 }
 
 /** One thing in the Inbox, in the words the web app has for it. */
@@ -284,85 +240,92 @@ export type Waiting = Row & {
 }
 
 export function pending(value: unknown): Waiting[] {
-  return list(record(value).items).map((p) => {
-    const from = record(p.from)
-    const detail = preview(p.excerpt)
-    const words = itemWords(
-      { ...p, from, excerpt: detail } as unknown as PendingItem,
-      (actor) => string(actor.name)
-    ) as ItemWords | undefined
-    const base = {
-      id: string(p.id),
-      at: Date.parse(string(p.at)),
-      who: string(words?.who),
-      place: string(words?.place) || undefined,
-      asks: string(words?.title),
-      opens: words?.opens ?? "Open",
-      here: false,
-      detail,
-      actor: string(from.name),
-      actorId: string(from.id),
-      spaceId: string(p.spaceId) || undefined,
-      answered: p.outcome === "answered",
-    }
-    switch (p.kind) {
-      case "threadRequest":
-      case "deliveryFailed": {
-        const asked = p.kind === "threadRequest" && !p.guestReviews
-        const question = ThreadQuestionSetSchema.safeParse(p.question)
-        return {
-          ...base,
-          title: string(p.threadTitle) || "Thread",
-          kind: p.guestReviews ? "review" : "thread",
-          threadId: string(p.threadId),
-          messageId: string(p.messageId),
-          doneId: asked ? base.id : undefined,
-          here: asked,
-          fromAgent: from.kind === "agent",
-          wordsId: string(p.excerptMessageId) || undefined,
-          question: question.success ? question.data : undefined,
-          failed: p.kind === "deliveryFailed",
-          path: threadPath(p.threadId, p.spaceId, p.messageId),
-        }
-      }
-      case "visitorComments":
-      case "visitorCommentsPaused":
-      case "commentRequest": {
-        const asked = p.kind === "commentRequest"
-        return {
-          ...base,
-          title: string(p.docTitle) || string(p.docPath),
-          kind: "comment",
-          doneId: asked ? base.id : undefined,
-          here: asked,
-          annotationId: string(p.annotationId),
-          path:
-            documentPath(p.spaceId, p.docPath) +
-            (asked ? "#comment-" + segment(p.annotationId) : "#visitors"),
-        }
-      }
-      case "skillProposal":
-        return {
-          ...base,
-          title: string(p.skillTitle) || string(p.skillName),
-          kind: "request",
-          path:
-            "/library/" + string(p.entryId).split("/").map(segment).join("/"),
-        }
-      case "agentJoinRequest":
-        return {
-          ...base,
-          title: string(p.agentName),
-          kind: "request",
-          path: "/settings/agents",
-        }
-      // A newer server may ask for something this app hasn't heard of.
-      default: {
-        const title = string(p.title) || "Something needs you"
-        return { ...base, title, asks: title, kind: "request", path: "/" }
-      }
+  return list(record(value).items).flatMap((p) => {
+    try {
+      return waiting(p)
+    } catch {
+      // One thing that can't be opened doesn't hide the others.
+      return []
     }
   })
+}
+function waiting(p: Listed): Waiting {
+  const from = record(p.from)
+  const detail = preview(p.excerpt)
+  const words = itemWords(
+    { ...p, from, excerpt: detail } as unknown as PendingItem,
+    (actor) => string(actor.name)
+  ) as ItemWords | undefined
+  const base = {
+    id: string(p.id),
+    at: Date.parse(string(p.at)),
+    who: string(words?.who),
+    place: string(words?.place) || undefined,
+    asks: string(words?.title),
+    opens: words?.opens ?? "Open",
+    here: false,
+    detail,
+    actor: string(from.name),
+    actorId: string(from.id),
+    spaceId: string(p.spaceId) || undefined,
+    answered: p.outcome === "answered",
+  }
+  switch (p.kind) {
+    case "threadRequest":
+    case "deliveryFailed": {
+      const asked = p.kind === "threadRequest" && !p.guestReviews
+      const question = ThreadQuestionSetSchema.safeParse(p.question)
+      return {
+        ...base,
+        title: string(p.threadTitle) || "Thread",
+        kind: p.guestReviews ? "review" : "thread",
+        threadId: string(p.threadId),
+        messageId: string(p.messageId),
+        doneId: asked ? base.id : undefined,
+        here: asked,
+        fromAgent: from.kind === "agent",
+        wordsId: string(p.excerptMessageId) || undefined,
+        question: question.success ? question.data : undefined,
+        failed: p.kind === "deliveryFailed",
+        path: threadPath(p.threadId, p.spaceId, p.messageId),
+      }
+    }
+    case "visitorComments":
+    case "visitorCommentsPaused":
+    case "commentRequest": {
+      const asked = p.kind === "commentRequest"
+      return {
+        ...base,
+        title: string(p.docTitle) || string(p.docPath),
+        kind: "comment",
+        doneId: asked ? base.id : undefined,
+        here: asked,
+        annotationId: string(p.annotationId),
+        path:
+          documentPath(p.spaceId, p.docPath) +
+          (asked ? "#comment-" + segment(p.annotationId) : "#visitors"),
+      }
+    }
+    case "skillProposal":
+      return {
+        ...base,
+        title: string(p.skillTitle) || string(p.skillName),
+        kind: "request",
+        path: "/library/" + string(p.entryId).split("/").map(segment).join("/"),
+      }
+    case "agentJoinRequest":
+      return {
+        ...base,
+        title: string(p.agentName),
+        kind: "request",
+        path: "/settings/agents",
+      }
+    // A newer server may ask for something this app hasn't heard of.
+    default: {
+      const title = string(p.title) || "Something needs you"
+      return { ...base, title, asks: title, kind: "request", path: "/" }
+    }
+  }
 }
 
 export type Note = { id: string; body: string; at: number; photo: boolean }
@@ -402,12 +365,14 @@ export type WebMessage =
       title?: string
       subtitle?: string
       status?: string
+      format?: string
       actions: WebAction[]
     }
   | { type: "overlay"; open: boolean; dims: boolean }
   | { type: "navigate"; path: string; title?: string }
   | { type: "replace"; path: string }
   | { type: "close" }
+  | { type: "print" }
   | { type: "download"; path: string; name: string }
   | { type: "download"; name: string; mime: string; data: string }
 
@@ -444,6 +409,7 @@ export function webMessage(raw: string, nonce: string): WebMessage | undefined {
       return {
         ...(value as unknown as Extract<WebMessage, { type: "header" }>),
         title: words("title") ? String(value.title) : undefined,
+        format: words("format") ? String(value.format) : undefined,
         actions: (value.actions as WebAction[]).filter(
           (action) =>
             typeof action?.id === "string" && typeof action.label === "string"
@@ -466,6 +432,8 @@ export function webMessage(raw: string, nonce: string): WebMessage | undefined {
       return path() ? { type: "replace", path: String(value.path) } : undefined
     case "close":
       return { type: "close" }
+    case "print":
+      return { type: "print" }
     case "download":
       if (words("data", "mime"))
         return {
@@ -503,6 +471,11 @@ export function destination(path: string) {
     return { kind: "tab" as const, page: "Threads" as const }
   if (!route && !url.hash && !url.search)
     return { kind: "tab" as const, page: "Home" as const }
+  if (route === "/activity")
+    return {
+      kind: "activity" as const,
+      space: url.searchParams.get("spaceId") ?? undefined,
+    }
   const space = /^\/spaces\/([\w-]+)(?:\/folders\/(.+))?$/.exec(route)
   const tab = /^\?tab=(files|threads)$/.exec(url.search)?.[1] as
     "files" | "threads" | undefined
@@ -526,7 +499,7 @@ export function destination(path: string) {
     }
   }
   if (
-    /^\/(?:spaces\/[\w-]+\/(?:documents|widgets|docs|records)\/|(?:library|settings|connect)(?:\/|$)|recent$|activity$)/.test(
+    /^\/(?:spaces\/[\w-]+\/(?:documents|widgets|docs|records)\/|(?:library|settings|connect)(?:\/|$)|recent$)/.test(
       route
     )
   )

@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react"
 import {
   FlatList,
-  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -16,7 +15,6 @@ import FolderOpen from "lucide-react-native/icons/folder-open"
 import Plus from "lucide-react-native/icons/plus"
 import SearchIcon from "lucide-react-native/icons/search"
 import SearchX from "lucide-react-native/icons/search-x"
-import SquarePen from "lucide-react-native/icons/square-pen"
 import type { HomeFeed } from "../../../packages/types/src/activity"
 import type {
   DocumentListItem,
@@ -48,7 +46,8 @@ import {
 } from "../../web/src/lib/space-files"
 import { nodeTime, type TreeNode } from "../../web/src/lib/tree"
 import { ArchivingLine } from "./Archiving"
-import { useDocMenu } from "./DocRow"
+import { CreateSheet } from "./Create"
+import { DocSheet, useDocMenu } from "./DocSheet"
 import { RequestCard } from "./Inbox"
 import type { Row } from "./model"
 import type { Nav, Screen, SpaceTab } from "./navigation"
@@ -60,13 +59,12 @@ import {
   useRead,
   useSpaces,
 } from "./session"
-import { NewDoc, SpaceSheet } from "./Spaces"
-import { Busy, Failure, listStyle } from "./states"
+import { SpaceSheet } from "./SpaceSheet"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { SwipeTabs } from "./SwipeTabs"
 import { Threads } from "./Threads"
 import {
   Action,
-  Choice,
   docIcon,
   Empty,
   Find,
@@ -75,7 +73,6 @@ import {
   PressTile,
   radius,
   SectionTitle,
-  Sheet,
   SpaceIcon,
   Top,
   useColors,
@@ -83,6 +80,7 @@ import {
 import {
   DocCard,
   docRow,
+  folderRow,
   Latest,
   Onward,
   openDoc,
@@ -167,14 +165,7 @@ function LatestTab({ row, nav, contents, menu }: Place) {
     <ScrollView
       showsVerticalScrollIndicator={false}
       contentContainerStyle={listStyle}
-      refreshControl={
-        <RefreshControl
-          {...pull}
-          colors={[c.focus]}
-          tintColor={c.muted}
-          progressBackgroundColor={c.raised}
-        />
-      }
+      refreshControl={<Refresh {...pull} />}
     >
       {!!waiting.length && (
         <>
@@ -211,7 +202,12 @@ function LatestTab({ row, nav, contents, menu }: Place) {
       )}
       {shelf.length ? (
         <>
-          <SectionTitle title="Latest" />
+          {/* Alone, the tab already says it. */}
+          {waiting.length || pins.length ? (
+            <SectionTitle title="Latest" />
+          ) : (
+            <View style={{ height: 16 }} />
+          )}
           <Shelf>
             {shelf.map((card) => (
               <DocCard
@@ -240,12 +236,7 @@ function LatestTab({ row, nav, contents, menu }: Place) {
             <View style={[s.inset, { marginVertical: 14 }]}>
               <Onward
                 label="All Activity"
-                onPress={() =>
-                  nav.push("Web", {
-                    path: "/activity?spaceId=" + encodeURIComponent(space),
-                    title: "Activity",
-                  })
-                }
+                onPress={() => nav.push("Activity", { space })}
               />
             </View>
           )}
@@ -444,6 +435,7 @@ function FilesTab(place: Place) {
     ) : (
       <Busy />
     )
+  const holders = new Set(current.map(({ path }) => path))
   const find = !!current.length && (
     <Find label={`Find in ${row.title}`} value={query} onChange={set} />
   )
@@ -501,6 +493,9 @@ function FilesTab(place: Place) {
             by={item.actors[0]}
             at={item.at}
             onPress={() => nav.push("Space", { row, folder: item.path + "/" })}
+            onLongPress={() =>
+              menu(folderRow(row, item.path, item.name, holders.has(item.path)))
+            }
           />
         )
       }
@@ -585,6 +580,9 @@ function FolderPage(
               onPress={() =>
                 nav.push("Space", { row, folder: item.path + "/" })
               }
+              onLongPress={() =>
+                place.menu(folderRow(row, item.path, item.label, !!item.format))
+              }
             />
           )
         }
@@ -619,9 +617,12 @@ function FolderPage(
 
 /** A Space, or one of its folders. */
 export function Space({ route, navigation: nav }: Screen<"Space">) {
-  const [sheet, show] = useState<"create" | "doc" | "space" | undefined>(
-    route.params.create ? "doc" : undefined
-  )
+  const [sheet, show] = useState<"create" | "space" | "folder">()
+  const hide = () => show(undefined)
+  // A sheet can outlast the screen it was opened from.
+  const leave = () => {
+    if (nav.isFocused() && nav.canGoBack()) nav.goBack()
+  }
   const [tab, setTab] = useState<SpaceTab>(route.params.tab ?? "latest")
   const space = route.params.row.spaceId!
   const spaces = useSpaces()
@@ -635,8 +636,8 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
     (item) => item.id === space
   )
   const documents = contents.documents.data?.documents
-  const { nodes, title } = useMemo(() => {
-    if (!folder) return { nodes: [], title: "" }
+  const { nodes, title, holder } = useMemo(() => {
+    if (!folder) return { nodes: [], title: "", holder: false }
     const path = folder.slice(0, -1)
     const { active } = spaceDocumentTrees({
       documents: documents ?? [],
@@ -652,6 +653,7 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
         ? [{ ...node, isFolder: false }, ...node.children]
         : (node?.children ?? []),
       title: node?.label ?? folderLabel(path),
+      holder: !!node?.format,
     }
   }, [documents, folder, settings])
   return (
@@ -661,8 +663,8 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
         leading={folder ? undefined : <SpaceIcon row={row} size={30} />}
         title={folder ? title : row.title}
         sub={folder ? row.title : undefined}
-        menu={!folder}
-        onPress={folder ? undefined : () => show("space")}
+        menu
+        onPress={() => show(folder ? "folder" : "space")}
         back={() => nav.goBack()}
         right={
           <>
@@ -714,40 +716,28 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
       )}
       {doc.sheet}
       {sheet === "space" && (
-        <SpaceSheet
-          row={row}
-          close={() => show(undefined)}
-          details={() => nav.push("Web", { path: row.path, title: row.title })}
+        <SpaceSheet row={row} nav={nav} close={hide} gone={leave} />
+      )}
+      {sheet === "folder" && (
+        <DocSheet
+          row={folderRow(row, folder.slice(0, -1), title, holder)}
+          close={hide}
+          gone={leave}
+          moved={({ spaceId, path }) =>
+            nav.setParams({
+              row: spaces.rows.find((r) => r.spaceId === spaceId) ?? row,
+              folder: path + "/",
+            })
+          }
         />
       )}
       {sheet === "create" && (
-        <Sheet title={folder ? title : row.title} close={() => show(undefined)}>
-          {!row.readOnly && (
-            <Choice
-              icon={FileText}
-              label="New Doc"
-              onPress={() => show("doc")}
-            />
-          )}
-          <Choice
-            icon={SquarePen}
-            label="New Thread"
-            onPress={() => {
-              show(undefined)
-              nav.push("New", { space })
-            }}
-          />
-        </Sheet>
-      )}
-      {sheet === "doc" && (
-        <NewDoc
-          space={space}
-          folder={folder}
-          close={() => show(undefined)}
-          opened={(path, title) => {
-            show(undefined)
-            nav.push("Web", { path, title })
-          }}
+        <CreateSheet
+          nav={nav}
+          space={row}
+          folder={folder.slice(0, -1)}
+          title={folder ? title : row.title}
+          close={hide}
         />
       )}
     </>

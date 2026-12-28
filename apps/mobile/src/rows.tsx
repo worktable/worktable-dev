@@ -9,6 +9,7 @@ import { StyleSheet, Text, View } from "react-native"
 import type { LucideIcon } from "lucide-react-native"
 import FileText from "lucide-react-native/icons/file-text"
 import { Action, PressRow } from "./controls"
+import { stamp } from "./dates"
 import { edge, inset, layout } from "./layout"
 import { font, useColors } from "./theme"
 
@@ -212,25 +213,6 @@ export function Empty({
   )
 }
 
-/** "9:42" today, "Yesterday", a weekday this week, then a date. */
-export function stamp(at: number) {
-  const date = new Date(at),
-    now = new Date()
-  const days = Math.round(
-    (new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) /
-      86400000
-  )
-  if (days <= 0)
-    return date.toLocaleTimeString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    })
-  if (days === 1) return "Yesterday"
-  return date.toLocaleDateString(
-    undefined,
-    days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" }
-  )
-}
 export function Time({ at }: { at: number }) {
   const c = useColors()
   return (

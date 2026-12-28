@@ -18,6 +18,7 @@ import {
   topFolder,
   type ShelfCard,
 } from "../../web/src/lib/space-files"
+import { stamp } from "./dates"
 import { documentPath, type Row } from "./model"
 import { Presence } from "./motion"
 import type { Nav } from "./navigation"
@@ -29,6 +30,7 @@ import {
   edge,
   inset,
   layout as s,
+  useGrown,
   More,
   PressRow,
   PressTile,
@@ -37,7 +39,6 @@ import {
   Sheet,
   Sideways,
   spoken,
-  stamp,
   Time,
   useColors,
 } from "./ui"
@@ -143,6 +144,24 @@ export function docRow(
     at: doc.at ? Date.parse(doc.at) : undefined,
   }
 }
+/** A folder, for what can be done with it. */
+export const folderRow = (
+  space: Row,
+  path: string,
+  title: string,
+  holder = false
+): Row => ({
+  kind: "folder",
+  title,
+  detail: space.title,
+  spaceId: space.spaceId,
+  pathInSpace: path,
+  holder,
+  path:
+    space.path +
+    "/folders/" +
+    path.split("/").map(encodeURIComponent).join("/"),
+})
 export const openDoc = (nav: Pick<Nav, "push">, row: Row) =>
   nav.push("Web", { path: row.path, title: row.title })
 
@@ -314,6 +333,7 @@ export function PinChip({
   const [failed, fail] = useState(false)
   const Icon = docIcon(pin.row.format, pin.path)
   const here = pin.status === "active"
+  const tall = useGrown(54)
   return (
     <PressTile
       disabled={!here}
@@ -324,7 +344,7 @@ export function PinChip({
         {
           gap: 10,
           width: 188,
-          height: 54,
+          height: tall,
           padding: 6,
           paddingRight: 10,
           borderRadius: radius.control,
@@ -444,6 +464,7 @@ export function DocCard({
     row.format === "worktable.quickdraw"
   const Icon = docIcon(row.format, doc.path)
   const others = card.more.length + card.uncounted
+  const tall = useGrown(164)
   return (
     <>
       <PressTile
@@ -456,9 +477,9 @@ export function DocCard({
         )}
         style={{
           width: 240,
-          height: 164,
+          height: tall,
           padding: drawn ? 8 : 14,
-          paddingBottom: 12,
+          paddingBottom: 9,
           borderRadius: radius.card,
           borderWidth: 1,
           borderColor: c.panelEdge,
@@ -501,8 +522,9 @@ export function DocCard({
             s.row,
             {
               gap: 6,
-              height: 24,
-              marginTop: drawn ? 4 : "auto",
+              // As tall as More, so cards beside each other line up.
+              minHeight: 32,
+              marginTop: drawn ? 0 : "auto",
               paddingLeft: drawn ? 6 : 0,
             },
           ]}

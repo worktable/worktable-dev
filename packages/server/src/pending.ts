@@ -11,7 +11,7 @@
 // Each source is read only when the reader has the scope that would let them
 // open it.
 
-import { managesTeam } from "@worktable/types"
+import { managesTeam, markdownPlainText } from "@worktable/types"
 import type {
   Annotation,
   PendingItem,
@@ -153,7 +153,7 @@ function threadRequests(requests: ViewerThreadRequest[]): PendingItem[] {
         id: shown.author.id,
         name: shown.author.name,
       },
-      excerpt: shown.excerpt,
+      excerpt: markdownPlainText(shown.excerpt),
       ...(asked || shown === oldest
         ? {}
         : { excerptMessageId: shown.messageId }),
@@ -206,7 +206,7 @@ async function commentRequests(
         docPath: current?.path ?? source.path,
         ...(current?.title ? { docTitle: current.title } : {}),
         from: source.from,
-        excerpt: source.excerpt,
+        excerpt: markdownPlainText(source.excerpt),
       },
     ]
   })

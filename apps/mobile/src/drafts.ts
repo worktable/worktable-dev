@@ -3,7 +3,8 @@ import { AppState } from "react-native"
 import { Directory, File, Paths } from "expo-file-system"
 import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { type Draft, empty } from "./message"
+import type { DraftComment } from "../../../packages/types/src/thread-compose"
+import { type Draft, empty, withTokens } from "./message"
 import { useSession } from "./session"
 import { keepFile, threadsFolder, useSending } from "./sending"
 import { photoUri, savedOrigin } from "./device"
@@ -34,7 +35,6 @@ function draftStore(key: string) {
       if (
         !d.text &&
         !d.files.length &&
-        !d.docs.length &&
         !d.comments.length &&
         !d.reply &&
         !d.ask
@@ -76,7 +76,7 @@ function draftStore(key: string) {
         draft.text = [draft.text, ...(waiting ?? []).map((w) => w.text)]
           .filter(Boolean)
           .join("\n\n")
-        set({ draft, loading: false })
+        set({ draft: withTokens(draft), loading: false })
         if (earlier.exists) {
           persist()
           earlier.delete()
@@ -120,6 +120,8 @@ function draftKey({ origin, workspace }: ReturnType<typeof useSession>) {
       path,
     ])
 }
+/** The thread someone starts next, wherever it goes and whoever it's for. */
+export const nextThreadDraft = "threads/new"
 /** Where someone writes in a thread that is still on its way. */
 export const newThreadDraft = (root: string, job: string) =>
   root + "/new/" + job
@@ -161,12 +163,7 @@ function moveDraft(old: Store, next: Store) {
   old.persist()
 }
 export function hasContent(d: Draft) {
-  return !!(
-    d.text.trim() ||
-    d.files.length ||
-    d.docs.length ||
-    d.comments.length
-  )
+  return !!(d.text.trim() || d.files.length || d.comments.length)
 }
 /** Put a message back where it can be changed. False if something's there. */
 export function useRestoreDraft() {
@@ -180,6 +177,45 @@ export function useRestoreDraft() {
     store.persist()
     return true
   }
+}
+/** Keeps a comment for the next message, in place of what it said before. */
+export function useKeepComment(path: string) {
+  const cache = useQueryClient(),
+    session = useSession()
+  return (comment: DraftComment) => {
+    const store = storeFor(cache, draftKey(session)(path))
+    const { comments } = store.snapshot().draft
+    store.change({
+      comments: comments.some((item) => item.key === comment.key)
+        ? comments.map((item) => (item.key === comment.key ? comment : item))
+        : [...comments, comment],
+    })
+    store.persist()
+  }
+}
+/** Up to 0.9 each Space kept its own next thread. That one comes along. */
+export function useEarlierDraft(root: string) {
+  const cache = useQueryClient(),
+    session = useSession()
+  useEffect(() => {
+    const key = draftKey(session)
+    const old = storeFor(cache, key(root + "/new"))
+    const next = storeFor(cache, key(nextThreadDraft))
+    const stops: (() => void)[] = []
+    const stop = () => stops.forEach((end) => end())
+    const check = () => {
+      if (old.snapshot().loading || next.snapshot().loading) return
+      stop()
+      if (
+        hasContent(old.snapshot().draft) &&
+        !hasContent(next.snapshot().draft)
+      )
+        moveDraft(old, next)
+    }
+    stops.push(old.subscribe(check), next.subscribe(check))
+    check()
+    return stop
+  }, [cache, session, root])
 }
 export function useDraft(path: string, seed?: Note) {
   const cache = useQueryClient()

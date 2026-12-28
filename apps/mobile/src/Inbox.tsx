@@ -1,3 +1,4 @@
+import { stamp } from "./dates"
 import { useEffect, useRef, useState } from "react"
 import { FlatList, Pressable, Text, View } from "react-native"
 import { useQueryClient } from "@tanstack/react-query"
@@ -14,7 +15,7 @@ import { pending as inWords, type Waiting } from "./model"
 import { Presence } from "./motion"
 import { open, type Nav } from "./navigation"
 import { fromRow, refresh, usePending, usePull, useRead } from "./session"
-import { Busy, Failure, listStyle } from "./states"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { SwipeTabs } from "./SwipeTabs"
 import { useScrollTop } from "./tabs"
 import {
@@ -25,7 +26,6 @@ import {
   layout as s,
   PressRow,
   radius,
-  stamp,
   useColors,
 } from "./ui"
 
@@ -223,7 +223,7 @@ function NeedsYou({ nav }: { nav: Nav }) {
     <FlatList
       ref={list}
       data={pending.rows}
-      {...pull}
+      refreshControl={<Refresh {...pull} />}
       keyExtractor={keyOf}
       contentContainerStyle={listStyle}
       renderItem={({ item, index }) => (
@@ -262,7 +262,7 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
   return (
     <FlatList
       data={history.data ? inWords(history.data) : []}
-      {...pull}
+      refreshControl={<Refresh {...pull} />}
       keyExtractor={keyOf}
       contentContainerStyle={listStyle}
       ItemSeparatorComponent={Divider}

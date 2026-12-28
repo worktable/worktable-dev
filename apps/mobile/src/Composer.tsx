@@ -1,6 +1,8 @@
+import { threadMentionSegments } from "../../../packages/types/src/thread-chat"
+import { useMarks } from "./marks"
+import { PasteArea } from "./PasteArea"
 import { useEffect, useRef, useState } from "react"
 import {
-  ActivityIndicator,
   Image,
   Keyboard,
   Platform,
@@ -37,8 +39,12 @@ import {
 import { FileChip } from "./RichMessage"
 import { THREAD_FILE_LIMIT } from "../../../packages/types/src/thread-files"
 import { DOCUMENT_GENERATION_MAX_ENTRY_BYTES } from "../../../packages/types/src/constants"
-import type { DraftComment } from "../../../packages/types/src/thread-compose"
-import type { Note } from "./model"
+import {
+  replaceThreadMention,
+  threadMentionQuery,
+  type DraftComment,
+} from "../../../packages/types/src/thread-compose"
+import type { Note, Row } from "./model"
 import {
   Action,
   Avatar,
@@ -47,17 +53,20 @@ import {
   SheetField,
   useKeyboard,
   Photo,
+  docIcon,
+  radius,
   RowLink,
   SendKey,
   layout as s,
   useColors,
 } from "./ui"
-import { request } from "./device"
-import { base, usePeople, useSession, type Participant } from "./session"
+import { base, usePeople, useSpaces, type Participant } from "./session"
 import {
   answering,
   empty,
-  mentionAt,
+  docLink,
+  docsIn,
+  withoutBroken,
   tooLong,
   type Attachment,
   type Draft,
@@ -69,11 +78,12 @@ import { FilePreview } from "./FilePreview"
 import { answersInWords, takeWords } from "./Docked"
 import type { Questions } from "./questions"
 import { answerPlaceholder } from "../../web/src/lib/question-words"
-import { useSearch, type Hit } from "./search"
+import { useRecentDocs, useSearch } from "./search"
+import { docRow } from "./work"
 
 type Intent =
   | { reply: NonNullable<Draft["reply"]>; answer?: string }
-  | { comment: DraftComment }
+  /** Something came back into it, or went in, from somewhere else. */
   | { edit: Partial<Draft> }
 type Props = {
   space?: string
@@ -94,7 +104,72 @@ type Props = {
   seed?: Note
   intent?: Intent
   clearIntent?: () => void
+  /** Opens a comment that waits here, to be changed. */
+  comment?: (comment: DraftComment) => void
   sent: (key: string) => void
+}
+
+/** Docs to link: the last ones that changed, or what the words find. */
+function useDocChoices(query: string | undefined, space?: string): Row[] {
+  const recent = useRecentDocs(space)
+  const spaces = useSpaces().rows
+  const found = useSearch(query ?? "", { kind: "linkable" })
+  if (query === undefined) return []
+  if (!query.trim()) return recent
+  return (found.data?.results ?? [])
+    .flatMap((hit) =>
+      hit.path && hit.spaceId
+        ? docRow(
+            hit.spaceId,
+            {
+              path: hit.path,
+              title: hit.title,
+              formatId: hit.format?.id ?? "",
+            },
+            spaces.find((row) => row.spaceId === hit.spaceId)?.title ?? ""
+          )
+        : []
+    )
+    .sort((a, b) => Number(b.spaceId === space) - Number(a.spaceId === space))
+}
+function LinkDoc({
+  space,
+  close,
+  pick,
+}: {
+  space?: string
+  close: () => void
+  pick: (doc: { title: string; path: string; spaceId: string }) => void
+}) {
+  const [query, search] = useState("")
+  const docs = useDocChoices(query, space)
+  return (
+    <Sheet title="Link a Doc" close={close}>
+      <SheetField
+        value={query}
+        onChangeText={search}
+        placeholder="Search Docs"
+        style={{ marginHorizontal: 18, marginBottom: 6 }}
+      />
+      {docs.map((doc) => (
+        <RowLink
+          key={doc.path}
+          title={doc.title}
+          detail={doc.detail}
+          highlight={query}
+          icon={docIcon(doc.format, doc.pathInSpace)}
+          onPress={() => {
+            close()
+            pick({
+              title: doc.title,
+              path: doc.pathInSpace!,
+              spaceId: doc.spaceId!,
+            })
+          }}
+        />
+      ))}
+    </Sheet>
+  )
 }
 
 export function Composer({
@@ -110,10 +185,10 @@ export function Composer({
   seed,
   intent,
   clearIntent,
+  comment: editComment,
   sent,
 }: Props) {
   const c = useColors(),
-    { origin, workspace } = useSession(),
     root = base(space),
     thread = read?.thread
   const { outbox } = useSending()
@@ -125,8 +200,22 @@ export function Composer({
   const [previewFile, viewFile] = useState<Attachment>()
   const [photo, preview] = useState<string>()
   const [tall, expand] = useState(false)
-  const [docQuery, search] = useState("")
-  const docs = useSearch(docQuery, { docs: true })
+  // Where writing goes on, which is not always the end.
+  const cursor = useRef(0)
+  const [at, setCursor] = useState(0)
+  const place = (next: number) => {
+    cursor.current = next
+    setCursor(next)
+  }
+  /** Puts words in and leaves the cursor after them. */
+  function put(value: string, next: number, patch: Partial<Draft> = {}) {
+    store.change({ ...patch, text: value })
+    place(next)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelection?.(next, next)
+    })
+  }
   useEffect(() => {
     if (!intent || loading) return
     const current = store.snapshot().draft
@@ -137,8 +226,6 @@ export function Composer({
           ? { text: [current.text, intent.answer].filter(Boolean).join("\n") }
           : {}),
       })
-    else if ("comment" in intent)
-      store.change({ comments: [...current.comments, intent.comment] })
     else store.change(intent.edit)
     clearIntent?.()
     requestAnimationFrame(() => input.current?.focus())
@@ -161,23 +248,35 @@ export function Composer({
       ].filter((i) => i.id !== agent?.id)
     : []
   const asked = choices.find((i) => i.id === draft.ask)
-  const mention = choices.length ? mentionAt(draft.text) : undefined
-  const matches =
-    mention && !(draft.mention && draft.text.endsWith("@" + draft.mention))
-      ? choices
-          .filter((i) =>
-            i.name.toLowerCase().includes(mention.query.toLowerCase())
-          )
-          .slice(0, 4)
-      : []
+  const typed = threadMentionQuery(draft.text, Math.min(at, draft.text.length))
+  // Someone already chosen, with the rest of the sentence after the name.
+  const mention =
+    typed && !(draft.mention && typed.query.startsWith(draft.mention))
+      ? typed
+      : undefined
+  // Who and what the message names stands out as it is written.
+  const names = threadMentionSegments(
+    draft.text,
+    choices.map((i) => i.name)
+  ).flatMap((part) => (part.mention ? part.text : []))
+  const tokens = docsIn(draft).map((doc) => doc.token)
+  const marks = useMarks().writing
+  const matches = mention
+    ? choices
+        .filter((i) =>
+          i.name.toLowerCase().includes(mention.query.toLowerCase())
+        )
+        .slice(0, 6)
+    : []
+  // Six in all, the people here first, as on the web.
+  const docs = useDocChoices(mention?.query, space).slice(0, 6 - matches.length)
   const ready = hasContent(draft) && !loading && !busy && !waiting
   const expanded =
     tall ||
     !!draft.reply ||
     !!draft.ask ||
     !!draft.comments.length ||
-    !!draft.files.length ||
-    !!draft.docs.length
+    !!draft.files.length
   const pending =
     agent &&
     read?.messages.findLast(
@@ -308,38 +407,14 @@ export function Composer({
       })
     }
   }
-  async function reference(hit: Hit) {
-    if (!hit.path || !hit.spaceId) return
-    show(undefined)
-    search("")
-    store.set({ busy: true })
-    try {
-      const result = await request<{ documentId: string }>(
-        origin,
-        "spaces/" +
-          encodeURIComponent(hit.spaceId) +
-          "/documents/reference?path=" +
-          encodeURIComponent(hit.path),
-        "POST",
-        {},
-        workspace.contentEpoch
-      )
-      store.change({
-        docs: [
-          ...draft.docs,
-          {
-            title: hit.title,
-            path: hit.path,
-            spaceId: hit.spaceId,
-            documentId: result.documentId,
-          },
-        ],
-      })
-    } catch {
-      store.set({ error: "Couldn’t link this Doc. Try again." })
-    } finally {
-      store.set({ busy: false })
-    }
+  function link(
+    doc: { title: string; path: string; spaceId: string },
+    where: { start: number; end: number }
+  ) {
+    const { draft } = store.snapshot()
+    const made = docLink(draft.text, doc)
+    const next = replaceThreadMention(draft.text, where, made.token)
+    put(next.value, next.cursor, { docs: [...docsIn(draft), made] })
   }
   const add = (
     <Action
@@ -375,33 +450,65 @@ export function Composer({
         path={path}
         edited={() => requestAnimationFrame(() => input.current?.focus())}
       />
-      {matches.map((entry) => {
-        const person = people.data?.participants.find(
-          (p) => p.id === entry.memberId
-        )
-        return (
-          <RowLink
-            key={entry.id}
-            title={entry.name}
-            leading={
-              <Avatar
-                name={entry.name}
-                id={entry.memberId}
-                platform={person?.platform}
-                icon={person?.icon}
-              />
-            }
-            onPress={() =>
-              store.change({
-                ask: entry.id,
-                mention: entry.name,
-                text:
-                  draft.text.slice(0, mention!.start) + "@" + entry.name + " ",
-              })
-            }
-          />
-        )
-      })}
+      {mention && !!(matches.length + docs.length) && (
+        <ScrollView
+          keyboardShouldPersistTaps="always"
+          style={{
+            maxHeight: 232,
+            flexGrow: 0,
+            marginBottom: 8,
+            borderRadius: radius.card,
+            borderWidth: 1,
+            borderColor: c.edge,
+            backgroundColor: c.raised,
+          }}
+        >
+          {matches.map((entry) => (
+            <RowLink
+              key={entry.id}
+              title={entry.name}
+              leading={
+                <Avatar
+                  name={entry.name}
+                  id={entry.memberId}
+                  {...people.data?.participants.find(
+                    (p) => p.id === entry.memberId
+                  )}
+                />
+              }
+              onPress={() => {
+                const next = replaceThreadMention(
+                  draft.text,
+                  mention,
+                  "@" + entry.name
+                )
+                put(next.value, next.cursor, {
+                  ask: entry.id,
+                  mention: entry.name,
+                })
+              }}
+            />
+          ))}
+          {docs.map((doc) => (
+            <RowLink
+              key={doc.path}
+              title={doc.title}
+              detail={doc.detail}
+              icon={docIcon(doc.format, doc.pathInSpace)}
+              onPress={() =>
+                link(
+                  {
+                    title: doc.title,
+                    path: doc.pathInSpace!,
+                    spaceId: doc.spaceId!,
+                  },
+                  mention
+                )
+              }
+            />
+          ))}
+        </ScrollView>
+      )}
       {!!error && (
         <Text
           accessibilityRole="alert"
@@ -461,7 +568,15 @@ export function Composer({
             )}
             {draft.comments.map((comment) => (
               <View key={comment.key} style={[s.row, { paddingLeft: 13 }]}>
-                <View style={s.fill}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityHint="Edit"
+                  onPress={() => editComment?.(comment)}
+                  style={({ pressed }) => [
+                    s.fill,
+                    { paddingVertical: 4, opacity: pressed ? 0.6 : 1 },
+                  ]}
+                >
                   <Text
                     numberOfLines={1}
                     style={[s.detail, { color: c.focus }]}
@@ -471,7 +586,7 @@ export function Composer({
                   <Text style={[s.detail, { color: c.ink }]} numberOfLines={1}>
                     {comment.text}
                   </Text>
-                </View>
+                </Pressable>
                 <Action
                   compact
                   icon={X}
@@ -480,25 +595,6 @@ export function Composer({
                     store.change({
                       comments: draft.comments.filter((v) => v !== comment),
                     })
-                  }
-                />
-              </View>
-            ))}
-            {draft.docs.map((d, i) => (
-              <View key={i} style={[s.row, { paddingLeft: 13 }]}>
-                <FileText size={16} color={c.focus} />
-                <Text
-                  numberOfLines={1}
-                  style={[s.fill, s.body, { color: c.focus }]}
-                >
-                  {d.title}
-                </Text>
-                <Action
-                  compact
-                  icon={X}
-                  label="Remove Doc"
-                  onPress={() =>
-                    store.change({ docs: draft.docs.filter((v) => v !== d) })
                   }
                 />
               </View>
@@ -516,7 +612,11 @@ export function Composer({
                   >
                     <Image
                       source={{ uri: f.uri }}
-                      style={{ width: 54, height: 54, borderRadius: 10 }}
+                      style={{
+                        width: 54,
+                        height: 54,
+                        borderRadius: radius.tile,
+                      }}
                     />
                   </Pressable>
                 )}
@@ -572,50 +672,75 @@ export function Composer({
         </Text>
         <View style={[s.row, { gap: 0 }]}>
           {!expanded && add}
-          <TextInput
-            selectionColor={c.focus}
-            ref={input}
-            multiline
-            accessibilityLabel="Message"
-            value={draft.text}
-            editable={!loading}
-            placeholder={
-              questions
-                ? answerPlaceholder(questions.question)
-                : agent || recipient || startedWith
-                  ? "Message " +
-                    (agent?.name ?? recipient?.name ?? startedWith) +
-                    "…"
-                  : recipient === null
-                    ? "Start a thread…"
-                    : choices.length > 1
-                      ? "Message or @ an agent"
-                      : "Reply in this thread…"
-            }
-            placeholderTextColor={c.muted}
-            style={[
-              s.fill,
-              s.writing,
-              {
-                color: c.ink,
-                paddingHorizontal: expanded ? 12 : 2,
-                paddingVertical: 9,
-                minHeight: 44,
-                maxHeight: 140,
-              },
+          <PasteArea
+            style={s.fill}
+            words={[...names, ...tokens]}
+            marks={[
+              ...names.map(() => marks.mention),
+              ...tokens.map(() => marks.doc),
             ]}
-            onChangeText={(text) => {
-              store.change({
-                text,
-                // Taking the name out of the message takes back the request.
-                ...(draft.mention &&
-                !threadBodyMentionsIdentity(text, draft.mention)
-                  ? { ask: undefined, mention: undefined }
-                  : {}),
+            onFiles={({ files, missed }) =>
+              void attach(files).then(() => {
+                if (missed)
+                  store.set({ error: "Couldn’t open what was pasted." })
               })
-              if (!text) expand(false)
-            }}
-          />
+            }
+          >
+            <TextInput
+              selectionColor={c.focus}
+              ref={input}
+              multiline
+              accessibilityLabel="Message"
+              value={draft.text}
+              editable={!loading}
+              placeholder={
+                questions
+                  ? answerPlaceholder(questions.question)
+                  : agent || recipient || startedWith
+                    ? "Message " +
+                      (agent?.name ?? recipient?.name ?? startedWith) +
+                      "…"
+                    : recipient === null
+                      ? "Start a thread…"
+                      : choices.length > 1
+                        ? "Message or @ an agent"
+                        : "Reply in this thread…"
+              }
+              placeholderTextColor={c.muted}
+              style={[
+                s.writing,
+                {
+                  color: c.ink,
+                  paddingHorizontal: expanded ? 12 : 2,
+                  paddingVertical: 9,
+                  minHeight: 44,
+                  // The hint and what is typed sit on the same line.
+                  textAlignVertical: "center",
+                  maxHeight: 140,
+                },
+              ]}
+              onSelectionChange={({ nativeEvent }) =>
+                place(nativeEvent.selection.end)
+              }
+              onChangeText={(value) => {
+                const text = withoutBroken(value, draft.docs)
+                // The cursor is told a moment later, and the @ is looked for now.
+                place(
+                  Math.max(0, cursor.current + text.length - draft.text.length)
+                )
+                store.change({
+                  text,
+                  docs: docsIn({ text, docs: draft.docs }),
+                  // Taking the name out of the message takes back the request.
+                  ...(draft.mention &&
+                  !threadBodyMentionsIdentity(text, draft.mention)
+                    ? { ask: undefined, mention: undefined }
+                    : {}),
+                })
+                if (!text) expand(false)
+              }}
+            />
+          </PasteArea>
           {!expanded && submit}
         </View>
         {expanded && (
@@ -689,36 +814,14 @@ export function Composer({
         </Sheet>
       )}
       {menu === "docs" && (
-        <Sheet title="Link a Doc" close={() => show(undefined)}>
-          <SheetField
-            value={docQuery}
-            onChangeText={search}
-            placeholder="Search Docs"
-            style={{ marginHorizontal: 18 }}
-          />
-          {!!docQuery.trim() &&
-            (docs.waiting ? (
-              <ActivityIndicator />
-            ) : docs.data?.results.length ? (
-              docs.data.results.map((r, i) => (
-                <RowLink
-                  key={i}
-                  title={r.title}
-                  detail={r.path}
-                  onPress={() => reference(r)}
-                />
-              ))
-            ) : (
-              <Action
-                label={
-                  docs.data?.indexing || docs.isError
-                    ? "Search Again"
-                    : "No Results"
-                }
-                onPress={docs.refetch}
-              />
-            ))}
-        </Sheet>
+        <LinkDoc
+          space={space}
+          close={() => show(undefined)}
+          pick={(doc) => {
+            const where = Math.min(cursor.current, draft.text.length)
+            link(doc, { start: where, end: where })
+          }}
+        />
       )}
       {previewFile && (
         <FilePreview

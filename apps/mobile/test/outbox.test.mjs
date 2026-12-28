@@ -22,6 +22,7 @@ function harness({ jobs, check = async () => "go", send } = {}) {
       check,
       save: (jobs) => (log.saved = JSON.parse(JSON.stringify(jobs))),
       passing: (error) => !error.refused,
+      answered: (error) => !!error.answered,
       explain: () => "Couldn’t send this message.",
       sent: ({ job, result }) => log.sent.push([job.key, result.threadId]),
     },
@@ -66,6 +67,26 @@ test("messages leave in the order they were written, and one lost on the way is 
   assert.deepEqual(attempts, ["one", "one", "two"])
   assert.deepEqual(outbox.snapshot(), [])
   assert.deepEqual(log.saved, [])
+  outbox.close()
+})
+
+test("trouble with one thread's message doesn't hold up another thread", async () => {
+  const { outbox, log } = harness({
+    send: async (job) => {
+      if (job.thread === "thr_a")
+        throw Object.assign(Error("busy"), { answered: true })
+      return { threadId: job.thread, message: { id: "msg_" + job.key } }
+    },
+  })
+  outbox.add(job("stuck"))
+  await settle()
+  outbox.add(job("other", { thread: "thr_b" }))
+  await settle()
+  assert.deepEqual(log.sent, [["other", "thr_b"]])
+  assert.deepEqual(
+    log.saved.map((item) => [item.key, item.state]),
+    [["stuck", "waiting"]]
+  )
   outbox.close()
 })
 
@@ -160,6 +181,52 @@ test("a queued message waits for its reply while others go ahead, and the next o
   await settle()
   assert.deepEqual(log.posted, ["now", "later", "last"])
   assert.deepEqual(asked, ["msg_question", "msg_question", "msg_later"])
+})
+
+test("a queued message taken back and put back still goes if its reply came meanwhile", async () => {
+  let answered = false
+  const { outbox, log } = harness({
+    check: async () => (answered ? "go" : "wait"),
+  })
+  outbox.add(job("later", { after: "msg_question" }))
+  await settle()
+  const taken = outbox.remove("later")
+  answered = true
+  outbox.changed("thr_a")
+  outbox.restore(taken)
+  await settle()
+  await settle()
+  assert.deepEqual(log.posted, ["later"])
+})
+
+test("a queued message put back has its place in the queue again", async () => {
+  const answered = new Set()
+  const { outbox, log } = harness({
+    check: async (job) => (answered.has(job.after) ? "go" : "wait"),
+  })
+  outbox.add(job("first", { after: "msg_question" }))
+  outbox.add(job("second", { behind: "first" }))
+  outbox.add(job("third", { behind: "second" }))
+  await settle()
+  // What it waited behind goes while it is out.
+  const taken = outbox.remove("second")
+  answered.add("msg_question")
+  outbox.changed("thr_a")
+  await settle()
+  await settle()
+  outbox.restore(taken)
+  await settle()
+  assert.deepEqual(log.posted, ["first"])
+  answered.add("msg_first")
+  outbox.changed("thr_a")
+  await settle()
+  await settle()
+  assert.deepEqual(log.posted, ["first", "second"])
+  answered.add("msg_second")
+  outbox.changed("thr_a")
+  await settle()
+  await settle()
+  assert.deepEqual(log.posted, ["first", "second", "third"])
 })
 
 test("a refused message stays to be changed or tried again and holds nothing else up", async () => {

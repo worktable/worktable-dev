@@ -1,4 +1,5 @@
 import { useColorScheme } from "react-native"
+import { usePref } from "./prefs"
 import {
   oklchToHex,
   themeConfig as theme,
@@ -83,7 +84,12 @@ function palette(mode: ThemeMode) {
 }
 export const light = palette("light"),
   dark = palette("dark")
-export const useColors = () => (useColorScheme() === "dark" ? dark : light)
+/** Android forgets a chosen look when the app is left and opened again. */
+export function useColors() {
+  const [look] = usePref("look")
+  const phone = useColorScheme()
+  return (look ?? phone) === "dark" ? dark : light
+}
 export const font = {
   medium: "GeneralMedium",
   strong: "GeneralSemibold",

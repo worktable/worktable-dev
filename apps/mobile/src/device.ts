@@ -3,12 +3,25 @@ import { NativeModule, requireNativeModule } from "expo"
 import { Directory, File, Paths } from "expo-file-system"
 import { randomUUID } from "expo-crypto"
 import { forgetVisits } from "./visit.ts"
+import { forgetRecent } from "./recent.ts"
 import { isNoteId, originFor, parseNote, type Note } from "./model.ts"
 
 export interface DeviceChange {
   id: string
   data: string
 }
+/** Refusals the server explains in words for the person who asked. */
+const explained = new Set(["STORAGE_LIMIT", "PAYLOAD_TOO_LARGE", "HIDDEN_NAME"])
+
+/** Why something couldn't be done, when that helps more than `otherwise`. */
+export function why(error: unknown, otherwise: string) {
+  if (!(error instanceof RequestError))
+    return "Couldn’t reach this Worktable. Try again."
+  if (error.reason && explained.has(error.code ?? "")) return error.reason
+  if (error.status === 403) return "You don’t have access to do this."
+  return otherwise
+}
+
 /**
  * "old": the server can't send notifications yet. "unavailable": this phone
  * has no Google Play services to receive them.
@@ -46,6 +59,14 @@ declare class Device extends NativeModule<{
   openBrowser(url: string): Promise<void>
   /** Android only: show one of the app's files in another app. */
   openFile(uri: string): Promise<void>
+  /** The page on screen, in Android's print dialog, which also saves a PDF. */
+  print(name: string): Promise<void>
+  /** Android only: hides the phone's own bars, or brings them back. */
+  fullScreen(on: boolean): Promise<void>
+  /** Android only: the look the app starts in, before any of it has run. */
+  startIn(look: "light" | "dark" | "auto"): Promise<void>
+  /** Android 10 and later: put a copy where the phone keeps downloads. */
+  saveFile(uri: string, name: string): Promise<void>
   /** Each page's width for a height of one. */
   pdfPages(uri: string): Promise<number[]>
   /** A picture of one page. */
@@ -86,12 +107,11 @@ export class RequestError extends Error {
 }
 /** Whether trying the same request again later could work. */
 export function passing(error: unknown) {
-  return (
-    !(error instanceof RequestError) ||
-    error.status >= 500 ||
-    error.status === 408 ||
-    error.status === 429
-  )
+  if (error instanceof RequestError)
+    return error.status >= 500 || error.status === 408 || error.status === 429
+  // The app itself wouldn't send it, or the file it needs is gone.
+  const code = (error as { code?: unknown } | undefined)?.code
+  return code !== "ERR_ROUTE" && code !== "ERR_FILE"
 }
 function read<T>(response: { status: number; data: string }) {
   if (response.status < 200 || response.status >= 300)
@@ -160,12 +180,19 @@ export function savedWorkspace<T>(origin: string): T | undefined {
   }
 }
 
+const whose = (workspace: unknown) => {
+  const known = workspace as { id?: string; person?: { id?: string } }
+  return known?.id + "/" + known?.person?.id
+}
+
 export async function remember(origin: string, workspace: unknown) {
   if (originFor(origin) !== origin) throw Error("Address unavailable")
   if (savedOrigin() !== origin) {
     if (Platform.OS === "android") await device.alerts("", "", "off")
     await connection.write(origin)
   }
+  // What someone else opened, or on another Worktable, isn't theirs to see.
+  if (whose(savedWorkspace(origin)) !== whose(workspace)) forgetRecent()
   await known.write(JSON.stringify({ origin, workspace }))
 }
 
@@ -181,6 +208,7 @@ export async function forget() {
   if (known.exists) known.delete()
   if (connection.exists) connection.delete()
   forgetVisits()
+  forgetRecent()
 }
 
 export function photoUri(id: string) {

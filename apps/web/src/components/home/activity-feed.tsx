@@ -11,7 +11,12 @@ import { cn } from "@worktable/ui/lib/utils"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useActivity } from "@/lib/activity"
 import { clockTime, groupByDay } from "@/lib/activity-format"
-import { humanizeSegment } from "@/lib/tree"
+import {
+  activityHasChanges,
+  activityOpens,
+  activitySentence,
+  activityTarget,
+} from "@/lib/activity-sentence"
 import { useActorName, useSpaces } from "@/lib/queries"
 import { useQuery } from "@tanstack/react-query"
 import { threadsQueryOptions } from "@/lib/threads-queries"
@@ -70,13 +75,10 @@ const activityInlineLinkClass =
 function TargetLink({ entry, stretched = true }: { entry: ActivityEntry; stretched?: boolean }) {
   const target = entry.target
   const className = stretched ? activityLinkClass : activityInlineLinkClass
-  if (target.kind === "doc" && (target.folder || target.missing)) {
+  const name = activityTarget(entry)
+  if (!activityOpens(entry)) {
     // A folder, or a Doc that is gone: its name, with nothing to open.
-    return (
-      <span className="font-medium text-foreground">
-        {target.title ?? lastSegment(target.path)}
-      </span>
-    )
+    return <span className="font-medium text-foreground">{name}</span>
   }
   if (target.kind === "doc" && entry.spaceId) {
     return (
@@ -85,7 +87,7 @@ function TargetLink({ entry, stretched = true }: { entry: ActivityEntry; stretch
         params={{ spaceId: entry.spaceId, _splat: target.path }}
         className={className}
       >
-        {target.title ?? target.path.split("/").at(-1)}
+        {name}
       </Link>
     )
   }
@@ -96,7 +98,7 @@ function TargetLink({ entry, stretched = true }: { entry: ActivityEntry; stretch
         params={{ spaceId: entry.spaceId, _splat: target.collectionId }}
         className={className}
       >
-        {target.name ?? target.collectionId}
+        {name}
       </Link>
     )
   }
@@ -107,7 +109,7 @@ function TargetLink({ entry, stretched = true }: { entry: ActivityEntry; stretch
         threadId={target.threadId}
         className={className}
       >
-        {target.title ?? "a thread"}
+        {name}
       </ThreadLink>
     )
   }
@@ -150,248 +152,23 @@ export function ThreadLink({
   )
 }
 
-/** A folder, or a Doc with no title to go by, named as the sidebar names it. */
-function lastSegment(path: string): string {
-  return humanizeSegment(path.split("/").at(-1) ?? path)
-}
-
-/** The folder a path sits in; empty at the top of a Space. */
-function folderOf(path: string): string {
-  return path.split("/").slice(0, -1).join("/")
-}
-
-function docs(count: number): string {
-  return count === 1 ? "a doc" : `${count} docs`
-}
-
-/** "moved X to Plans", "renamed X", or "moved X out of Notes" at the top. */
-function Moved({
-  entry,
-  who,
-  what,
-}: {
-  entry: ActivityEntry
-  who: ReactNode
-  what: ReactNode
-}) {
-  const target = entry.target
-  if (target.kind !== "doc") return null
-  const from = entry.from ?? target.path
-  const [was, now] = [folderOf(from), folderOf(entry.to ?? target.path)]
-  const subject = target.folder ? <>the folder {what}</> : what
-  const under =
-    !target.folder && (entry.count ?? 1) > 1
-      ? ` and ${docs((entry.count ?? 1) - 1)} under it`
-      : ""
-  if (was === now) {
-    return target.folder ? (
-      <>
-        {who} renamed the folder {lastSegment(from)} to {what}
-      </>
-    ) : (
-      <>
-        {who} renamed {what}
-      </>
-    )
-  }
-  return now ? (
-    <>
-      {who} moved {subject}
-      {under} to {lastSegment(now)}
-    </>
-  ) : (
-    <>
-      {who} moved {subject}
-      {under} out of {lastSegment(was)}
-    </>
-  )
-}
-
-function records(count: number | undefined): string {
-  const n = count ?? 1
-  return n === 1 ? "a record" : `${n} records`
-}
-
-function changes(count: number | undefined): string {
-  const n = count ?? 1
-  return n === 1 ? "a change" : `${n} changes`
-}
-
 /** One plain sentence: who did what to which thing. */
 function Sentence({ entry, stretched = true }: { entry: ActivityEntry; stretched?: boolean }) {
   const nameOf = useActorName()
-  const who = (
-    <span className="font-medium text-foreground">{nameOf(entry.actor)}</span>
-  )
-  const what = <TargetLink entry={entry} stretched={stretched} />
-  const times = entry.repeats > 1 ? ` ${entry.repeats} times` : ""
-  if (entry.actor.kind === "system") {
-    const passive: Partial<Record<ActivityEntry["action"], string>> = {
-      "doc.archived": "was archived",
-      "doc.edited": "changed outside Worktable",
-      "doc.created": "was added",
-    }
-    return (
-      <>
-        {what} {passive[entry.action] ?? "changed"}
-      </>
+  return activitySentence(entry).map((part, index) =>
+    typeof part === "string" ? (
+      part
+    ) : "who" in part ? (
+      <span
+        key={index}
+        className={cn(index === 0 && "font-medium text-foreground")}
+      >
+        {nameOf(part.who)}
+      </span>
+    ) : (
+      <TargetLink key={index} entry={entry} stretched={stretched} />
     )
-  }
-  switch (entry.action) {
-    case "doc.created":
-      return (
-        <>
-          {who} created {what}
-        </>
-      )
-    case "doc.edited":
-      return (
-        <>
-          {who} edited {what}
-          {times}
-        </>
-      )
-    case "doc.archived":
-      return (
-        <>
-          {who} archived {what}
-        </>
-      )
-    case "doc.restored":
-      return (
-        <>
-          {who} restored {what}
-        </>
-      )
-    case "doc.moved":
-      return <Moved entry={entry} who={who} what={what} />
-    case "doc.deleted": {
-      const count = entry.count ?? 1
-      if (entry.target.kind === "doc" && entry.target.folder) {
-        return (
-          <>
-            {who} deleted {docs(count)} in the folder {what}
-          </>
-        )
-      }
-      return (
-        <>
-          {who} deleted {what}
-          {count > 1 ? ` and ${docs(count - 1)} under it` : ""}
-        </>
-      )
-    }
-    case "doc.kept":
-      return (
-        <>
-          {who} kept {what}
-        </>
-      )
-    case "doc.madeTemporary":
-      return (
-        <>
-          {who} made {what} temporary
-        </>
-      )
-    case "doc.pinned":
-      return (
-        <>
-          {who} pinned {what}
-        </>
-      )
-    case "doc.unpinned":
-      return (
-        <>
-          {who} unpinned {what}
-        </>
-      )
-    case "comment.created":
-      return entry.category === "instruction" ? (
-        <>
-          {who} left an instruction on {what}
-        </>
-      ) : (
-        <>
-          {who} commented on {what}
-        </>
-      )
-    case "comment.replied":
-      return (
-        <>
-          {who} replied to a comment on {what}
-        </>
-      )
-    case "comment.resolved":
-      return entry.category === "instruction" ? (
-        <>
-          {who} resolved an instruction on {what}
-        </>
-      ) : (
-        <>
-          {who} resolved a comment on {what}
-        </>
-      )
-    case "thread.started":
-      return (
-        <>
-          {who} started {what}
-        </>
-      )
-    case "thread.replied":
-      return (
-        <>
-          {who} replied in {what}
-          {times}
-        </>
-      )
-    case "records.added":
-      return (
-        <>
-          {who} added {records(entry.count)} to {what}
-        </>
-      )
-    case "records.updated":
-      return entry.reverted ? (
-        <>
-          {who} reverted {changes(entry.count)}
-          {entry.reverted.of && <> by {nameOf(entry.reverted.of)}</>} in {what}
-        </>
-      ) : (
-        <>
-          {who} updated {records(entry.count)} in {what}
-        </>
-      )
-    case "records.removed":
-      return (
-        <>
-          {who} removed {records(entry.count)} from {what}
-        </>
-      )
-    case "records.archived":
-      return (
-        <>
-          {who} archived {records(entry.count)} in {what}
-        </>
-      )
-    case "records.restored":
-      return (
-        <>
-          {who} restored {records(entry.count)} in {what}
-        </>
-      )
-    case "collection.added":
-      return (
-        <>
-          {who} added the collection {what}
-        </>
-      )
-    case "collection.changed":
-      return (
-        <>
-          {who} changed the fields of {what}
-        </>
-      )
-  }
+  )
 }
 
 // ── Entry ──────────────────────────────────────────────────
@@ -495,12 +272,7 @@ export function ActivityItem({
   const [open, setOpen] = useState(false)
   // A Records line opens to the records it covers and what changed in them;
   // removed records keep nothing to show.
-  const opens =
-    entry.target.kind === "collection" &&
-    entry.spaceId !== null &&
-    entry.action !== "records.removed" &&
-    Boolean(entry.records?.length) &&
-    Boolean(entry.calls?.length)
+  const opens = activityHasChanges(entry)
   return (
     <ActivityTimelineEntry at={entry.at} actor={entry.actor} last={last} leading={leading}>
       <div className={cn(muted && "opacity-50")}>

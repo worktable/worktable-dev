@@ -294,7 +294,7 @@ export function Composer({
   const free = tallest - 65
   const most = Math.max(
     23 * grown + 18,
-    Math.min(140 * grown, carries ? Math.max(140, free * 0.42) : free)
+    Math.min(140 * grown, free, carries ? Math.max(140, free * 0.42) : Infinity)
   )
   const pending =
     agent &&

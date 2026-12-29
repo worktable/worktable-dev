@@ -56,7 +56,16 @@ export function useMarks() {
       TextMarks ? (
         <TextMarks
           text={text}
-          marks={looks.map((look) => said(look, grownBy(most)))}
+          marks={looks.map((look) =>
+            said(
+              look,
+              // Android grows a mark by the whole text size, even where the
+              // text itself stops at `most`.
+              Platform.OS === "ios"
+                ? grownBy(most)
+                : Math.min(1, (most ?? fontScale) / fontScale)
+            )
+          )}
         >
           {child}
         </TextMarks>

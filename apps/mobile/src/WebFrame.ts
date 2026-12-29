@@ -64,7 +64,9 @@ if (window.top === window) {
   // The app's own loading view stays over the page's logo, over a page with
   // nothing in it yet and over the page's own grey bars.
   const view = () => early() || document.querySelector("main");
-  const bars = () => view()?.querySelector("[data-document-loading]");
+  // Behind a Doc's readable text, its editor can still be loading out of sight.
+  const bars = () => !view()?.querySelector("[data-document-preview]") &&
+    view()?.querySelector("[data-document-loading]");
   const loading = () => logo() || bars() || (view() && !view().textContent.trim() &&
     !view().querySelector("img, canvas, iframe, video, svg, input, button"));
   const shown = () => {

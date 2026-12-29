@@ -15,7 +15,7 @@ import FileText from "lucide-react-native/icons/file-text"
 import Check from "lucide-react-native/icons/check"
 import { Diagram } from "./Diagram"
 import { CodeBlock } from "./CodeBlock"
-import { lengthOf, wordOf } from "./letters"
+import { codeOf, lengthOf, wordOf } from "./letters"
 import { useMarks } from "./marks"
 import { MessageTable } from "./MessageTable"
 import { FilePreview } from "./FilePreview"
@@ -372,9 +372,11 @@ function spread(nodes: Token[]) {
       icon = threadDocFromHref(node.attrGet("href") || "") ? 1.7 : 0
     else if (node.type === "link_close") icon = 0
     // What a mark and a Doc's icon add stays on the line of the word beside it.
-    const more = node.type === "code_inline" ? 0.4 : node.content ? icon : 0
-    line += lengthOf(words(node)) * strong + more
-    word = Math.max(word, wordOf(words(node)) * strong + more)
+    const code = node.type === "code_inline"
+    const more = code ? 0.4 : node.content ? icon : 0
+    const width = code ? codeOf : lengthOf
+    line += width(words(node)) * strong + more
+    word = Math.max(word, wordOf(words(node), width) * strong + more)
   }
   return { line, word }
 }

@@ -32,15 +32,18 @@ export function lengthOf(words: string) {
   return sum
 }
 
+/** The same for code, whose letters are all as wide, beside text of size 1. */
+export const codeOf = (words: string) => words.length * 0.52
+
 // Chinese, Japanese and Korean go on to the next line at any letter, and an
 // address or a number this long can't be kept whole.
 const whole = /[^\s\-\u2010-\u2015\u1100-\u11ff\u2e80-\ud7ff\uf900-\ufaff]+-?/g
 const longest = 24
 
 /** The width of the longest word that shouldn't break, at a type size of 1. */
-export const wordOf = (words: string) =>
+export const wordOf = (words: string, width = lengthOf) =>
   (words.match(whole) ?? []).reduce(
     (most, word) =>
-      word.length > longest ? most : Math.max(most, lengthOf(word)),
+      word.length > longest ? most : Math.max(most, width(word)),
     0
   )

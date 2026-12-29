@@ -1,27 +1,11 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react"
-import {
-  BackHandler,
-  Platform,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native"
+import { BackHandler, Text, TextInput, View } from "react-native"
 import { randomUUID } from "expo-crypto"
 import X from "lucide-react-native/icons/x"
 import type { DraftComment } from "../../../packages/types/src/thread-compose"
 import { useKeepComment } from "./drafts"
 import { QuoteSource } from "./RichMessage"
-import { inPlace } from "./SelectWords"
-import {
-  Action,
-  FullScreen,
-  layout as s,
-  radius,
-  Top,
-  useColors,
-  useKeyboard,
-} from "./ui"
+import { Action, layout as s, radius, useColors, useKeyboard } from "./ui"
 
 /** A comment being written, and what it is about. */
 export type Commenting = Pick<
@@ -52,7 +36,7 @@ export function CommentBox({
   const keep = useKeepComment(path)
   // With its words already chosen, what's left is to write.
   const field = useRef<ComponentRef<typeof TextInput>>(null)
-  useKeyboard(field, inPlace || !!about.key)
+  useKeyboard(field, true)
   const leaving = useRef<(() => void) | undefined>(undefined)
   leaving.current = () => {
     if (text.trim() && about.quote)
@@ -136,43 +120,5 @@ export function CommentBox({
         />
       </View>
     </View>
-  )
-}
-
-export function SelectText({
-  text,
-  close,
-}: {
-  text: string
-  close: () => void
-}) {
-  const c = useColors()
-  return (
-    <FullScreen close={close}>
-      <Top title="Select Text" back={close} />
-      <ScrollView contentContainerStyle={{ padding: 18 }}>
-        {Platform.OS === "ios" ? (
-          // An iPhone copies all of a Text or none. A field gives part of it.
-          <TextInput
-            multiline
-            editable={false}
-            value={text}
-            selectionColor={c.focus}
-            style={[
-              s.label,
-              { lineHeight: 25, color: c.reading, padding: 0, paddingTop: 0 },
-            ]}
-          />
-        ) : (
-          <Text
-            selectable
-            selectionColor={c.focus + "55"}
-            style={[s.label, { lineHeight: 25, color: c.reading }]}
-          >
-            {text}
-          </Text>
-        )}
-      </ScrollView>
-    </FullScreen>
   )
 }

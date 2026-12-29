@@ -9,7 +9,6 @@ import { codeLanguageName } from "../../../packages/ui/src/lib/code-language"
 import { Sideways } from "./controls"
 import { radius } from "./layout"
 import { usePref } from "./prefs"
-import { inPlace } from "./SelectWords"
 import { font, useColors } from "./theme"
 
 export function BlockButton({
@@ -67,7 +66,6 @@ export function CodeBlock({
   const text = (
     <Text
       nativeID="words"
-      selectable={!inPlace}
       style={{
         fontFamily: font.mono,
         fontSize: 13.125,

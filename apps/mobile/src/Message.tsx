@@ -15,11 +15,9 @@ import type {
   ThreadMember,
   ThreadMessage,
 } from "../../../packages/types/src/threads"
-import { markdownPlainText } from "../../../packages/types/src/markdown"
 import { timeOf } from "./dates"
 import { preview } from "./model"
 import { messageBody } from "./message"
-import { Passage } from "./Passage"
 import { FadeIn, Presence, TypingDots } from "./motion"
 import { font } from "./theme"
 import { FileChip, Picture, quoted, RichMessage } from "./RichMessage"
@@ -35,7 +33,6 @@ export type MessageActions = {
   jump: (id: string) => void
   follow: (path: string, title?: string) => void
   failure: (message: ThreadMessage, activity: ThreadActivity) => void
-  quote: (text: string) => void
   unsent: (job: Job) => void
   details: () => void
 }
@@ -239,7 +236,6 @@ export const MessageRow = memo(function MessageRow({
   names,
   highlighted,
   commenting,
-  selecting,
   path,
   viewer,
   actions,
@@ -269,9 +265,8 @@ export const MessageRow = memo(function MessageRow({
   /** Whose names stand out after an @. */
   names?: string[]
   highlighted: boolean
-  /** Someone is commenting, on this message if `selecting`. */
+  /** Someone is writing a comment. */
   commenting: boolean
-  selecting: boolean
   path: string
   viewer?: string
   actions: MessageActions
@@ -359,40 +354,22 @@ export const MessageRow = memo(function MessageRow({
                   onPress={() => actions.jump(m.inReplyTo!)}
                 />
               )}
-              {selecting ? (
-                <View
-                  style={{
-                    borderLeftWidth: 2,
-                    borderColor: c.focus,
-                    paddingLeft: 10,
-                  }}
-                >
-                  <Text style={[s.detail, { color: c.focus, marginBottom: 4 }]}>
-                    Select a passage
-                  </Text>
-                  <Passage
-                    text={markdownPlainText(m.body)}
-                    select={actions.quote}
-                  />
-                </View>
-              ) : (
-                <RichMessage
-                  id={m.id}
-                  menu={menu}
-                  names={names}
-                  body={m.body}
-                  path={path}
-                  web={actions.follow}
-                  asks={asks}
-                  selected={selected}
-                  answer={
-                    asks === "open" && !commenting
-                      ? (answer) => actions.reply(m, answer)
-                      : undefined
-                  }
-                  jump={actions.jump}
-                />
-              )}
+              <RichMessage
+                id={m.id}
+                menu={menu}
+                names={names}
+                body={m.body}
+                path={path}
+                web={actions.follow}
+                asks={asks}
+                selected={selected}
+                answer={
+                  asks === "open" && !commenting
+                    ? (answer) => actions.reply(m, answer)
+                    : undefined
+                }
+                jump={actions.jump}
+              />
             </Content>
             {!!emoji.length && (
               <View style={[s.row, { flexWrap: "wrap", gap: 4, marginTop: 5 }]}>

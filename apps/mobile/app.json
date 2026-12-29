@@ -7,7 +7,7 @@
     "userInterfaceStyle": "automatic",
     "icon": "../web/public/pwa-512x512.png",
     "ios": {
-      "bundleIdentifier": "dev.worktable.mobile.trial",
+      "bundleIdentifier": "dev.worktable.mobile",
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Take a photo for a thread.",

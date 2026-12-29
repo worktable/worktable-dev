@@ -46,6 +46,27 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, `worktable login` works the first time on an ordinary install. It turns on **Preview agent tools** and sets up Codex and Claude Code itself. Before, it stopped twice and asked you to do each one. If you don't have a Default Worktable yet, it ends with where to choose one.
 
+## [0.1.66] - 2026-12-30
+
+### Added
+
+- **Inbox:** **Inbox** in the sidebar lists everything waiting on you, and **History** shows each conversation's latest closed request for 30 days.
+- **All Spaces:** A new page lists every Space you can open.
+- **Swiping on phones:** Swipe between tabs in Space Home, comments and Settings, and each tab keeps its place.
+
+### Changed
+
+- **Home:** Home opens with what needs you, then the latest work in each Space, with your pins and Spaces around it.
+- **Space Home:** A Space opens on its latest work, and on a phone it has **Latest**, **Files** and **Threads** tabs.
+- **Folders:** A folder opens as its own page instead of filtering the list above it.
+- **Staying signed in:** On a Worktable with a password, you stay signed in as long as you keep using it, instead of signing in again each week.
+
+### Fixed
+
+- **Menus on phones:** Pickers and menus inside a sheet, such as the Space in Move, respond to taps again.
+- **Going back:** Back no longer returns to a Doc or Record that was deleted or archived.
+- **Faster navigation:** Moving between pages no longer reloads fonts and lays out the whole page again.
+
 ## [0.1.65] - 2026-12-26
 
 ### Added

@@ -26,6 +26,7 @@ import {
 } from "react-native-safe-area-context"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
+import { useInRoom } from "./KeyboardRoom"
 import { Clock, Foot, Notices } from "./Notice"
 import { Safe } from "./states"
 import {
@@ -437,10 +438,12 @@ function Phone() {
           <Stack.Screen
             name="Conversation"
             component={ConversationView}
-            // A new thread carries on where it was written.
-            options={({ route }) =>
-              route.params.job ? { animation: "none" } : {}
-            }
+            options={({ route }) => ({
+              // A swipe on a message replies to it. Going back starts at the edge.
+              fullScreenGestureEnabled: false,
+              // A new thread carries on where it was written.
+              ...(route.params.job && { animation: "none" }),
+            })}
           />
           <Stack.Screen name="Item" component={ItemScreen} />
           <Stack.Screen name="Notes" component={NotesScreen} />
@@ -469,6 +472,7 @@ function Phone() {
 }
 export default function App() {
   const c = useColors()
+  const inRoom = useInRoom()
   const [ready, error] = useFonts({
     Fraunces: Fraunces_600SemiBold,
     JetBrainsMono: JetBrainsMono_500Medium,
@@ -479,11 +483,12 @@ export default function App() {
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <SafeAreaView style={[s.fill, { backgroundColor: c.paper }]}>
         <StatusBar style={c.dark ? "light" : "dark"} />
-        {/* Android's own activity makes room for the keyboard. */}
+        {/* Android's own activity makes room for the keyboard, and so does a
+            page in a KeyboardRoom. */}
         <KeyboardAvoidingView
           style={s.fill}
           behavior="padding"
-          enabled={Platform.OS === "ios"}
+          enabled={Platform.OS === "ios" && !inRoom}
         >
           {ready || error ? (
             <Phone />

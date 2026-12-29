@@ -245,12 +245,14 @@ export function Sheet({
       easing: ease,
       useNativeDriver: true,
     }).start(({ finished }) => finished && done?.())
+  const [arrived, arrive] = useState(false)
+  const rise = () => settle(0, () => arrive(true))
   const [opened, open] = useState(false)
   if (ready && !opened) open(true)
   useLayoutEffect(() => {
     if (!opened) return
     y.setValue(height)
-    settle(0)
+    rise()
     // Only as it opens: what it holds can change its height later.
   }, [opened])
   const leave = () => settle(height, close)
@@ -264,9 +266,9 @@ export function Sheet({
       onPanResponderMove: (_, g) => can() && y.setValue(Math.max(0, g.dy)),
       onPanResponderRelease: (_, g) => {
         if (can() && (g.dy > 70 || (g.dy > 8 && g.vy > 1))) leave()
-        else settle(0)
+        else rise()
       },
-      onPanResponderTerminate: () => settle(0),
+      onPanResponderTerminate: rise,
     }).panHandlers
   // All of it can be pulled down, unless that scrolls it or is in a field.
   const [room, setRoom] = useState(0)
@@ -390,7 +392,10 @@ export function Sheet({
             onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
             onContentSizeChange={(_, tall) => setNeeds(tall)}
           >
-            <SheetShown value={shown}>{children}</SheetShown>
+            {/* An iPhone's keyboard would not lift a sheet still on its way up. */}
+            <SheetShown value={Platform.OS === "ios" ? arrived : shown}>
+              {children}
+            </SheetShown>
           </ScrollView>
           {footer && (
             <View style={[layout.inset, { paddingTop: 10 }]}>{footer}</View>

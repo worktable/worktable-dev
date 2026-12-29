@@ -1,29 +1,48 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type ReactNode,
   type RefObject,
 } from "react"
 import { Platform, View, type ViewProps } from "react-native"
+import { useIsFocused } from "@react-navigation/native"
 import { requireNativeView } from "expo"
 import { layout } from "./layout"
 
 type Moved = { list: number; bar: number }
 const NativeRoom =
-  Platform.OS === "android"
-    ? (requireNativeView("WorktableDevice", "KeyboardRoom") as ComponentType<
+  Platform.OS === "web"
+    ? View
+    : (requireNativeView("WorktableDevice", "KeyboardRoom") as ComponentType<
         ViewProps & { onMove: (event: { nativeEvent: Moved }) => void }
       >)
-    : View
 const Room = createContext(0)
 /** How tall a `KeyboardRoom` is above the keyboard. */
 export const useRoom = () => useContext(Room)
 
+let rooms = 0
+const watching = new Set<() => void>()
+const count = (by: number) => {
+  rooms += by
+  watching.forEach((tell) => tell())
+}
+/** Whether the page in front is a `KeyboardRoom`, which moves by itself. */
+export const useInRoom = () =>
+  useSyncExternalStore(
+    (tell) => {
+      watching.add(tell)
+      return () => watching.delete(tell)
+    },
+    () => rooms > 0
+  )
+
 /**
- * What scrolls, with the bar to write in under it. On Android both move up with
- * the keyboard, frame by frame. On an iPhone the page gets shorter instead.
+ * What scrolls, with the bar to write in under it. Both move up with the
+ * keyboard, frame by frame.
  */
 export function KeyboardRoom({
   list,
@@ -38,6 +57,12 @@ export function KeyboardRoom({
   const [height, measure] = useState(0)
   // Where the native view has already put them, so that touches find them there.
   const [moved, move] = useState<Moved>({ list: 0, bar: 0 })
+  const front = useIsFocused()
+  useEffect(() => {
+    if (!front) return
+    count(1)
+    return () => count(-1)
+  }, [front])
   return (
     <Room value={height - moved.bar}>
       <View

@@ -24,6 +24,8 @@ public class WorktableDeviceModule: Module {
       self.network?.cancel()
     }
 
+    View(KeyboardRoom.self) { Events("onMove") }
+
     AsyncFunction("prepareLocalNotes") { () throws in
       let files = FileManager.default
       let root = try files.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)

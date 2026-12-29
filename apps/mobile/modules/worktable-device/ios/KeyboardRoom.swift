@@ -185,7 +185,7 @@ private final class KeyboardEdge: UIView {
 }
 
 /// A display link keeps its target, which would keep the page.
-private final class Ticks: NSObject {
+final class Ticks: NSObject {
   private let run: () -> Void
   init(_ run: @escaping () -> Void) { self.run = run }
   @objc func tick() { run() }

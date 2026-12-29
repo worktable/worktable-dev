@@ -26,11 +26,8 @@ export type WordSelection = {
 }
 type Event<T> = (event: { nativeEvent: T }) => void
 
-/**
- * Whether words are selected right where a message shows them. On an iPhone
- * that is still to be built, and `Passage` stands in.
- */
-export const inPlace = Platform.OS === "android"
+/** Whether words are selected right where a message shows them, as in the app. */
+export const inPlace = Platform.OS !== "web"
 const NativeWords = inPlace
   ? (requireNativeView("WorktableDevice", "SelectWords") as ComponentType<
       ViewProps & {

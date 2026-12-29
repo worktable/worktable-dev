@@ -25,6 +25,22 @@ public class WorktableDeviceModule: Module {
     }
 
     View(KeyboardRoom.self) { Events("onMove") }
+    View(SelectWords.self) {
+      Events("onWords", "onChoice")
+      Prop("tint") { (view: SelectWords, tint: Int) in view.tint = color(tint) }
+      Prop("kept") { (view: SelectWords, kept: Bool) in view.kept = kept }
+      AsyncFunction("select") { (view: SelectWords, id: String) in view.selectMessage(id) }.runOnQueue(.main)
+      AsyncFunction("clear") { (view: SelectWords) in view.clear() }.runOnQueue(.main)
+    }
+    View(PasteArea.self) {
+      Events("onFiles")
+      Prop("words") { (view: PasteArea, words: [String]) in view.words = words }
+      Prop("marks") { (view: PasteArea, marks: [[Double]]) in view.marks = marks.compactMap(Mark.init) }
+    }
+    View(TextMarks.self) {
+      Prop("marks") { (view: TextMarks, marks: [[Double]]) in view.marks = marks.compactMap(Mark.init) }
+      Prop("text") { (view: TextMarks, _: String) in view.setNeedsLayout() }
+    }
 
     AsyncFunction("prepareLocalNotes") { () throws in
       let files = FileManager.default

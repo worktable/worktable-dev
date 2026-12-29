@@ -13,7 +13,7 @@ type Marked = ViewProps & {
   marks?: number[][]
 }
 const Native =
-  Platform.OS === "android"
+  Platform.OS !== "web"
     ? (requireNativeView("WorktableDevice", "PasteArea") as ComponentType<
         Marked & { onFiles: (event: { nativeEvent: Pasted }) => void }
       >)

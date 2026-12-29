@@ -16,6 +16,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +26,7 @@ import {
   View,
 } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
+import { StatusBar } from "expo-status-bar"
 import type { LucideIcon } from "lucide-react-native"
 import Check from "lucide-react-native/icons/check"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
@@ -51,6 +53,58 @@ function useCloseOnLeave(close: () => void) {
     if (!here) latest.current()
   }, [here])
 }
+/** The ways up a phone can be held. A Modal alone keeps an iPhone upright. */
+const anyWay: ComponentProps<typeof Modal>["supportedOrientations"] = [
+  "portrait",
+  "portrait-upside-down",
+  "landscape",
+]
+/**
+ * An iPhone opens a picker from what is on top, and loses it if that is a sheet
+ * on its way out. This is long enough for one to be gone.
+ */
+export const sheetGone = () =>
+  new Promise<void>((done) =>
+    Platform.OS === "ios" ? setTimeout(done, 500) : done()
+  )
+
+/** An iPhone has no Back key, so a swipe from the edge goes back instead. */
+function useEdgeSwipe(close: () => void) {
+  const { width } = useWindowDimensions()
+  const [x] = useState(() => new Animated.Value(0))
+  const still = useStill()
+  const settle = (toValue: number, done?: () => void) =>
+    Animated.timing(x, {
+      toValue,
+      duration: still ? 0 : 200,
+      easing: ease,
+      useNativeDriver: true,
+    }).start(({ finished }) => finished && done?.())
+  const left = () => {
+    close()
+    // Closing can lead back to what was here before, in the same screen.
+    setTimeout(() => x.setValue(0), 100)
+  }
+  const edge = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_, g) => x.setValue(Math.max(0, g.dx)),
+    onPanResponderRelease: (_, g) => {
+      if (g.dx > width / 3 || (g.dx > 20 && g.vx > 0.5)) settle(width, left)
+      else settle(0)
+    },
+    onPanResponderTerminate: () => settle(0),
+  }).panHandlers
+  return {
+    moved: { transform: [{ translateX: x }] },
+    edge: Platform.OS === "ios" && (
+      <View
+        {...edge}
+        style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: 16 }}
+      />
+    ),
+  }
+}
 export function FullScreen({
   close,
   children,
@@ -62,17 +116,27 @@ export function FullScreen({
 }) {
   const c = useColors()
   useCloseOnLeave(close)
+  const swipe = useEdgeSwipe(close)
   return (
     <Modal
       animationType="slide"
+      // What it covers shows beside it as it is swiped away.
+      transparent={Platform.OS === "ios"}
+      supportedOrientations={anyWay}
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={close}
     >
-      <SafeAreaProvider style={{ backgroundColor: dark ? "#000000" : c.paper }}>
-        <SafeAreaView style={layout.fill}>{children}</SafeAreaView>
-        <Notices />
-      </SafeAreaProvider>
+      {dark && <StatusBar style="light" />}
+      <Animated.View style={[layout.fill, swipe.moved]}>
+        <SafeAreaProvider
+          style={{ backgroundColor: dark ? "#000000" : c.paper }}
+        >
+          <SafeAreaView style={layout.fill}>{children}</SafeAreaView>
+          {swipe.edge}
+          <Notices />
+        </SafeAreaProvider>
+      </Animated.View>
     </Modal>
   )
 }
@@ -193,6 +257,7 @@ export function Sheet({
   return (
     <Modal
       transparent
+      supportedOrientations={anyWay}
       animationType="fade"
       navigationBarTranslucent
       onShow={() => setShown(true)}
@@ -233,6 +298,10 @@ export function Sheet({
             transform: [{ translateY: y }],
             paddingHorizontal: Math.max(insets.left, insets.right),
             maxHeight: "85%",
+            // On a tablet, or a phone on its side, rows this long are far apart.
+            width: "100%",
+            maxWidth: 640,
+            alignSelf: "center",
             backgroundColor: c.card,
             borderTopLeftRadius: radius.sheet,
             borderTopRightRadius: radius.sheet,

@@ -74,6 +74,7 @@ import {
 import { hasContent, useDraft } from "./drafts"
 import { dropFiles, keepFile, useOutgoing, useSending } from "./sending"
 import { Queued } from "./Queued"
+import { sheetGone } from "./Sheet"
 import { FilePreview } from "./FilePreview"
 import { answersInWords, takeWords } from "./Docked"
 import type { Questions } from "./questions"
@@ -200,6 +201,7 @@ export function Composer({
   const [previewFile, viewFile] = useState<Attachment>()
   const [photo, preview] = useState<string>()
   const [tall, expand] = useState(false)
+  const [boxes, fresh] = useState(0)
   // Where writing goes on, which is not always the end.
   const cursor = useRef(0)
   const [at, setCursor] = useState(0)
@@ -332,6 +334,9 @@ export function Composer({
     store.set({ draft: { ...empty(), seedId: draft.seedId }, error: "" })
     store.persist()
     expand(false)
+    // An iPhone's box keeps its height when it is emptied without the keyboard.
+    if (Platform.OS === "ios" && !input.current?.isFocused())
+      fresh((n) => n + 1)
     show(undefined)
     sent(key)
   }
@@ -355,6 +360,7 @@ export function Composer({
   }
   async function pick(from: "camera" | "photos" | "files") {
     show(undefined)
+    await sheetGone()
     try {
       if (from === "files") {
         const { assets } = await getDocumentAsync({
@@ -688,6 +694,7 @@ export function Composer({
           >
             <TextInput
               selectionColor={c.focus}
+              key={boxes}
               ref={input}
               multiline
               accessibilityLabel="Message"

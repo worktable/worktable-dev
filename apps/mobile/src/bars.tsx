@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
+import { useIsFocused } from "@react-navigation/native"
 import type { LucideIcon } from "lucide-react-native"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
@@ -11,6 +12,7 @@ import Plus from "lucide-react-native/icons/plus"
 import { Action, keyFinish } from "./controls"
 import { layout } from "./layout"
 import type { Page } from "./model.ts"
+import { useFoot } from "./Notice"
 import { font, useColors } from "./theme"
 
 /**
@@ -118,6 +120,7 @@ export function Navigation({
   count: number
 }) {
   const c = useColors()
+  useFoot(useIsFocused() && c.raised)
   return (
     <View
       style={{

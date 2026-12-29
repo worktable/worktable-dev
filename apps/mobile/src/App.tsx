@@ -26,7 +26,7 @@ import {
 } from "react-native-safe-area-context"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
-import { Clock, Notices } from "./Notice"
+import { Clock, Foot, Notices } from "./Notice"
 import { Safe } from "./states"
 import {
   device,
@@ -316,7 +316,6 @@ function Phone() {
               selectionColor={c.focus}
               defaultValue={login ? "" : address}
               placeholderTextColor={c.muted}
-              editable={!busy}
               onChangeText={(v) => {
                 setProblem("")
                 if (login) setPassword(v)
@@ -489,6 +488,7 @@ export default function App() {
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
+      <Foot />
       <Clock />
     </SafeAreaProvider>
   )

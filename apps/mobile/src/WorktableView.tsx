@@ -6,6 +6,7 @@ import {
   StatusBar,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from "react-native"
 import { useIsFocused, useNavigation } from "@react-navigation/native"
 import { useQueryClient } from "@tanstack/react-query"
@@ -237,6 +238,9 @@ export function WorktableView({
       ? "/settings" + (settings[1] ? "?section=" + settings[1] : "")
       : "/"
   const uri = origin + target
+  // Android's web view follows the phone's text size, up to this, by itself.
+  const { fontScale } = useWindowDimensions()
+  const size = Platform.OS === "ios" ? Math.min(2, fontScale) : 1
   const actions = header?.actions ?? []
   // The bar has room for a title and two actions. The menu has them all.
   const inBar = actions.filter(({ prominent }) => prominent).slice(0, 2)
@@ -319,9 +323,11 @@ export function WorktableView({
             style={{ backgroundColor: c.paper }}
             automaticallyAdjustContentInsets={false}
             contentInsetAdjustmentBehavior="never"
-            injectedJavaScriptBeforeContentLoaded={start(nonce, first)}
+            // An iPhone's own bar over the keyboard, on top of the page's tools.
+            hideKeyboardAccessoryView
+            injectedJavaScriptBeforeContentLoaded={start(nonce, first, size)}
             injectedJavaScript={
-              start(nonce, first) +
+              start(nonce, first, size) +
               (settings && !embedded ? openSettings(settings[1]) : "")
             }
             onMessage={(event) => {

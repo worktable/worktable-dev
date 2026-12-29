@@ -44,8 +44,14 @@ function legacyColors(mode: "light" | "dark", c: typeof light) {
  * Runs before a page's own scripts. A page that knows the app says so on its
  * root, tells the app what to draw and gets nothing but the nonce and theme.
  */
-export const start = (nonce: string, theme: "light" | "dark") => `
+export const start = (
+  nonce: string,
+  theme: "light" | "dark",
+  /** The phone's text size, where the web view doesn't follow it itself. */
+  size = 1
+) => `
 if (window.top === window) {
+  ${size === 1 ? "" : `document.documentElement.style.webkitTextSizeAdjust = "${Math.round(size * 100)}%";`}
   window.__worktableApp = ${JSON.stringify({ nonce, theme, prints: Platform.OS === "android" })};
   const embedded = () => document.documentElement.dataset.worktableEmbed === "1";
   const loader = () => document.querySelector(".initial-loader");

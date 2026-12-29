@@ -73,6 +73,7 @@ import {
 } from "@/components/annotations/passage-text"
 import { annotationPassage } from "@/components/annotations/use-passage-comments"
 import { initMermaidTouchHandler } from "./mermaid-touch-handler"
+import { tapBeforeHover } from "./tap-before-hover"
 import {
   afterTitleKey,
   afterTitlePlugin,
@@ -731,6 +732,10 @@ function EditorInner({
     if (!editorContainerRef.current) return
     return initMermaidTouchHandler(editorContainerRef.current)
   }, [])
+  useEffect(() => {
+    if (editable && editorContainerRef.current)
+      return tapBeforeHover(editorContainerRef.current)
+  }, [editable])
 
   // The empty page under the text is part of the page: writing starts there.
   const writeAtEnd = (event: ReactMouseEvent<HTMLDivElement>) => {

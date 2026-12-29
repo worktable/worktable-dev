@@ -1,4 +1,10 @@
-import { Fragment, useState, type ComponentProps, type ReactNode } from "react"
+import {
+  Fragment,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react"
 import {
   ActivityIndicator,
   Animated,
@@ -9,6 +15,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderEvent,
   type StyleProp,
   type ViewProps,
   type ViewStyle,
@@ -44,15 +51,36 @@ export const Sideways = (props: ComponentProps<typeof ScrollView>) => (
   </Area>
 )
 
+/** Leaves a finger that slides sideways over something from pressing it. */
+export function useTap({
+  onPress,
+  onTouchStart,
+}: Pick<ComponentProps<typeof Pressable>, "onPress" | "onTouchStart">) {
+  const from = useRef(0)
+  return {
+    onTouchStart: (event: GestureResponderEvent) => {
+      from.current = event.nativeEvent.pageX
+      onTouchStart?.(event)
+    },
+    // A screen reader presses without a place, which passes.
+    onPress: (event: GestureResponderEvent) => {
+      if (Math.abs(event.nativeEvent?.pageX - from.current) > 12) return
+      onPress?.(event)
+    },
+  }
+}
+
 /** A row people tap: it tints under the finger. */
 export function PressRow({ style, children, ...props }: Press) {
   const c = useColors()
+  const tap = useTap(props)
   return (
     <Pressable
       accessibilityRole="button"
       // Long enough that a scroll which starts on a row doesn't tint it.
       unstable_pressDelay={50}
       {...props}
+      {...tap}
       style={({ pressed }) => [style, pressed && { backgroundColor: c.press }]}
     >
       {children}
@@ -63,6 +91,7 @@ export function PressRow({ style, children, ...props }: Press) {
 /** A card or tile people tap: it gives a little. */
 export function PressTile({ style, children, ...props }: Press) {
   const still = useStill()
+  const tap = useTap(props)
   const [scale] = useState(() => new Animated.Value(1))
   const to = (toValue: number) => {
     if (still) return
@@ -79,6 +108,7 @@ export function PressTile({ style, children, ...props }: Press) {
         accessibilityRole="button"
         unstable_pressDelay={50}
         {...props}
+        {...tap}
         onPressIn={() => to(0.97)}
         onPressOut={() => to(1)}
         style={style}
@@ -120,7 +150,7 @@ export function Action({
 }: {
   label: string
   icon?: LucideIcon
-  onPress: () => void
+  onPress: (event: GestureResponderEvent) => void
   primary?: boolean
   outline?: boolean
   disabled?: boolean

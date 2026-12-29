@@ -371,6 +371,7 @@ export function MoveDialog({
       onOpenChange={(next) => {
         if (!next && !pending) onClose()
       }}
+      keyboardFriendly
     >
       <ResponsiveDialogContent>
         <ResponsiveDialogHeader>

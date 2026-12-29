@@ -15,9 +15,8 @@ export function Passage({
       value={text}
       multiline
       scrollEnabled={false}
-      showSoftInputOnFocus={false}
-      autoCorrect={false}
-      caretHidden
+      // Only read, so holding a word selects it and nothing offers to replace it.
+      editable={false}
       selectionColor={c.focus}
       accessibilityLabel="Passage"
       style={[layout.label, { lineHeight: 25, color: c.reading, padding: 0 }]}

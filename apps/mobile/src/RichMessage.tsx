@@ -560,6 +560,8 @@ export const RichMessage = memo(function RichMessage({
       <Text
         key={key}
         nativeID="words"
+        // Being held for its menu doesn't make a paragraph a link.
+        accessibilityRole="text"
         onLongPress={menu}
         style={{
           fontFamily: face.heavy ? font.strong : family,

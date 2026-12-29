@@ -267,14 +267,23 @@ function ResponsiveDialogDescription({
 
 function ResponsiveDialogBody({
   className,
+  ref: given,
   ...props
 }: React.ComponentProps<"div">) {
   const { isMobile, keyboardFriendly } = useResponsiveDialog()
-  const ref = React.useRef<HTMLDivElement>(null)
+  const own = React.useRef<HTMLDivElement>(null)
+  const ref = React.useCallback(
+    (body: HTMLDivElement | null) => {
+      own.current = body
+      if (typeof given === "function") given(body)
+      else if (given) given.current = body
+    },
+    [given]
+  )
 
   // The keyboard makes this shorter after the field was scrolled to.
   React.useEffect(() => {
-    const body = ref.current
+    const body = own.current
     if (!body || !keyboardFriendly) return
     const observer = new ResizeObserver(() => {
       if (body.contains(document.activeElement))

@@ -34,6 +34,7 @@ export function tapBeforeHover() {
     () => {
       const from = held
       held = undefined
+      touched = -Infinity
       if (from)
         setTimeout(() =>
           from.target?.dispatchEvent(new MouseEvent("mousemove", from))

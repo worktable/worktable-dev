@@ -5,6 +5,10 @@
  */
 export function markdownPlainText(markdown: string): string {
   return markdown
+    // Codes such as `&#62;` are themselves inside code, and back at the end.
+    .replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) =>
+      code.replaceAll("&#", "&\0#")
+    )
     .replace(/^\s*```.*$/gm, "")
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*(?:>\s*)+/gm, "")
@@ -25,4 +29,5 @@ export function markdownPlainText(markdown: string): string {
     .replace(/&#(38|64|91|93|92|42|95|96|60|62|126);/g, (_, code) =>
       String.fromCharCode(Number(code))
     )
+    .replaceAll("&\0#", "&#")
 }

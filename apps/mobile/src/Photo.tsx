@@ -61,6 +61,8 @@ function ZoomPhoto({ uri }: { uri: string }) {
       accessibilityRole="image"
       accessibilityLabel="Photo"
       onStartShouldSetResponder={() => true}
+      // Moved around, it keeps the touch from the screens around it.
+      onResponderTerminationRequest={() => false}
       onResponderGrant={start}
       onResponderStart={start}
       onResponderMove={drag}

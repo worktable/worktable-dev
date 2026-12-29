@@ -1,15 +1,11 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-29T18:48:48.487Z",
+  "updatedAt": "2026-12-29T21:11:13.934Z",
   "unmeasuredNights": 0,
   "detail": null,
   "lastFinished": {
-    "head": "6f1d0ca595f9915629627d92f93daa8fa11d0de2",
-    "at": "2026-12-29T18:48:48.487Z",
-    "regressions": [
-      "click:desktop:cold:open_space",
-      "click:phone:revisit:open_space",
-      "click:phone:cold:open_space"
-    ]
+    "head": "afc264afa00caaf3b9754604c02a6e089c83ce54",
+    "at": "2026-12-29T21:11:13.934Z",
+    "regressions": []
   }
 }

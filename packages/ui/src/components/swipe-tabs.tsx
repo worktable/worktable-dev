@@ -201,10 +201,11 @@ export function SwipeTabs({
 
   /** At rest, the row is as tall as the page it shows. */
   const rest = useCallback(() => {
+    const element = track.current
     const page = pages()[live.current.index]
-    if (!panes && track.current && page) {
-      track.current.style.height = `${page.offsetHeight}px`
-    }
+    if (panes || !element || !page) return
+    const tall = page.offsetHeight
+    if (element.offsetHeight !== tall) element.style.height = `${tall}px`
   }, [panes])
 
   /**
@@ -368,11 +369,12 @@ export function SwipeTabs({
       state.index = index
       stand(index)
     }
-    if (before === null) rest()
-  }, [go, index, open, rest, stand])
+  }, [go, index, open, stand])
 
   // The names move when the phone turns or their font arrives; a turned
-  // phone keeps its page.
+  // phone keeps its page. The observer also reports the first sizes, after
+  // the browser's own layout and before it paints. Reading them here would
+  // lay out the whole page while it is still mounting.
   useLayoutEffect(() => {
     const element = track.current
     const row = names.current
@@ -391,7 +393,6 @@ export function SwipeTabs({
       state.from = { at: state.index, off: 0 }
       paint(state.index)
     }
-    measure()
     const sizes = new ResizeObserver(measure)
     sizes.observe(element)
     for (const name of labels()) sizes.observe(name)

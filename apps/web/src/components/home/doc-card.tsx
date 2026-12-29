@@ -81,7 +81,7 @@ function PagePreview({
           element.clientHeight / PREVIEW_HEIGHT
         )
       )
-    fit()
+    // The observer also reports the first size, without a layout of its own.
     const resize = new ResizeObserver(fit)
     resize.observe(element)
     let gone = false

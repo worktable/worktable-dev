@@ -12,6 +12,7 @@ import { browserTeamMemberId } from "@/lib/team-context"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
 import { restoreSpace } from "@/lib/api"
+import { documentsQueryOptions } from "@/lib/documents-queries"
 import { homeFeedQueryOptions } from "@/lib/home"
 import { spaceQueryOptions, useSpace, useSpaces } from "@/lib/queries"
 import { RelativeTime } from "@/lib/time"
@@ -44,8 +45,8 @@ export const Route = createFileRoute("/spaces/$spaceId")({
   ssr: false,
   validateSearch: (search: Record<string, unknown>) => spaceTab(search["tab"]),
   // Warm space details without delaying SPA-shell hydration. For Space Home,
-  // also its page's code and its Latest feed, which its content waits for, so
-  // a hover has them in before the click; its other document and collection
+  // also its page's code, its Latest feed and its document list, which its
+  // content waits for, so a hover has them in before the click; its other
   // queries start when the overview mounts. Awaiting here makes the first
   // client tree contain live data while the static shell still contains its
   // pending UI, which React correctly rejects.
@@ -55,6 +56,9 @@ export const Route = createFileRoute("/spaces/$spaceId")({
       void loadSpaceOverview()
       void context.queryClient.prefetchQuery(
         homeFeedQueryOptions({ spaceId: params.spaceId })
+      )
+      void context.queryClient.prefetchQuery(
+        documentsQueryOptions(params.spaceId)
       )
     }
   },

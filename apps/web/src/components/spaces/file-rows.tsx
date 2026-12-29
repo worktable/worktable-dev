@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { Database, Folder, Search } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useDeferredValue, useState, type ReactNode } from "react"
 import type { ActivityActor } from "@worktable/types"
 import {
   InputGroup,
@@ -18,6 +18,8 @@ import { sortFiles, type FileSort, type SpaceFile } from "@/lib/space-files"
 
 /** Rows shown before the rest wait behind Show All. */
 const FILE_ROWS = 60
+/** Rows of the table drawn with the page, enough to fill a screen. */
+const FIRST_ROWS = 24
 
 /** A row's whole width opens its folder or doc. */
 function RowLink({
@@ -81,6 +83,9 @@ export function FileTable({
   const [all, setAll] = useState(false)
   const active = new Map(places.map((place) => [place.id, place]))
   const sorted = sortFiles(files, sort)
+  const shown = all ? sorted : sorted.slice(0, FILE_ROWS)
+  // The rows further down come right after the page is on screen.
+  const drawn = useDeferredValue(shown.length, FIRST_ROWS)
   const heading = (value: FileSort, label: string, className?: string) => (
     <button
       type="button"
@@ -113,8 +118,12 @@ export function FileTable({
         <span className="hidden @min-[54rem]/page:block">Last 14 Days</span>
         {heading("when", "When", "-mr-3.5 justify-self-end")}
       </div>
-      <ul className="pt-1">
-        {(all ? sorted : sorted.slice(0, FILE_ROWS)).map((file) => {
+      <ul
+        className="pt-1"
+        // As tall as every row, each h-10, so the page never changes height.
+        style={{ minHeight: `${shown.length * 2.5 + 0.25}rem` }}
+      >
+        {shown.slice(0, drawn).map((file) => {
           const place = file.document ? undefined : active.get(file.path)
           const actor = file.actors[0]
           return (

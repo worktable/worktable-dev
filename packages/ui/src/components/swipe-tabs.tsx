@@ -8,7 +8,6 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
-import { Tabs, TabsList, TabsTrigger } from "@worktable/ui/components/tabs"
 import { useScrollFadeX } from "@worktable/ui/hooks/use-scroll-fade-x"
 import { reducedMotion } from "@worktable/ui/lib/motion"
 import { cn } from "@worktable/ui/lib/utils"
@@ -201,10 +200,11 @@ export function SwipeTabs({
 
   /** At rest, the row is as tall as the page it shows. */
   const rest = useCallback(() => {
+    const element = track.current
     const page = pages()[live.current.index]
-    if (!panes && track.current && page) {
-      track.current.style.height = `${page.offsetHeight}px`
-    }
+    if (panes || !element || !page) return
+    const tall = page.offsetHeight
+    if (element.offsetHeight !== tall) element.style.height = `${tall}px`
   }, [panes])
 
   /**
@@ -368,11 +368,12 @@ export function SwipeTabs({
       state.index = index
       stand(index)
     }
-    if (before === null) rest()
-  }, [go, index, open, rest, stand])
+  }, [go, index, open, stand])
 
   // The names move when the phone turns or their font arrives; a turned
-  // phone keeps its page.
+  // phone keeps its page. The observer also reports the first sizes, after
+  // the browser's own layout and before it paints. Reading them here would
+  // lay out the whole page while it is still mounting.
   useLayoutEffect(() => {
     const element = track.current
     const row = names.current
@@ -391,7 +392,6 @@ export function SwipeTabs({
       state.from = { at: state.index, off: 0 }
       paint(state.index)
     }
-    measure()
     const sizes = new ResizeObserver(measure)
     sizes.observe(element)
     for (const name of labels()) sizes.observe(name)
@@ -399,13 +399,12 @@ export function SwipeTabs({
   }, [order, paint])
 
   return (
-    <Tabs
-      value={open}
-      onValueChange={(next) => {
-        const to = tabs.findIndex((tab) => tab.value === next)
-        if (to !== -1) go(to)
-      }}
-      className={cn("gap-0", panes && "h-full min-h-0 flex-1", className)}
+    <div
+      className={cn(
+        "flex flex-col",
+        panes && "h-full min-h-0 flex-1",
+        className
+      )}
     >
       <div
         ref={bar}
@@ -419,19 +418,42 @@ export function SwipeTabs({
           ref={stripRef}
           className="scroll-fade-x min-w-0 flex-1 scrollbar-none overflow-x-auto overflow-y-hidden"
         >
-          <TabsList
+          {/* Not the kit's own tabs: they check on their names as they mount,
+              which lays out the whole page once more before it shows. */}
+          <div
             ref={names}
-            variant="line"
+            role="tablist"
             aria-label={label}
+            onKeyDown={(event) => {
+              const all = [
+                ...event.currentTarget.querySelectorAll<HTMLElement>(
+                  "[role=tab]"
+                ),
+              ]
+              const at = all.indexOf(event.target as HTMLElement)
+              const to = {
+                ArrowLeft: (at - 1 + all.length) % all.length,
+                ArrowRight: (at + 1) % all.length,
+                Home: 0,
+                End: all.length - 1,
+              }[event.key]
+              if (at === -1 || to === undefined) return
+              if (event.ctrlKey || event.metaKey || event.altKey) return
+              event.preventDefault()
+              all[to]?.focus()
+            }}
             className={cn(
-              "relative w-max min-w-full gap-0 py-0 group-data-horizontal/tabs:h-11",
-              panes ? "justify-start px-2" : "px-4"
+              "relative inline-flex h-11 w-max min-w-full items-center",
+              panes ? "px-2" : "justify-center px-4"
             )}
           >
             {tabs.map((tab, position) => (
-              <TabsTrigger
+              <button
                 key={tab.value}
-                value={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={position === index}
+                tabIndex={position === index ? 0 : -1}
                 id={`${id}-tab-${tab.value}`}
                 aria-controls={`${id}-page-${tab.value}`}
                 data-perf={tab.perf}
@@ -439,8 +461,8 @@ export function SwipeTabs({
                 // while another is on its way in.
                 onClick={() => {
                   const state = live.current
-                  if (position !== state.index) return
-                  if (state.moving) return go(position)
+                  if (position !== state.index || state.moving)
+                    return go(position)
                   const scroller = panes
                     ? scrollerIn(pages()[position])
                     : scrollerOf(bar.current!)
@@ -450,8 +472,8 @@ export function SwipeTabs({
                   })
                 }}
                 className={cn(
-                  "h-11 rounded-none text-[0.9375rem] [-webkit-tap-highlight-color:transparent] after:hidden focus-visible:ring-inset",
-                  panes && "flex-none"
+                  "inline-flex h-11 items-center justify-center border border-transparent px-1.5 text-[0.9375rem] font-medium whitespace-nowrap outline-none [-webkit-tap-highlight-color:transparent] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset",
+                  !panes && "flex-1"
                 )}
               >
                 <span
@@ -465,14 +487,14 @@ export function SwipeTabs({
                 >
                   {tab.label}
                 </span>
-              </TabsTrigger>
+              </button>
             ))}
             <span
               ref={line}
               aria-hidden
               className="pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-primary"
             />
-          </TabsList>
+          </div>
         </div>
         {actions && (
           <div className="flex shrink-0 items-center gap-1">{actions}</div>
@@ -505,6 +527,6 @@ export function SwipeTabs({
           </div>
         ))}
       </div>
-    </Tabs>
+    </div>
   )
 }

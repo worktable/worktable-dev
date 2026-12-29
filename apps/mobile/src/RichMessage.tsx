@@ -373,7 +373,7 @@ function spread(nodes: Token[]) {
     else if (node.type === "link_close") icon = 0
     // What a mark and a Doc's icon add stays on the line of the word beside it.
     const code = node.type === "code_inline"
-    const more = code ? 0.4 : node.content ? icon : 0
+    const more = code ? 1.1 : node.content ? icon : 0
     const width = code ? codeOf : lengthOf
     line += width(words(node)) * strong + more
     word = Math.max(word, wordOf(words(node), width) * strong + more)

@@ -50,6 +50,8 @@ export function Top({
         {
           paddingLeft: back ? 4 : 16,
           paddingRight: 6,
+          // Keeps larger words off the line under them.
+          paddingVertical: 4,
           borderColor: c.line,
         },
       ]}

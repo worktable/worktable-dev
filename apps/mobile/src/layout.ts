@@ -1,4 +1,5 @@
 import { StyleSheet, useWindowDimensions } from "react-native"
+import { wordOf } from "./letters"
 import { font } from "./theme"
 
 // The app's one scale. DESIGN.md says what each is for. A screen that needs a
@@ -13,6 +14,30 @@ export const radius = { small: 6, tile: 10, control: 12, card: 16, sheet: 24 }
 /** A height made for words, grown for someone who reads them larger. */
 export const useGrown = (height: number) =>
   Math.round(height * Math.max(1, useWindowDimensions().fontScale))
+
+/** Above every size a phone offers outside its accessibility settings. */
+const large = 1.4
+/**
+ * Whether text is so large that a name and what is across from it, such as its
+ * time, no longer fit side by side. They go under each other then.
+ */
+export const useLarge = () => useWindowDimensions().fontScale > large
+
+/** No letters are larger than this. A headline starts large, so it grows less. */
+const biggest = 62
+/**
+ * How far some words can grow before the longest of them would break, for
+ * `maxFontSizeMultiplier`. `beside` is what else is on the line: the page's
+ * margins, unless it says more.
+ */
+export function useFit() {
+  const { width, fontScale } = useWindowDimensions()
+  return (words: string, size: number, beside = 2 * edge) => {
+    if (fontScale <= large) return undefined
+    const word = wordOf(words) * size
+    return Math.max(large, Math.min(biggest / size, (width - beside) / word))
+  }
+}
 
 const sans = { includeFontPadding: false, fontFamily: font.medium }
 
@@ -80,6 +105,8 @@ export const layout = StyleSheet.create({
     paddingHorizontal: edge,
     paddingVertical: 9,
   },
+  /** For an `item` whose text is large: its picture stays by its first line. */
+  tall: { alignItems: "flex-start" },
   center: {
     alignItems: "center",
     justifyContent: "center",

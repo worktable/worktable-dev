@@ -104,6 +104,7 @@ export function CodeBlock({
       >
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={1.6}
           style={{
             flex: 1,
             fontFamily: font.medium,

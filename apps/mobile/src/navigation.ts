@@ -46,8 +46,37 @@ export function toSpace(nav: Nav, row: Row, folder = "") {
 
 import { destination } from "./model"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
+import type { HomeFeed } from "../../../packages/types/src/activity"
+import type { DocumentListItem } from "../../../packages/types/src/documents"
 import { spaceRows } from "./model"
+import { recentOpens } from "./recent"
+import { homeFeed, spaceFeed } from "./routes"
+
+/** What a Doc is called, if the app has read or opened it before. */
+export function nameOf(cache: QueryClient, path: string) {
+  const [page = "", space, name] =
+    /^\/spaces\/([\w-]+)\/documents\/([^?#]+)/.exec(path) ?? []
+  if (!space || !name) return
+  let decoded = name
+  try {
+    decoded = decodeURIComponent(name)
+  } catch {}
+  const all = cache.getQueryData<{ documents: DocumentListItem[] }>([
+    "spaces/" + space + "/documents",
+  ])
+  const newest = [spaceFeed(space), homeFeed].flatMap(
+    (feed) => cache.getQueryData<HomeFeed>([feed])?.runs ?? []
+  )
+  const docs = [
+    ...(all?.documents ?? []).filter((item) => item.kind === "document"),
+    ...newest.flatMap((run) => (run.spaceId === space ? run.docs : [])),
+  ]
+  return (
+    docs.find((doc) => doc.path === decoded)?.title ??
+    recentOpens().find((open) => open.path === page)?.title
+  )
+}
 
 export function useDestination(nav: Pick<Nav, "push" | "popTo" | "getState">) {
   const cache = useQueryClient()
@@ -109,7 +138,8 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo" | "getState">) {
         nav.push("Activity", { space: dest.space })
         break
       case "page":
-        nav.push("Web", { path, title })
+        // A link's own words are seldom what the page is called.
+        nav.push("Web", { path, title: nameOf(cache, path) ?? title })
         break
     }
     return true

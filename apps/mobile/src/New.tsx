@@ -31,10 +31,14 @@ import {
   Top,
   layout as s,
   useColors,
+  useFit,
+  useLarge,
 } from "./ui"
 
 export function NewThread({ navigation: nav, route }: Screen<"New">) {
   const c = useColors()
+  const large = useLarge()
+  const fit = useFit()
   const [space, setSpace] = useState(route.params?.space)
   const people = usePeople(space),
     spaces = useSpaces(),
@@ -62,13 +66,17 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
         onPress={() => setChoose(true)}
         style={s.item}
       >
-        <Text style={[s.label, { color: c.muted, width: 26 }]}>In</Text>
+        <Text style={[s.label, { color: c.muted, minWidth: 26 }]}>In</Text>
         {space && spaces.rows.some((r) => r.spaceId === space) ? (
           <SpaceIcon row={spaces.rows.find((r) => r.spaceId === space)!} />
         ) : (
           <WorktableTile size={36} />
         )}
-        <Text style={[s.fill, s.label, { color: c.ink }]} numberOfLines={1}>
+        <Text
+          style={[s.fill, s.label, { color: c.ink }]}
+          numberOfLines={large ? 2 : 1}
+          maxFontSizeMultiplier={fit(title, 16, 190)}
+        >
           {title}
         </Text>
         <ChevronDown size={18} color={c.muted} />
@@ -84,7 +92,7 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
             { borderColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
           ]}
         >
-          <Text style={[s.label, { color: c.muted, width: 26 }]}>To</Text>
+          <Text style={[s.label, { color: c.muted, minWidth: 26 }]}>To</Text>
           {participant && (
             <Avatar
               name={participant.name}
@@ -93,7 +101,11 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
               icon={participant.icon}
             />
           )}
-          <Text style={[s.fill, s.label, { color: c.ink }]} numberOfLines={1}>
+          <Text
+            style={[s.fill, s.label, { color: c.ink }]}
+            numberOfLines={large ? 2 : 1}
+            maxFontSizeMultiplier={fit(participant?.name ?? "No One", 16, 190)}
+          >
             {participant?.name ?? "No One"}
           </Text>
           <X size={18} color={c.muted} />

@@ -1,5 +1,12 @@
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react"
-import { Image, Pressable, StyleSheet, Text, View } from "react-native"
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native"
 import ArrowRight from "lucide-react-native/icons/arrow-right"
 import Folder from "lucide-react-native/icons/folder"
 import type {
@@ -30,7 +37,9 @@ import {
   edge,
   inset,
   layout as s,
+  useFit,
   useGrown,
+  useLarge,
   More,
   PressRow,
   PressTile,
@@ -180,8 +189,12 @@ export function Byline({
 }) {
   const c = useColors()
   const { nameOf } = useNames()
+  const large = useLarge()
+  const dot = !large && <Text style={[s.small, { color: c.muted }]}>·</Text>
   return (
-    <View style={[s.row, { gap: 6, marginTop: 3 }]}>
+    <View
+      style={[s.row, { gap: 6, marginTop: 3 }, large && { flexWrap: "wrap" }]}
+    >
       <Face actor={actor} />
       <Text
         numberOfLines={1}
@@ -191,11 +204,11 @@ export function Byline({
       </Text>
       {!!path && topFolder(path) && (
         <>
-          <Text style={[s.small, { color: c.muted }]}>·</Text>
+          {dot}
           <FolderPlace path={path} />
         </>
       )}
-      <Text style={[s.small, { color: c.muted }]}>·</Text>
+      {dot}
       <Time at={Date.parse(at)} />
     </View>
   )
@@ -227,6 +240,8 @@ export function Latest({
   const c = useColors()
   const unseen = useUnseen()
   const { self, nameOf } = useNames()
+  const large = useLarge()
+  const fit = useFit()
   const [open, show] = useState(false)
   const { shown, rest, uncounted } = useMemo(
     () => groupDocs(runs, limit),
@@ -252,7 +267,12 @@ export function Latest({
       >
         <View style={[s.row, { gap: 12 }]}>
           <Text
-            numberOfLines={2}
+            numberOfLines={large ? 3 : 2}
+            maxFontSizeMultiplier={fit(
+              row.title,
+              16,
+              left + edge + (fresh ? 20 : 0)
+            )}
             style={[s.label, s.fill, { color: fresh ? c.ink : c.reading }]}
           >
             {row.title}
@@ -275,7 +295,13 @@ export function Latest({
         <Presence open={open}>{rest.slice(0, moreSize).map(line)}</Presence>
       )}
       {others > 0 && (rest.length > 0 || onward) && (
-        <View style={[s.row, { gap: 14, paddingLeft: left, paddingTop: 7 }]}>
+        <View
+          style={[
+            s.row,
+            { gap: 14, paddingLeft: left, paddingTop: 7 },
+            large && { flexWrap: "wrap" },
+          ]}
+        >
           {rest.length > 0 && (
             <More count={others} open={open} onPress={() => show(!open)} />
           )}
@@ -316,6 +342,13 @@ export function Onward({
   )
 }
 
+/** A card's width, grown with its words until it fills the page. */
+const useCard = (width: number) =>
+  Math.min(
+    Math.max(width, useWindowDimensions().width - 2 * edge),
+    useGrown(width)
+  )
+
 /** Something pinned: small, in the color of the Space it's in. */
 export function PinChip({
   pin,
@@ -333,7 +366,10 @@ export function PinChip({
   const [failed, fail] = useState(false)
   const Icon = docIcon(pin.row.format, pin.path)
   const here = pin.status === "active"
+  const large = useLarge()
   const tall = useGrown(54)
+  const wide = useCard(188)
+  const fit = useFit()
   return (
     <PressTile
       disabled={!here}
@@ -343,8 +379,10 @@ export function PinChip({
         s.row,
         {
           gap: 10,
-          width: 188,
-          height: tall,
+          width: wide,
+          ...(large
+            ? { minHeight: 90, flexGrow: 1, paddingVertical: 12 }
+            : { height: tall }),
           padding: 6,
           paddingRight: 10,
           borderRadius: radius.control,
@@ -390,6 +428,7 @@ export function PinChip({
       <View style={s.fill}>
         <Text
           numberOfLines={here ? 2 : 1}
+          maxFontSizeMultiplier={fit(pin.row.title, 14, 2 * edge + 78)}
           style={[s.detail, { lineHeight: 18, color: here ? c.ink : c.muted }]}
         >
           {pin.row.title}
@@ -465,6 +504,9 @@ export function DocCard({
   const Icon = docIcon(row.format, doc.path)
   const others = card.more.length + card.uncounted
   const tall = useGrown(164)
+  const wide = useCard(240)
+  const large = useLarge()
+  const fit = useFit()
   return (
     <>
       <PressTile
@@ -476,8 +518,9 @@ export function DocCard({
           card.at && stamp(Date.parse(card.at))
         )}
         style={{
-          width: 240,
-          height: tall,
+          width: wide,
+          // Cards beside each other are as tall as the tallest.
+          ...(large ? { minHeight: 240, flexGrow: 1 } : { height: tall }),
           padding: drawn ? 8 : 14,
           paddingBottom: 9,
           borderRadius: radius.card,
@@ -491,6 +534,7 @@ export function DocCard({
             style={[
               s.fill,
               {
+                minHeight: 54,
                 alignItems: "center",
                 justifyContent: "center",
                 borderRadius: 9,
@@ -508,7 +552,10 @@ export function DocCard({
           </>
         )}
         <Text
-          numberOfLines={drawn ? 1 : 3}
+          numberOfLines={drawn ? (large ? 2 : 1) : 3}
+          maxFontSizeMultiplier={
+            drawn ? fit(doc.title, 16, 62) : fit(doc.title, 20, 62)
+          }
           style={[
             drawn ? s.label : [s.place, { fontSize: 18, lineHeight: 25 }],
             drawn && { paddingHorizontal: 6 },
@@ -527,6 +574,7 @@ export function DocCard({
               marginTop: drawn ? 0 : "auto",
               paddingLeft: drawn ? 6 : 0,
             },
+            large && { flexWrap: "wrap" },
           ]}
         >
           {card.actor && <Face actor={card.actor} size={18} />}
@@ -541,7 +589,7 @@ export function DocCard({
           )}
           {!!card.at && <Time at={Date.parse(card.at)} />}
           {others > 0 && (
-            <View style={{ marginLeft: "auto", paddingLeft: 4 }}>
+            <View style={!large && { marginLeft: "auto", paddingLeft: 4 }}>
               <More count={others} onPress={() => show(true)} />
             </View>
           )}

@@ -13,15 +13,20 @@ import { Busy, Failure, listStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   Action,
+  edge,
   Empty,
   FaceDivider,
+  inset,
   layout as s,
   PressRow,
   RowLink,
   SectionTitle,
   SpaceIcon,
   Time,
+  Under,
   useColors,
+  useFit,
+  useLarge,
 } from "./ui"
 import { Faces, Tracker } from "./work"
 
@@ -38,21 +43,33 @@ function SpaceRow({
   menu: () => void
 }) {
   const c = useColors()
+  const large = useLarge()
+  const fit = useFit()
   return (
     <PressRow
       accessibilityLabel={row.title}
       onPress={open}
       onLongPress={menu}
-      style={[s.item, { minHeight: 64 }]}
+      style={[s.item, { minHeight: 64 }, large && s.tall]}
     >
       <SpaceIcon row={row} />
       <View style={[s.fill, { gap: 6 }]}>
-        <Text numberOfLines={1} style={[s.label, { color: c.ink }]}>
+        <Text
+          numberOfLines={large ? 2 : 1}
+          maxFontSizeMultiplier={fit(row.title, 16, inset.face + edge)}
+          style={[s.label, { color: c.ink }]}
+        >
           {row.title}
         </Text>
         {place && <Tracker days={place.days} />}
+        {place && large && (
+          <Under>
+            <Faces actors={place.actors} />
+            <Time at={Date.parse(place.lastAt)} />
+          </Under>
+        )}
       </View>
-      {place && (
+      {place && !large && (
         <>
           <Faces actors={place.actors} />
           <View style={{ minWidth: 54, alignItems: "flex-end" }}>

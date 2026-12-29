@@ -29,6 +29,7 @@ import {
   RowLink,
   SectionTitle,
   Sheet,
+  TextField,
   SpaceIcon,
   layout as s,
   useColors,
@@ -240,9 +241,10 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
           label="Back"
           onPress={() => nav.goBack()}
         />
-        <TextInput
+        <TextField
           ref={field}
           selectionColor={c.focus}
+          maxFontSizeMultiplier={2}
           placeholder={label}
           accessibilityLabel={label}
           autoFocus

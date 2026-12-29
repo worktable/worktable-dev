@@ -54,36 +54,60 @@ if (window.top === window) {
   ${size === 1 ? "" : `document.documentElement.style.webkitTextSizeAdjust = "${Math.round(size * 100)}%";`}
   window.__worktableApp = ${JSON.stringify({ nonce, theme, prints: Platform.OS === "android" })};
   const embedded = () => document.documentElement.dataset.worktableEmbed === "1";
-  const loader = () => document.querySelector(".initial-loader");
-  // The page is there before anything in it. Until then the app's own
-  // loading view stays.
-  const empty = () => {
-    const main = document.querySelector("main");
-    return main && !main.textContent.trim() &&
-      !main.querySelector("img, canvas, iframe, video, svg, input, button");
-  };
-  const loading = () => embedded() && (loader() || empty()) &&
-    !document.querySelector("#worktable-opening-preview:not(:empty)");
   const tell = (ready) => window.ReactNativeWebView?.postMessage(JSON.stringify({
     worktable: 1, nonce: ${JSON.stringify(nonce)}, type: "page",
     embedded: embedded(), ready
   }));
+  // A Doc's text comes with the page and covers it until the page has its own.
+  const early = () => document.querySelector("#worktable-opening-preview:not(:empty)");
+  const logo = () => !early() && document.querySelector(".initial-loader");
+  // The app's own loading view stays over the page's logo, over a page with
+  // nothing in it yet and over the page's own grey bars.
+  const view = () => early() || document.querySelector("main");
+  // Behind a Doc's readable text, its editor can still be loading out of sight.
+  const bars = () => !view()?.querySelector("[data-document-preview]") &&
+    view()?.querySelector("[data-document-loading]");
+  const loading = () => logo() || bars() || (view() && !view().textContent.trim() &&
+    !view().querySelector("img, canvas, iframe, video, svg, input, button"));
   const shown = () => {
-    if (!loading()) return tell(true);
+    // This runs twice in a page. What has been shown isn't covered again.
+    if (window.__worktableShown || !embedded()) return tell(true);
     tell(false);
-    let last;
+    if (window.__worktableShown === false) return;
+    window.__worktableShown = false;
+    let last, drawing;
     const show = () => {
+      if (window.__worktableShown) return;
+      window.__worktableShown = true;
       watch.disconnect();
-      clearTimeout(last);
+      clearInterval(last);
       tell(true);
     };
     const check = () => {
-      if (!loading()) return show();
-      // Whatever it is showing by then is better than waiting on.
-      if (!loader()) last ??= setTimeout(show, 4000);
+      // Whatever it is showing by then is better than waiting on. Its own grey
+      // bars are no better than the app's, until the app would give up on it.
+      let waited = 0;
+      if (!logo()) last ??= setInterval(() => {
+        if (++waited >= (bars() ? 15 : 4)) show();
+      }, 1000);
+      if (loading() || drawing) return;
+      drawing = true;
+      // Laying the page out is what asks for its fonts. Then it has two frames
+      // to draw with them.
+      document.body.offsetHeight;
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      Promise.race([document.fonts.ready, wait(1500)]).then(() =>
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          drawing = false;
+          if (loading()) check();
+          else show();
+        }))
+      );
     };
     const watch = new MutationObserver(check);
-    watch.observe(document.body, { childList: true, subtree: true });
+    watch.observe(document.body, {
+      childList: true, subtree: true, attributeFilter: ["data-document-loading"]
+    });
     check();
   };
   if (document.body && document.readyState !== "loading") shown();

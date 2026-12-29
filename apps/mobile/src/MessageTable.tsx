@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react"
-import { ScrollView, View } from "react-native"
+import { ScrollView, useWindowDimensions, View } from "react-native"
 import Maximize from "lucide-react-native/icons/maximize-2"
 import { BlockButton } from "./CodeBlock"
 import { Sideways } from "./controls"
-import { radius, FullScreen, Top, useColors } from "./ui"
+import { radius, FullScreen, Top, useColors, useLarge } from "./ui"
 
 /**
  * A message's table: ruled rows that scroll sideways when they're wider than
@@ -14,15 +14,21 @@ export function MessageTable({
   widths,
 }: {
   rows: ReactNode[][]
-  /** Each column's longest cell, in letters. */
-  widths: number[]
+  /** Each column's longest cell and longest word, at a text size of 1. */
+  widths: { line: number; word: number }[]
 }) {
   const c = useColors()
+  const { width, fontScale } = useWindowDimensions()
+  const size = 15 * fontScale
+  const most = useLarge() ? width - 62 : 270
   const [room, measure] = useState(0)
   const [open, expand] = useState(false)
-  // A long cell wraps rather than running on past several screens.
+  // A long cell wraps rather than running on past several screens, but no word
+  // does: a column is never narrower than its longest.
   const columns = widths.map(
-    (letters, index) => Math.min(270, letters * 8 + 6) + (index ? 30 : 15)
+    ({ line, word }, index) =>
+      Math.ceil(Math.max(word * size, Math.min(most, line * size))) +
+      (index ? 30 : 15)
   )
   const total = columns.reduce((a, b) => a + b, 0)
   const wide = room > 0 && total > room + 1

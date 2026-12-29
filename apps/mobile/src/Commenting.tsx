@@ -4,8 +4,18 @@ import { randomUUID } from "expo-crypto"
 import X from "lucide-react-native/icons/x"
 import type { DraftComment } from "../../../packages/types/src/thread-compose"
 import { useKeepComment } from "./drafts"
+import { useRoom } from "./KeyboardRoom"
 import { QuoteSource } from "./RichMessage"
-import { Action, layout as s, radius, useColors, useKeyboard } from "./ui"
+import {
+  Action,
+  layout as s,
+  radius,
+  TextField,
+  useColors,
+  useGrown,
+  useKeyboard,
+  useLarge,
+} from "./ui"
 
 /** A comment being written, and what it is about. */
 export type Commenting = Pick<
@@ -33,6 +43,10 @@ export function CommentBox({
 }) {
   const [text, set] = useState(about.text ?? "")
   const c = useColors()
+  const large = useLarge()
+  const room = useRoom()
+  const grown = useGrown(140)
+  const most = large && room ? Math.max(100, room - 250) : 140
   const keep = useKeepComment(path)
   // With its words already chosen, what's left is to write.
   const field = useRef<ComponentRef<typeof TextInput>>(null)
@@ -78,7 +92,11 @@ export function CommentBox({
           ]}
         >
           <QuoteSource name={about.author} />
-          <Text numberOfLines={2} style={[s.detail, { color: c.reading }]}>
+          <Text
+            numberOfLines={2}
+            maxFontSizeMultiplier={2}
+            style={[s.detail, { color: c.reading }]}
+          >
             {about.quote}
           </Text>
         </View>
@@ -92,8 +110,8 @@ export function CommentBox({
           }}
         />
       </View>
-      <View style={s.row}>
-        <TextInput
+      <View style={large ? { alignItems: "flex-end" } : s.row}>
+        <TextField
           ref={field}
           multiline
           selectionColor={c.focus}
@@ -103,13 +121,13 @@ export function CommentBox({
           placeholderTextColor={c.muted}
           accessibilityLabel="Comment"
           style={[
-            s.fill,
+            large ? { alignSelf: "stretch" } : s.fill,
             s.body,
             {
               color: c.ink,
               paddingHorizontal: 8,
               minHeight: 44,
-              maxHeight: 140,
+              maxHeight: Math.min(grown, most),
             },
           ]}
         />

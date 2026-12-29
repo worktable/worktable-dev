@@ -1,5 +1,11 @@
 import { useState } from "react"
-import { Keyboard, Pressable, Text, TextInput, View } from "react-native"
+import {
+  Keyboard,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import ExternalLink from "lucide-react-native/icons/external-link"
 import FileText from "lucide-react-native/icons/file-text"
@@ -11,7 +17,12 @@ import {
   PressTile,
   radius,
   SendKey,
+  TextField,
+  Under,
   useColors,
+  useFit,
+  useGrown,
+  useLarge,
 } from "./ui"
 
 /** How long a chosen answer shows as chosen before the next thing comes. */
@@ -37,6 +48,8 @@ export function QuestionCard({
   compact?: boolean
 }) {
   const c = useColors()
+  const large = useLarge()
+  const fit = useFit()
   const { set, step, question, given } = questions
   const choices = question.choices ?? []
   const [chosen, choose] = useState<number>()
@@ -97,6 +110,11 @@ export function QuestionCard({
       )}
       <Text
         accessibilityRole="header"
+        maxFontSizeMultiplier={
+          compact
+            ? fit(question.question, 16, 90)
+            : fit(question.question, 26, 40)
+        }
         style={[
           compact ? s.title : s.display,
           { color: c.ink },
@@ -107,6 +125,7 @@ export function QuestionCard({
       </Text>
       {!!question.context && (
         <Text
+          maxFontSizeMultiplier={fit(question.context, 15, 56)}
           style={[s.body, { color: c.reading, marginTop: compact ? 4 : 10 }]}
         >
           {question.context}
@@ -130,6 +149,21 @@ export function QuestionCard({
           <View style={{ gap: compact ? 6 : 8, marginTop: compact ? 12 : 0 }}>
             {choices.map((choice, index) => {
               const on = (chosen ?? given?.choice) === index
+              const pick = question.recommended === index && (
+                <View
+                  style={{
+                    maxWidth: large ? "100%" : "40%",
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 11,
+                    backgroundColor: c.press,
+                  }}
+                >
+                  <Text style={[s.small, { color: c.muted }]}>
+                    {questions.asker}’s pick
+                  </Text>
+                </View>
+              )
               return (
                 <PressTile
                   key={index}
@@ -150,30 +184,23 @@ export function QuestionCard({
                   ]}
                 >
                   <View style={s.fill}>
-                    <Text style={[s.label, { color: c.ink }]}>
+                    <Text
+                      maxFontSizeMultiplier={fit(choice.label, 16, 86)}
+                      style={[s.label, { color: c.ink }]}
+                    >
                       {choice.label}
                     </Text>
                     {!!choice.note && (
-                      <Text style={[s.detail, { color: c.muted }]}>
+                      <Text
+                        maxFontSizeMultiplier={fit(choice.note, 14, 86)}
+                        style={[s.detail, { color: c.muted }]}
+                      >
                         {choice.note}
                       </Text>
                     )}
+                    {large && pick && <Under>{pick}</Under>}
                   </View>
-                  {question.recommended === index && (
-                    <View
-                      style={{
-                        maxWidth: "40%",
-                        paddingHorizontal: 8,
-                        paddingVertical: 3,
-                        borderRadius: 11,
-                        backgroundColor: c.press,
-                      }}
-                    >
-                      <Text style={[s.small, { color: c.muted }]}>
-                        {questions.asker}’s pick
-                      </Text>
-                    </View>
-                  )}
+                  {!large && pick}
                 </PressTile>
               )
             })}
@@ -263,6 +290,8 @@ export function AnswerBox({
   placeholder: string
 }) {
   const c = useColors()
+  // Never so tall that Send is out of reach.
+  const most = Math.min(useGrown(140), useWindowDimensions().height * 0.3)
   return (
     <View
       style={[
@@ -278,7 +307,7 @@ export function AnswerBox({
         },
       ]}
     >
-      <TextInput
+      <TextField
         multiline
         accessibilityLabel={placeholder}
         placeholder={placeholder}
@@ -293,7 +322,7 @@ export function AnswerBox({
           {
             color: c.ink,
             minHeight: 44,
-            maxHeight: 140,
+            maxHeight: most,
             paddingHorizontal: 15,
             paddingVertical: 9,
           },

@@ -6,7 +6,8 @@ Search and creating things are native, and so are Home and each Space's own
 pages. Docs, HTML Docs, Records, Files, Activity, Library and Settings are the
 web app's own pages, shown without their header or sidebar.
 
-It is still a trial, with its own app ID (`dev.worktable.mobile.trial`).
+It is still a trial. The Android app ID is `dev.worktable.mobile.trial`; the
+iPhone's is `dev.worktable.mobile`, which can't change once it is on TestFlight.
 Sending a message can wake a real agent, so test on a disposable Worktable.
 
 ## Run it
@@ -38,6 +39,17 @@ NODE_ENV=production ./gradlew :app:assembleRelease -PworktableTrial=true \
 
 Without `-PworktableTrial=true` the release build is unsigned. Keep signing
 keys outside the checkout.
+
+For TestFlight, raise `CURRENT_PROJECT_VERSION`, which Apple takes only once,
+and archive on a Mac whose Xcode is signed in to your team:
+
+```sh
+cd ios && pod install
+NODE_ENV=production xcodebuild -workspace Worktable.xcworkspace \
+  -scheme Worktable -configuration Release \
+  -destination "generic/platform=iOS" -archivePath build/Worktable.xcarchive \
+  -allowProvisioningUpdates DEVELOPMENT_TEAM=<team> archive
+```
 
 ## How it fits together
 

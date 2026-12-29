@@ -1482,10 +1482,18 @@ async function revealDocument(session: Session, doc: DocTarget) {
     await press(session, tree.locator(`[data-see-all="${listed}"]`).first())
     const list = session.page.locator(ui.folderList())
     await list.locator("a, button").first().waitFor()
-    await openFolders(
-      list,
-      folders.filter((folder) => folder.length > listed!.length)
-    )
+    for (const folder of folders.filter((f) => f.length > listed!.length)) {
+      await openFolders(list, [folder])
+      // On a phone a folder is a page of its own; in builds before that
+      // (0.1.65 and earlier) it unfolds there, as beside a page.
+      const page = list
+        .locator(`a[href="/spaces/${doc.spaceId}/folders/${folder}"]`)
+        .first()
+      if (!(await page.isVisible())) continue
+      await press(session, page)
+      await page.waitFor({ state: "hidden" })
+      await list.locator("a, button").first().waitFor()
+    }
   }
   const link = session.page.locator(documentLinks(doc)).first()
   await link.waitFor({ state: "visible" })

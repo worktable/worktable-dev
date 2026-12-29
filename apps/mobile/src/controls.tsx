@@ -56,15 +56,18 @@ export function useTap({
   onPress,
   onTouchStart,
 }: Pick<ComponentProps<typeof Pressable>, "onPress" | "onTouchStart">) {
-  const from = useRef(0)
+  const from = useRef<number | null>(null)
   return {
     onTouchStart: (event: GestureResponderEvent) => {
       from.current = event.nativeEvent.pageX
       onTouchStart?.(event)
     },
-    // A screen reader presses without a place, which passes.
+    // A mouse or a screen reader presses without touching first, which passes.
     onPress: (event: GestureResponderEvent) => {
-      if (Math.abs(event.nativeEvent?.pageX - from.current) > 12) return
+      const start = from.current
+      from.current = null
+      if (start !== null && Math.abs(event.nativeEvent?.pageX - start) > 12)
+        return
       onPress?.(event)
     },
   }

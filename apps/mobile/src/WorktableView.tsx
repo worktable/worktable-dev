@@ -10,6 +10,7 @@ import {
 } from "react-native"
 import { useIsFocused, useNavigation } from "@react-navigation/native"
 import { useQueryClient } from "@tanstack/react-query"
+import { folderLabel } from "../../web/src/lib/space-files"
 import { setStringAsync } from "expo-clipboard"
 import { randomUUID } from "expo-crypto"
 import { Directory, File, Paths } from "expo-file-system"
@@ -32,7 +33,7 @@ import {
   type WebAction,
   type WebMessage,
 } from "./model.ts"
-import { toSpace, useDestination, type Nav } from "./navigation"
+import { nameOf, toSpace, useDestination, type Nav } from "./navigation"
 import { useSpaces } from "./session"
 import { openSettings, returnLink, start } from "./WebFrame"
 import {
@@ -84,7 +85,7 @@ export function WarmWeb() {
 export function WorktableView({
   origin,
   path,
-  title,
+  title: called,
 }: {
   origin: string
   path: string
@@ -101,6 +102,8 @@ export function WorktableView({
   // The page's address can change while it stays open. Only Retry loads it.
   const [opened, setOpened] = useState(path)
   const address = useRef(path)
+  // What the page is called until it says so itself.
+  const [title] = useState(() => called ?? nameOf(cache, path))
   const [embedded, setEmbedded] = useState(knowsApp)
   const [shown, setShown] = useState(false)
   const [header, setHeader] =
@@ -182,7 +185,13 @@ export function WorktableView({
         setShown(message.ready)
         break
       case "header":
-        setHeader(message)
+        // The page starts before it knows its name and where it is. What the
+        // bar says already is better than half of that.
+        setHeader((last) =>
+          message.title
+            ? message
+            : { ...message, title: last?.title, subtitle: last?.subtitle }
+        )
         noteRecent(address.current, message.title, message.format)
         break
       case "overlay":
@@ -248,7 +257,16 @@ export function WorktableView({
   const inMenu = [...rest].sort((a, b) => rank(a) - rank(b))
   const at = placeOf(address.current)
   const place = at && spaces.find((row) => row.spaceId === at.space)
-  const link = !settings && !error && shown
+  const where =
+    header?.subtitle ??
+    [
+      place?.title,
+      ...(place ? at.folder.split("/").filter(Boolean).map(folderLabel) : []),
+      place && opened.includes("/records/") && "Records",
+    ]
+      .filter(Boolean)
+      .join(" / ")
+  const link = !settings && !error
   const run = (action: WebAction) => tell({ type: "action", id: action.id })
   const bar = !full && (embedded || !shown || error)
   return (
@@ -258,11 +276,9 @@ export function WorktableView({
           <Top
             title={header?.title ?? title ?? (settings ? "Settings" : "")}
             sub={
-              [header?.subtitle ?? place?.title, header?.status]
-                .filter(Boolean)
-                .join(" · ") || undefined
+              [where, header?.status].filter(Boolean).join(" · ") || undefined
             }
-            hint={place && "Opens " + (header?.subtitle ?? place.title)}
+            hint={place && "Opens " + where}
             onPress={place && (() => toSpace(nav, place, at.folder))}
             back={back}
             right={

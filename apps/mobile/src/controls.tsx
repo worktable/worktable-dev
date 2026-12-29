@@ -14,6 +14,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type GestureResponderEvent,
   type StyleProp,
@@ -26,7 +27,7 @@ import ArrowUp from "lucide-react-native/icons/arrow-up"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import SearchIcon from "lucide-react-native/icons/search"
 import X from "lucide-react-native/icons/x"
-import { layout, radius } from "./layout"
+import { layout, radius, useFit, useGrown } from "./layout"
 import { useStill } from "./motion"
 import { useColors } from "./theme"
 
@@ -161,6 +162,7 @@ export function Action({
   tone?: string
 }) {
   const c = useColors()
+  const fit = useFit()
   const color = primary
     ? c.contrast
     : (tone ?? (compact || outline ? c.ink : c.focus))
@@ -189,7 +191,12 @@ export function Action({
         <Icon color={color} size={compact ? 22 : 18} strokeWidth={1.9} />
       )}
       {!compact && (
-        <Text style={[layout.body, { color, lineHeight: 20 }]}>{label}</Text>
+        <Text
+          maxFontSizeMultiplier={fit(label, 15, Icon ? 110 : 84)}
+          style={[layout.body, { color, lineHeight: 20, flexShrink: 1 }]}
+        >
+          {label}
+        </Text>
       )}
     </Pressable>
   )
@@ -254,6 +261,7 @@ export function Chip({
   trailing?: ReactNode
 }) {
   const c = useColors()
+  const corner = useGrown(17)
   return (
     <Pressable
       accessibilityRole="button"
@@ -269,7 +277,7 @@ export function Chip({
               gap: 6,
               paddingHorizontal: 12,
               minHeight: 34,
-              borderRadius: 17,
+              borderRadius: corner,
               borderWidth: 1,
               borderColor: on ? c.focus + "40" : c.edge,
               backgroundColor: on
@@ -302,6 +310,7 @@ export function More({
   onPress: () => void
 }) {
   const c = useColors()
+  const corner = useGrown(radius.card)
   return (
     <Pressable
       accessibilityRole="button"
@@ -316,7 +325,7 @@ export function More({
           minHeight: 32,
           paddingLeft: 13,
           paddingRight: open === undefined ? 13 : 9,
-          borderRadius: radius.card,
+          borderRadius: corner,
           borderWidth: 1,
           borderColor: c.edge,
           backgroundColor: pressed ? c.press : c.panel,
@@ -335,6 +344,15 @@ export function More({
   )
 }
 
+/**
+ * Something to write in. React Native sizes the words that are in a field when
+ * they are put there, so a changed text size makes the field again.
+ */
+export function TextField(props: ComponentProps<typeof TextInput>) {
+  const { fontScale } = useWindowDimensions()
+  return <TextInput key={fontScale} {...props} />
+}
+
 /** Narrows a list to what someone types. */
 export function Find({
   label,
@@ -346,6 +364,8 @@ export function Find({
   onChange: (value: string) => void
 }) {
   const c = useColors()
+  // Its one line of text, with as much around it at any size.
+  const tall = Math.min(44, useGrown(22)) + 22
   return (
     <View
       style={[
@@ -354,7 +374,7 @@ export function Find({
           marginHorizontal: 16,
           marginTop: 14,
           marginBottom: 6,
-          height: 44,
+          height: tall,
           paddingLeft: 13,
           borderRadius: radius.control,
           borderWidth: 1,
@@ -364,8 +384,9 @@ export function Find({
       ]}
     >
       <SearchIcon size={18} color={c.muted} />
-      <TextInput
+      <TextField
         accessibilityLabel={label}
+        maxFontSizeMultiplier={2}
         placeholder={label}
         placeholderTextColor={c.muted}
         selectionColor={c.focus}
@@ -377,7 +398,7 @@ export function Find({
         style={[
           layout.label,
           layout.fill,
-          { color: c.ink, height: 42, padding: 0, lineHeight: undefined },
+          { color: c.ink, height: tall - 2, padding: 0, lineHeight: undefined },
         ]}
       />
       {!!value && (

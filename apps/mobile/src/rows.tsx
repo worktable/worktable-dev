@@ -10,7 +10,7 @@ import type { LucideIcon } from "lucide-react-native"
 import FileText from "lucide-react-native/icons/file-text"
 import { Action, PressRow } from "./controls"
 import { stamp } from "./dates"
-import { edge, inset, layout } from "./layout"
+import { edge, inset, layout, useFit, useLarge } from "./layout"
 import { font, useColors } from "./theme"
 
 /** A row for a screen reader, which would spell out faces and dots. */
@@ -26,6 +26,7 @@ export function SectionTitle({
   action?: ReactNode
 }) {
   const c = useColors()
+  const fit = useFit()
   return (
     <View
       style={[
@@ -36,6 +37,7 @@ export function SectionTitle({
     >
       <Text
         accessibilityRole="header"
+        maxFontSizeMultiplier={fit(title, 17, 2 * edge + (action ? 54 : 0))}
         style={[layout.heading, layout.fill, { color: c.ink }]}
       >
         {title}
@@ -131,44 +133,71 @@ export function RowLink({
   lines?: number
 }) {
   const c = useColors()
+  const large = useLarge()
+  const fit = useFit()
+  const beside = (leading ? inset.face : inset.icon) + edge
+  const size = count !== undefined && (
+    <Text style={[layout.small, { color: c.muted }]}>{count}</Text>
+  )
   return (
     <PressRow
       onPress={onPress}
       onLongPress={onLongPress}
       accessibilityLabel={spoken(title, count, detail, !!at && stamp(at))}
-      style={layout.item}
+      style={[layout.item, large && layout.tall]}
     >
       {leading ?? <Icon color={tone ?? c.muted} size={22} strokeWidth={1.7} />}
       <View style={layout.fill}>
         <View style={[layout.row, { gap: 8 }]}>
           <Text
             style={[layout.label, { color: c.ink, flexShrink: 1 }]}
-            numberOfLines={lines}
+            maxFontSizeMultiplier={fit(title, 16, beside)}
+            numberOfLines={large ? lines + 1 : lines}
           >
             <Match value={title} query={highlight} />
           </Text>
-          {count !== undefined && (
-            <Text style={[layout.small, { color: c.muted }]}>{count}</Text>
-          )}
+          {!large && size}
         </View>
         {!!detail && (
           <Text
             numberOfLines={lines}
+            maxFontSizeMultiplier={fit(detail, 14, beside)}
             style={[layout.detail, { color: c.muted, marginTop: 2 }]}
           >
             <Match value={detail} query={highlight} />
           </Text>
         )}
+        {large && !!(size || trailing || at) && (
+          <Under>
+            {trailing}
+            {size}
+            {!!at && !!size && (
+              <Text style={[layout.small, { color: c.muted }]}>·</Text>
+            )}
+            {!!at && <Time at={at} />}
+          </Under>
+        )}
       </View>
-      {trailing}
-      {!!at && (
-        <View style={{ minWidth: 50, alignItems: "flex-end" }}>
-          <Time at={at} />
-        </View>
+      {!large && (
+        <>
+          {trailing}
+          {!!at && (
+            <View style={{ minWidth: 50, alignItems: "flex-end" }}>
+              <Time at={at} />
+            </View>
+          )}
+        </>
       )}
     </PressRow>
   )
 }
+
+/** What stands across from a name, under it instead: text is large. */
+export const Under = ({ children }: { children: ReactNode }) => (
+  <View style={[layout.row, { gap: 8, marginTop: 4, flexWrap: "wrap" }]}>
+    {children}
+  </View>
+)
 
 /** Nothing here, or something wrong, and what to do about it if anything. */
 export function Empty({
@@ -183,10 +212,12 @@ export function Empty({
   action?: { label: string; icon?: LucideIcon; onPress: () => void }
 }) {
   const c = useColors()
+  const fit = useFit()
   return (
     <View style={[layout.center, { paddingTop: 72, gap: 0 }]}>
       <Icon size={28} strokeWidth={1.6} color={c.muted} />
       <Text
+        maxFontSizeMultiplier={fit(title, 16, 48)}
         style={[
           layout.title,
           { color: c.ink, textAlign: "center", marginTop: 14 },
@@ -196,6 +227,7 @@ export function Empty({
       </Text>
       {!!body && (
         <Text
+          maxFontSizeMultiplier={fit(body, 15, 48)}
           style={[
             layout.body,
             { color: c.muted, textAlign: "center", marginTop: 4 },

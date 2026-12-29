@@ -23,10 +23,13 @@ import {
   Divider,
   edge,
   Empty,
+  inset,
   layout as s,
   PressRow,
   radius,
   useColors,
+  useFit,
+  useLarge,
 } from "./ui"
 
 /** Long enough to see the check before the row folds away. */
@@ -59,17 +62,27 @@ export function ItemFace({ row }: { row: Waiting }) {
 /** Who and where, on one line above what it is about. */
 function From({ row, place }: { row: Waiting; place?: string }) {
   const c = useColors()
+  const large = useLarge()
   return (
-    <View style={[s.row, { gap: 6, alignItems: "baseline" }]}>
+    <View style={!large && [s.row, { gap: 6, alignItems: "baseline" }]}>
       <Text
         numberOfLines={1}
-        style={[s.detail, { color: c.ink, flexShrink: 0, maxWidth: "60%" }]}
+        style={[
+          s.detail,
+          { color: c.ink, flexShrink: 0 },
+          !large && { maxWidth: "60%" },
+        ]}
       >
         {row.who}
       </Text>
-      <Text numberOfLines={1} style={[s.detail, s.fill, { color: c.muted }]}>
-        {place}
-      </Text>
+      {!(large && !place) && (
+        <Text
+          numberOfLines={large ? 2 : 1}
+          style={[s.detail, !large && s.fill, { color: c.muted }]}
+        >
+          {place}
+        </Text>
+      )}
       {!!row.at && (
         <Text style={[s.small, { color: c.muted }]}>{stamp(row.at)}</Text>
       )}
@@ -100,6 +113,36 @@ function RequestRow({
     ? `${set.questions.length} questions`
     : set?.questions[0]!.link?.title
   const About = several ? ListChecks : FileText
+  const large = useLarge()
+  const fit = useFit()
+  // A question is answered or dismissed where it can be read whole.
+  const done = !!row.doneId && !set && (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={"Done, " + row.asks}
+      hitSlop={8}
+      onPress={() => {
+        if (leaving) return
+        leave(true)
+        void impactAsync(ImpactFeedbackStyle.Light)
+        setTimeout(() => letGo(row), folded)
+      }}
+      style={({ pressed }) => [
+        s.center,
+        {
+          width: 36,
+          height: 36,
+          padding: 0,
+          borderRadius: radius.tile,
+          borderWidth: 1,
+          borderColor: leaving ? c.primary : c.edge,
+          backgroundColor: leaving ? c.primary : pressed ? c.press : c.panel,
+        },
+      ]}
+    >
+      <Check size={17} color={leaving ? c.contrast : c.muted} />
+    </Pressable>
+  )
   return (
     <Presence open={!leaving} hold={seen}>
       {line && <Divider />}
@@ -116,13 +159,23 @@ function RequestRow({
             paddingVertical: 13,
             paddingHorizontal: card ? 14 : edge,
           },
+          // The words get the whole width, under the face.
+          large && { flexDirection: "column", alignItems: "stretch", gap: 6 },
         ]}
       >
-        <ItemFace row={row} />
-        <View style={s.fill}>
+        {large ? (
+          <View style={[s.row, { justifyContent: "space-between" }]}>
+            <ItemFace row={row} />
+            {done}
+          </View>
+        ) : (
+          <ItemFace row={row} />
+        )}
+        <View style={!large && s.fill}>
           <From row={row} place={row.place} />
           <Text
-            numberOfLines={2}
+            numberOfLines={large ? 4 : 2}
+            maxFontSizeMultiplier={fit(row.asks, 16, 2 * edge + 30)}
             style={[s.label, { color: c.ink, marginTop: 1 }]}
           >
             {row.asks}
@@ -139,38 +192,7 @@ function RequestRow({
             </View>
           )}
         </View>
-        {/* A question is answered or dismissed where it can be read whole. */}
-        {!!row.doneId && !set && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={"Done, " + row.asks}
-            hitSlop={8}
-            onPress={() => {
-              if (leaving) return
-              leave(true)
-              void impactAsync(ImpactFeedbackStyle.Light)
-              setTimeout(() => letGo(row), folded)
-            }}
-            style={({ pressed }) => [
-              s.center,
-              {
-                width: 36,
-                height: 36,
-                padding: 0,
-                borderRadius: radius.tile,
-                borderWidth: 1,
-                borderColor: leaving ? c.primary : c.edge,
-                backgroundColor: leaving
-                  ? c.primary
-                  : pressed
-                    ? c.press
-                    : c.panel,
-              },
-            ]}
-          >
-            <Check size={17} color={leaving ? c.contrast : c.muted} />
-          </Pressable>
-        )}
+        {!large && done}
       </PressRow>
     </Presence>
   )
@@ -285,6 +307,7 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
 /** What was asked, and what this person said. */
 function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
   const c = useColors()
+  const fit = useFit()
   const set = row.question
   const lines = set?.questions.map((question, index) => ({
     title: question.question,
@@ -308,7 +331,13 @@ function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
         <From row={row} place={set && row.place} />
         {lines.map(({ title, answer }, index) => (
           <View key={index} style={{ marginTop: index ? 6 : 1 }}>
-            <Text numberOfLines={2} style={[s.label, { color: c.ink }]}>
+            <Text
+              numberOfLines={2}
+              maxFontSizeMultiplier={
+                title ? fit(title, 16, inset.face + edge) : undefined
+              }
+              style={[s.label, { color: c.ink }]}
+            >
               {title}
             </Text>
             <View

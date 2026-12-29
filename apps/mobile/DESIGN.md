@@ -33,6 +33,20 @@ without one does nothing.
 
 Only the content of messages has sizes of its own, to match the web app's.
 
+Text follows the phone's text size, up to more than three times its own. Try a
+screen at the largest one. A word never breaks in the middle, and nothing leaves
+its card or the screen:
+
+- Things people read keep growing: messages, names, previews, what someone types.
+  `useFit` holds words back only where their longest one would no longer fit.
+- Labels in a fixed place stop early, with `maxFontSizeMultiplier`: tabs, badges,
+  the line under a name in a bar.
+- When `useLarge` says so, what stood beside a name goes under it. The name wins
+  over its time and count, and `Under` draws those two.
+- A field is a `TextField`, which redraws a draft when the size changes.
+- A box with a limited height grows with the text too, and keeps its button in
+  reach.
+
 ## Space on the page
 
 The margin is 16. In a row, text starts at 64 after a picture (36 wide) and at
@@ -92,7 +106,7 @@ the top of its list.
 Holding words selects them, in a message as anywhere else on the phone. What can
 be done with them floats beside them, with Comment first. Holding the rest of a
 message, such as its name, opens what can be done with the message. `SelectWords`
-does this on Android; iPhone still picks the words on a page of their own.
+does this on both phones.
 
 `SwipeTabs` are views of one thing, and they swipe. A filter isn't a tab, and
 the four places at the bottom don't swipe either. Use `Sideways`, or `Shelf` for
@@ -160,9 +174,13 @@ What Android does better than JavaScript can is in `modules/worktable-device`,
 each a small view or function: `SelectWords` for words in a message,
 `KeyboardRoom` for the box above the keyboard, `PasteArea` for pictures pasted
 into it, `TextMarks` for the fill behind names and code, `SidewaysArea` for
-swipes inside tabs. The screen works without them on iPhone, where the plain
-view takes their place.
+swipes inside tabs. Where a phone has none of its own, the plain view takes its
+place.
 
 Web pages open in `WorktableView`, which gives them the app's bar, menu and Back.
 A page says what it is called and what can be done with it, and the app draws
 that. `embedded/` in the web app is the other half.
+
+One outline stands in for a page until its words are drawn in their own font, and
+nothing is swapped after that. `WebFrame.ts` decides when. The bar starts with the
+name the app knows, and a page leaves its name out until it knows it.

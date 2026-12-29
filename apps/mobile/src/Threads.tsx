@@ -38,8 +38,10 @@ import {
   Avatar,
   Chip,
   Dot,
+  edge,
   Empty,
   FaceDivider,
+  inset,
   Option,
   PressRow,
   RowLink,
@@ -48,7 +50,10 @@ import {
   WorktableTile,
   Time,
   Top,
+  Under,
   layout as s,
+  useFit,
+  useLarge,
   useColors,
 } from "./ui"
 import { Filter, Filters } from "./Filters"
@@ -135,6 +140,14 @@ export const ThreadLink = memo(function ThreadLink({
   const { activity } = thread
   const last = useOutgoing(thread.id).at(-1)
   const { worker, trouble } = agentState(activity, thread)
+  const large = useLarge()
+  const fit = useFit()
+  const when = (
+    <>
+      {waiting && <Dot />}
+      <Time at={Date.parse(thread.updatedAt)} />
+    </>
+  )
   return (
     <PressRow
       onPress={() => open(thread)}
@@ -150,7 +163,7 @@ export const ThreadLink = memo(function ThreadLink({
       ]
         .filter(Boolean)
         .join(", ")}
-      style={[s.item, { minHeight: 68 }]}
+      style={[s.item, { minHeight: 68 }, large && s.tall]}
     >
       {shown.length > 1 ? (
         <View style={{ width: 36, height: 36 }}>
@@ -178,16 +191,19 @@ export const ThreadLink = memo(function ThreadLink({
       )}
       <View style={[s.fill, { gap: 2 }]}>
         <View style={s.row}>
-          <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
+          <Text
+            numberOfLines={large ? 2 : 1}
+            maxFontSizeMultiplier={fit(thread.title, 16, inset.face + edge)}
+            style={[s.label, s.fill, { color: c.ink }]}
+          >
             {thread.title}
           </Text>
-          {waiting && <Dot />}
-          <Time at={Date.parse(thread.updatedAt)} />
+          {!large && when}
         </View>
         <View style={[s.row, { gap: 5 }]}>
-          {location && <SpaceIcon row={location} size={14} bare />}
+          {location && !large && <SpaceIcon row={location} size={14} bare />}
           <Text
-            numberOfLines={1}
+            numberOfLines={large ? 2 : 1}
             style={[
               s.detail,
               s.fill,
@@ -219,6 +235,7 @@ export const ThreadLink = memo(function ThreadLink({
                     : preview(thread.lastMessage.excerpt)}
           </Text>
         </View>
+        {large && <Under>{when}</Under>}
       </View>
     </PressRow>
   )
@@ -285,6 +302,13 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
   const failed = job.state === "failed"
   const offline = useContext(Offline)
   const space = spaceOf(job)
+  const large = useLarge()
+  const fit = useFit()
+  const state = (
+    <Text style={[s.small, { color: failed ? c.warning : c.muted }]}>
+      {failed ? "Not Sent" : offline ? "Waiting" : "Sending…"}
+    </Text>
+  )
   return (
     <>
       <PressRow
@@ -298,7 +322,7 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
                 space,
               })
         }
-        style={[s.item, { minHeight: 68 }]}
+        style={[s.item, { minHeight: 68 }, large && s.tall]}
       >
         <Avatar
           name={job.to?.name || "?"}
@@ -307,18 +331,21 @@ function Unsent({ job, nav }: { job: Job; nav: Pick<Nav, "push"> }) {
         />
         <View style={[s.fill, { gap: 2 }]}>
           <View style={s.row}>
-            <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
+            <Text
+              numberOfLines={large ? 2 : 1}
+              maxFontSizeMultiplier={fit(summary(job), 16, inset.face + edge)}
+              style={[s.label, s.fill, { color: c.ink }]}
+            >
               {summary(job)}
             </Text>
-            <Text style={[s.small, { color: failed ? c.warning : c.muted }]}>
-              {failed ? "Not Sent" : offline ? "Waiting" : "Sending…"}
-            </Text>
+            {!large && state}
           </View>
           {!!job.to && (
             <Text numberOfLines={1} style={[s.detail, { color: c.muted }]}>
               {job.to.name}
             </Text>
           )}
+          {large && <Under>{state}</Under>}
         </View>
       </PressRow>
       {open && (

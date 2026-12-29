@@ -21,13 +21,17 @@ import {
 import { Busy, Failure, listStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
+  edge,
   Empty,
+  inset,
   layout as s,
   PressTile,
   RowLink,
   SectionTitle,
   SpaceIcon,
   useColors,
+  useFit,
+  useLarge,
 } from "./ui"
 import { visitHome } from "./visit"
 import { docRow, Latest, Onward, openDoc, PinChip, Shelf } from "./work"
@@ -53,6 +57,8 @@ function SpaceGroup({
   menu: (row: Row) => void
 }) {
   const c = useColors()
+  const large = useLarge()
+  const fit = useFit()
   const enter = () => nav.push("Space", { row: space })
   return (
     <View style={{ marginBottom: 26 }}>
@@ -62,7 +68,11 @@ function SpaceGroup({
         style={[s.row, s.inset, { gap: 12, minHeight: 44 }]}
       >
         <SpaceIcon row={space} />
-        <Text numberOfLines={1} style={[s.title, s.fill, { color: c.ink }]}>
+        <Text
+          numberOfLines={large ? 2 : 1}
+          maxFontSizeMultiplier={fit(space.title, 16, inset.face + edge)}
+          style={[s.title, s.fill, { color: c.ink }]}
+        >
           {space.title}
         </Text>
       </PressTile>
@@ -106,6 +116,8 @@ export function Home({
     places = useSpaces(),
     home = useRead<HomeFeed>(homeFeed)
   const { workspace } = useKnown()
+  const hello = greeting(workspace.person?.name)
+  const fit = useFit()
   const pull = usePull(home, places, pending)
   const list = useRef<ComponentRef<typeof ScrollView>>(null)
   useScrollTop("Home", list)
@@ -156,9 +168,10 @@ export function Home({
     >
       <Text
         accessibilityRole="header"
+        maxFontSizeMultiplier={fit(hello, 26)}
         style={[s.display, s.inset, { color: c.ink, marginTop: 22 }]}
       >
-        {greeting(workspace.person?.name)}
+        {hello}
       </Text>
       {!!pending.rows.length && (
         <>

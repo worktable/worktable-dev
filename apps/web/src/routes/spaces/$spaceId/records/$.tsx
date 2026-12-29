@@ -1,3 +1,4 @@
+import { isEmbedded } from "@/lib/embedded"
 import { createFileRoute, redirect } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import {
@@ -749,7 +750,7 @@ function RecordsPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <TooltipProvider delay={350}>
-      <RecordsPageMeta name={collection?.name ?? schema?.name ?? collectionId} collectionId={collectionId} updatedAt={schema?.updatedAt} />
+      <RecordsPageMeta name={collection?.name ?? schema?.name} collectionId={collectionId} updatedAt={schema?.updatedAt} />
       <DocumentReferenceScope spaceId={spaceId} paths={documentPaths}>
       <div className="flex min-h-0 flex-1">
         {/* Match the inspector's width transition: dropping the gutter instantly
@@ -1632,14 +1633,16 @@ function persistTableState(spaceId: string, collectionId: string, state: Persist
   }
 }
 
-function RecordsPageMeta({ name, collectionId, updatedAt }: { name: string; collectionId: string; updatedAt?: string }) {
+function RecordsPageMeta({ name, collectionId, updatedAt }: { name?: string; collectionId: string; updatedAt?: string }) {
   const setPageMeta = useSetPageMeta()
 
   useEffect(() => {
+    // The mobile app's bar has the name from the list this was opened from.
+    const waiting = isEmbedded && !name
     setPageMeta({
-      updatedAtLabel: updatedAt ? formatUpdatedAt(updatedAt) : "Live",
+      updatedAtLabel: updatedAt ? formatUpdatedAt(updatedAt) : waiting ? undefined : "Live",
       provenanceLabel: `Record collection · ${collectionId}`,
-      titleOverride: name,
+      titleOverride: name ?? (waiting ? undefined : collectionId),
     })
     return () => setPageMeta(null)
   }, [setPageMeta, name, collectionId, updatedAt])

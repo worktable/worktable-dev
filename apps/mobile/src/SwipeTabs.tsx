@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native"
 import PagerView from "react-native-pager-view"
-import { layout } from "./layout"
+import { layout, useFit } from "./layout"
 import { useStill } from "./motion"
 import { useColors } from "./theme"
 
@@ -37,6 +37,7 @@ export function SwipeTabs<Tab extends string>({
   const c = useColors()
   const still = useStill()
   const { width } = useWindowDimensions()
+  const fit = useFit()
   const index = Math.max(
     0,
     tabs.findIndex((tab) => tab.value === value)
@@ -62,6 +63,11 @@ export function SwipeTabs<Tab extends string>({
   const stops = tabs.map((_, i) => i)
   const slot = width / tabs.length
   const wide = tabs.map((_, i) => (names[i] ?? 40) + 20)
+  // The names stay on their one line, all the same size.
+  const most = tabs.reduce<number | undefined>((least, tab) => {
+    const own = fit(tab.label.replaceAll(" ", ""), 15, width - slot + 16)
+    return own && Math.min(least ?? own, own)
+  }, undefined)
   const settle = (next: number) => {
     if (next === at.current || !tabs[next]) return
     at.current = next
@@ -98,8 +104,16 @@ export function SwipeTabs<Tab extends string>({
                 )
               }}
             >
-              <Text style={[layout.body, { color: c.muted }]}>{tab.label}</Text>
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={most}
+                style={[layout.body, { color: c.muted }]}
+              >
+                {tab.label}
+              </Text>
               <Animated.Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={most}
                 accessibilityElementsHidden
                 importantForAccessibility="no"
                 style={[

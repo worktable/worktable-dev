@@ -151,6 +151,7 @@ export function Queued({
             {summary(item)}
           </Text>
           <Text
+            maxFontSizeMultiplier={1.4}
             style={[
               s.detail,
               { color: item.state === "failed" ? c.warning : c.muted },

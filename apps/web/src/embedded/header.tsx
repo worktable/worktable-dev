@@ -69,8 +69,11 @@ function useHeader(own: PageAction[]): {
   const shown = named < 0 ? -1 : crumbs.length - 1 - named
   const inHeader = narrowHeaderAction(meta)
   const page = crumbs[shown]
-  // Until the catalog loads, a document's crumb is a guess from its path.
-  const guess = page?.role === "document" && !page.node && !meta?.titleOverride
+  // Until they load, a document or a table of records is named from its path.
+  const guess =
+    !page?.node &&
+    !meta?.titleOverride &&
+    (page?.role === "document" || crumbs[shown - 1]?.role === "collection")
   return {
     header: {
       title: guess ? undefined : (page?.label ?? "Worktable"),

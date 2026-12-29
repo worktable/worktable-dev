@@ -21,6 +21,23 @@ html[data-worktable-embed]
   display: none;
 }
 
+/* The editor's text fades into the bottom of the screen, so the text before it
+   does too. */
+@media screen {
+  html[data-worktable-embed] [data-document-preview] {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      black calc(100% - 32px),
+      transparent
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      black calc(100% - 32px),
+      transparent
+    );
+  }
+}
+
 /* The frame owns the gap above the first block. */
 .worktable-document-content
   .bn-editor

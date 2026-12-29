@@ -20,11 +20,15 @@ import { refreshWork, useSession, useSpaces } from "./session"
 import {
   Action,
   docIcon,
+  edge,
   Empty,
+  inset,
   layout as s,
   PressRow,
   Sheet,
   useColors,
+  useFit,
+  useLarge,
 } from "./ui"
 
 /** Keeps every Doc in a group, so it no longer archives. */
@@ -64,6 +68,8 @@ function GroupRow({
   kept: () => void
 }) {
   const c = useColors()
+  const large = useLarge()
+  const fit = useFit()
   const keep = useKeep()
   const [busy, set] = useState(false)
   const lead = group.items[0]!.document
@@ -71,14 +77,28 @@ function GroupRow({
   return (
     <PressRow
       onPress={open}
-      style={[s.item, { paddingVertical: 4, paddingRight: 8 }]}
+      style={[
+        s.item,
+        { paddingVertical: 4, paddingRight: 8 },
+        // Keep goes under the name.
+        large && { flexWrap: "wrap" },
+      ]}
     >
       <Icon
         size={20}
         color={group.folder ? c.folder : c.muted}
         strokeWidth={1.8}
       />
-      <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
+      <Text
+        numberOfLines={large ? 2 : 1}
+        maxFontSizeMultiplier={fit(group.label, 16, inset.icon + edge)}
+        style={[
+          s.label,
+          s.fill,
+          large && { flexBasis: "70%" },
+          { color: c.ink },
+        ]}
+      >
         {group.label}
       </Text>
       {!!group.folder && (

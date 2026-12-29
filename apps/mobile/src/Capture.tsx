@@ -5,7 +5,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native"
 import { Alert } from "./alert"
@@ -19,6 +18,7 @@ import { photoUri, removeNote, saveNote, updateNote } from "./device"
 import {
   Action,
   layout as s,
+  TextField,
   Photo,
   radius,
   RowLink,
@@ -201,7 +201,7 @@ export function Capture({
             )}
           </View>
         )}
-        <TextInput
+        <TextField
           multiline
           selectionColor={c.focus}
           autoFocus={!item}

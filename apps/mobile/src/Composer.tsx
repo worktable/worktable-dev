@@ -1,4 +1,5 @@
 import { threadMentionSegments } from "../../../packages/types/src/thread-chat"
+import { useRoom } from "./KeyboardRoom"
 import { useMarks } from "./marks"
 import { PasteArea } from "./PasteArea"
 import { useEffect, useRef, useState } from "react"
@@ -10,6 +11,7 @@ import {
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native"
 import { randomUUID } from "expo-crypto"
@@ -52,11 +54,13 @@ import {
   Sheet,
   SheetField,
   useKeyboard,
+  useLarge,
   Photo,
   docIcon,
   radius,
   RowLink,
   SendKey,
+  TextField,
   layout as s,
   useColors,
 } from "./ui"
@@ -196,6 +200,9 @@ export function Composer({
   const outgoing = useOutgoing(thread?.id ?? "-")
   const people = usePeople(space)
   const { draft, loading, busy, error, store } = useDraft(path, seed)
+  const room = useRoom()
+  const large = useLarge()
+  const { fontScale } = useWindowDimensions()
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
   const [menu, show] = useState<"tools" | "docs" | "ask" | "schedule">()
   const [previewFile, viewFile] = useState<Attachment>()
@@ -272,12 +279,23 @@ export function Composer({
   // Six in all, the people here first, as on the web.
   const docs = useDocChoices(mention?.query, space).slice(0, 6 - matches.length)
   const ready = hasContent(draft) && !loading && !busy && !waiting
-  const expanded =
-    tall ||
+  const carries =
     !!draft.reply ||
     !!draft.ask ||
     !!draft.comments.length ||
     !!draft.files.length
+  const expanded = tall || carries || large
+  // The box stays above the keyboard with its buttons, some of the thread over
+  // it, and room for what goes along with the words.
+  const grown = Math.max(1, fontScale)
+  const tallest = room
+    ? Math.min(room - 60, Math.max(360, room * 0.65))
+    : Infinity
+  const free = tallest - 65
+  const most = Math.max(
+    23 * grown + 18,
+    Math.min(140 * grown, carries ? Math.max(140, free * 0.42) : free)
+  )
   const pending =
     agent &&
     read?.messages.findLast(
@@ -528,12 +546,13 @@ export function Composer({
           borderWidth: 1,
           backgroundColor: c.raised,
           padding: 3,
+          ...(room ? { maxHeight: tallest } : {}),
         }}
       >
-        {expanded && (
+        {carries && (
           <ScrollView
             keyboardShouldPersistTaps="handled"
-            style={{ maxHeight: 142 }}
+            style={{ maxHeight: 142 * grown, flexGrow: 0, flexShrink: 1 }}
           >
             {draft.ask && (
               <View style={[s.row, { paddingLeft: 12 }]}>
@@ -558,6 +577,7 @@ export function Composer({
                 <Reply size={17} color={c.focus} />
                 <Text
                   numberOfLines={1}
+                  maxFontSizeMultiplier={2}
                   style={[s.detail, s.fill, { color: c.muted }]}
                 >
                   {draft.reply.name} · {draft.reply.body}
@@ -583,11 +603,15 @@ export function Composer({
                 >
                   <Text
                     numberOfLines={1}
+                    maxFontSizeMultiplier={2}
                     style={[s.detail, { color: c.focus }]}
                   >
                     {comment.author} · {comment.quote}
                   </Text>
-                  <Text style={[s.detail, { color: c.ink }]} numberOfLines={1}>
+                  <Text
+                    style={[s.detail, { color: c.ink }]}
+                    numberOfLines={large ? 2 : 1}
+                  >
                     {comment.text}
                   </Text>
                 </Pressable>
@@ -690,7 +714,7 @@ export function Composer({
               })
             }
           >
-            <TextInput
+            <TextField
               selectionColor={c.focus}
               ref={input}
               multiline
@@ -720,7 +744,7 @@ export function Composer({
                   minHeight: 44,
                   // The hint and what is typed sit on the same line.
                   textAlignVertical: "center",
-                  maxHeight: 140,
+                  maxHeight: most,
                 },
               ]}
               onSelectionChange={({ nativeEvent }) =>

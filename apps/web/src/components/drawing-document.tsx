@@ -23,6 +23,7 @@ import {
   writeDocumentSource,
   downloadDocumentSource,
 } from "@/lib/documents-api"
+import { isEmbedded } from "@/lib/embedded"
 import { workspaceQueryOptions } from "@/lib/queries"
 import {
   drawingDraftKey,
@@ -592,7 +593,8 @@ function DrawingEditor({
   useEffect(() => {
     setPageMeta({
       document: { spaceId, path: documentPath },
-      titleOverride: title || "Drawing",
+      // The mobile app's bar has its name from the list it was opened from.
+      titleOverride: title || (isEmbedded ? undefined : "Drawing"),
       overflowActions: [
         {
           id: "drawing-image",

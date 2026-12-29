@@ -35,8 +35,8 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context"
-import { Action, PressRow } from "./controls"
-import { layout, radius } from "./layout"
+import { Action, PressRow, TextField } from "./controls"
+import { layout, radius, useFit, useLarge } from "./layout"
 import { ease, useStill } from "./motion"
 import { Notices } from "./Notice"
 import { useColors } from "./theme"
@@ -189,7 +189,7 @@ export function SheetField(props: ComponentProps<typeof TextInput>) {
   const field = useRef<Field>(null)
   useKeyboard(field, useContext(SheetShown))
   return (
-    <TextInput
+    <TextField
       ref={field}
       selectionColor={c.focus}
       placeholderTextColor={c.muted}
@@ -230,6 +230,8 @@ export function Sheet({
   const c = useColors(),
     insets = useSafeAreaInsets()
   useCloseOnLeave(close)
+  const large = useLarge()
+  const fit = useFit()
   const still = useStill()
   const [shown, setShown] = useState(false)
   // How far down it is: 0 when open, its own height when out of sight. The
@@ -367,7 +369,8 @@ export function Sheet({
                 )}
                 <View style={layout.fill}>
                   <Text
-                    numberOfLines={2}
+                    numberOfLines={large ? 3 : 2}
+                    maxFontSizeMultiplier={fit(title, 16, back ? 64 : 32)}
                     accessibilityRole="header"
                     style={[layout.title, { color: c.ink }]}
                   >
@@ -424,6 +427,30 @@ export function Choice({
 }) {
   const c = useColors(),
     color = danger ? c.warning : c.ink
+  const large = useLarge()
+  const fit = useFit()
+  const words = (
+    <>
+      <Text
+        maxFontSizeMultiplier={fit(label, 16, 68)}
+        style={[layout.label, { color, flexShrink: 1 }]}
+      >
+        {label}
+      </Text>
+      {!!detail && (
+        <Text
+          style={[
+            layout.detail,
+            { color: c.muted },
+            !large && { marginLeft: "auto" },
+          ]}
+          numberOfLines={large ? 2 : 1}
+        >
+          {detail}
+        </Text>
+      )}
+    </>
+  )
   return (
     <PressRow
       accessibilityState={{ disabled }}
@@ -432,15 +459,7 @@ export function Choice({
       style={[layout.item, { gap: 14, opacity: disabled ? 0.45 : 1 }]}
     >
       <Icon color={danger ? color : c.muted} size={22} strokeWidth={1.8} />
-      <Text style={[layout.label, { color, flexShrink: 1 }]}>{label}</Text>
-      {!!detail && (
-        <Text
-          style={[layout.detail, { color: c.muted, marginLeft: "auto" }]}
-          numberOfLines={1}
-        >
-          {detail}
-        </Text>
-      )}
+      {large ? <View style={layout.fill}>{words}</View> : words}
     </PressRow>
   )
 }
@@ -461,6 +480,7 @@ export function Option({
   onPress: () => void
 }) {
   const c = useColors()
+  const fit = useFit()
   return (
     <PressRow
       accessibilityState={{ selected: on }}
@@ -469,7 +489,12 @@ export function Option({
     >
       {leading}
       <View style={layout.fill}>
-        <Text style={[layout.label, { color: c.ink }]}>{label}</Text>
+        <Text
+          maxFontSizeMultiplier={fit(label, 16, leading ? 116 : 66)}
+          style={[layout.label, { color: c.ink }]}
+        >
+          {label}
+        </Text>
         {!!detail && (
           <Text numberOfLines={2} style={[layout.detail, { color: c.muted }]}>
             {detail}

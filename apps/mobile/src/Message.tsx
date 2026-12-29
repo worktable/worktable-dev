@@ -22,7 +22,7 @@ import { FadeIn, Presence, TypingDots } from "./motion"
 import { font } from "./theme"
 import { FileChip, Picture, quoted, RichMessage } from "./RichMessage"
 import type { Job } from "./sending"
-import { radius, Avatar, layout as s, useColors } from "./ui"
+import { radius, Avatar, layout as s, useColors, useLarge } from "./ui"
 
 export type Look = { platform?: string; icon?: string | null }
 /** What a row can ask of its thread. One object that never changes. */
@@ -272,12 +272,36 @@ export const MessageRow = memo(function MessageRow({
   actions: MessageActions
 }) {
   const c = useColors()
+  const large = useLarge()
   const menu = () => {
     if (!commenting) actions.menu(m)
   }
   // A header has the time already. Elsewhere it's a tap away.
   const headed = !mine && !grouped
   const [timed, showTime] = useState(false)
+  const face = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={who + ", message options"}
+      onPress={menu}
+      hitSlop={6}
+    >
+      <Avatar size={28} name={who} id={m.authorMemberId} {...look} />
+    </Pressable>
+  )
+  const name = (
+    <Text
+      numberOfLines={1}
+      style={[s.body, { lineHeight: 28, color: c.ink, flexShrink: 1 }]}
+    >
+      {who}
+    </Text>
+  )
+  const time = (
+    <Text style={[small, { color: c.muted + "bf" }]}>
+      {timeOf(m.createdAt)}
+    </Text>
+  )
   const emoji = [...new Set(m.reactions?.map((r) => r.emoji))]
   return (
     <Presence open enter={arrives}>
@@ -300,23 +324,16 @@ export const MessageRow = memo(function MessageRow({
             },
           ]}
         >
-          {!mine &&
-            (grouped ? (
-              <View style={{ width: 28 }} />
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={who + ", message options"}
-                onPress={menu}
-                hitSlop={6}
-              >
-                <Avatar size={28} name={who} id={m.authorMemberId} {...look} />
-              </Pressable>
-            ))}
+          {/* Large words need the width that the face would stand beside. */}
+          {!mine && !large && (grouped ? <View style={{ width: 28 }} /> : face)}
           <View
             style={
               mine
-                ? { maxWidth: "85%", flexShrink: 1, alignItems: "flex-end" }
+                ? {
+                    maxWidth: large ? "100%" : "85%",
+                    flexShrink: 1,
+                    alignItems: "flex-end",
+                  }
                 : {
                     flex: 1,
                     minHeight: 28,
@@ -325,27 +342,26 @@ export const MessageRow = memo(function MessageRow({
                   }
             }
           >
-            {!mine && !grouped && (
-              <View
-                style={[
-                  s.row,
-                  { gap: 8, alignItems: "baseline", marginBottom: 1 },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
+            {headed &&
+              (large ? (
+                <View style={[s.row, { marginBottom: 4 }]}>
+                  {face}
+                  <View style={s.fill}>
+                    {name}
+                    {time}
+                  </View>
+                </View>
+              ) : (
+                <View
                   style={[
-                    s.body,
-                    { lineHeight: 28, color: c.ink, flexShrink: 1 },
+                    s.row,
+                    { gap: 8, alignItems: "baseline", marginBottom: 1 },
                   ]}
                 >
-                  {who}
-                </Text>
-                <Text style={[small, { color: c.muted + "bf" }]}>
-                  {timeOf(m.createdAt)}
-                </Text>
-              </View>
-            )}
+                  {name}
+                  {time}
+                </View>
+              ))}
             <Content mine={mine}>
               {m.inReplyTo && !follows && (
                 <Quoted
@@ -475,6 +491,7 @@ export const OutgoingRow = memo(function OutgoingRow({
   actions: MessageActions
 }) {
   const c = useColors()
+  const large = useLarge()
   // A send that takes a moment needs no comment, nor one that waits for Undo.
   const due = (job.until ?? job.at) + 2500
   const [slow, setSlow] = useState(() => Date.now() > due)
@@ -497,7 +514,7 @@ export const OutgoingRow = memo(function OutgoingRow({
         style={{
           alignSelf: "flex-end",
           alignItems: "flex-end",
-          maxWidth: "85%",
+          maxWidth: large ? "100%" : "85%",
           paddingTop: gap(grouped, first && !day),
         }}
       >

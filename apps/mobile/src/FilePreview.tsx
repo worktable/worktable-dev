@@ -42,6 +42,7 @@ import {
 import { notice } from "./Notice"
 import { Failure } from "./states"
 import { SpaceChoices } from "./SpaceChoices"
+import { lengthOf, wordOf } from "./letters"
 import { refreshWork, useSession, useSpaces } from "./session"
 import { device, request } from "./device"
 import { font } from "./theme"
@@ -81,9 +82,10 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
     // Limit mounted native cells even for a file of only separators.
     const columns = Math.min(20, count),
       visible = data.slice(0, Math.floor(480 / Math.max(1, columns)))
-    const widths = Array.from({ length: columns }, (_, i) =>
-      Math.min(21, Math.max(5, ...visible.map((r) => r[i]?.length || 0)))
-    )
+    const widths = Array.from({ length: columns }, (_, i) => ({
+      line: Math.max(3, ...visible.map((r) => lengthOf(r[i] ?? ""))),
+      word: Math.max(1, ...visible.map((r) => wordOf(r[i] ?? ""))),
+    }))
     return (
       <ScrollView
         style={s.fill}

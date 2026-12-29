@@ -550,6 +550,13 @@ final class SelectWords: ExpoView, UIGestureRecognizerDelegate, UIEditMenuIntera
     frames += 1
     // A message can change while some of it is selected.
     if frames % 12 == 0, blocks.contains(where: { !$0.view.isDescendant(of: self) || !$0.same() }) { return clear() }
+    // A sheet opened over the words is over their bar too. It comes back after.
+    if window?.rootViewController?.presentedViewController != nil {
+      if bar != nil { hideMenu() }
+      owed = true
+      stirred = CACurrentMediaTime()
+      return
+    }
     creep()
     show()
     let now = [start.flatMap { edge($0, ends: false) } ?? .null, finish.flatMap { edge($0, ends: true) } ?? .null,

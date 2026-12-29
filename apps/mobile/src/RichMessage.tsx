@@ -1,5 +1,12 @@
 import { memo, useMemo, useState, type ReactNode } from "react"
-import { Image, Pressable, Text, View, type TextStyle } from "react-native"
+import {
+  Image,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+  type TextStyle,
+} from "react-native"
 import { Alert } from "./alert"
 import MarkdownIt from "markdown-it"
 import type Token from "markdown-it/lib/token.mjs"
@@ -8,6 +15,7 @@ import FileText from "lucide-react-native/icons/file-text"
 import Check from "lucide-react-native/icons/check"
 import { Diagram } from "./Diagram"
 import { CodeBlock } from "./CodeBlock"
+import { lengthOf, wordOf } from "./letters"
 import { useMarks } from "./marks"
 import { MessageTable } from "./MessageTable"
 import { FilePreview } from "./FilePreview"
@@ -18,7 +26,15 @@ import {
   threadFileFromHref,
   type ThreadFile,
 } from "../../../packages/types/src/thread-files"
-import { radius, isPhoto, Photo, layout as s, useColors } from "./ui"
+import {
+  radius,
+  isPhoto,
+  Photo,
+  layout as s,
+  useColors,
+  useFit,
+  useLarge,
+} from "./ui"
 import { font } from "./theme"
 import { useQuery } from "@tanstack/react-query"
 import { useSession } from "./session"
@@ -66,6 +82,7 @@ export function QuoteSource({ name }: { name: string }) {
       <CornerUpLeft size={14} color={c.focus} />
       <Text
         numberOfLines={1}
+        maxFontSizeMultiplier={2}
         style={[quoted, { flexShrink: 1, color: c.focus }]}
       >
         {name}
@@ -151,6 +168,7 @@ const weight = (size: number) =>
       : (size / 1048576).toFixed(1) + " MB"
 export function FileChip({ name, size }: { name: string; size?: number }) {
   const c = useColors()
+  const fit = useFit()
   return (
     <View
       style={[
@@ -170,6 +188,7 @@ export function FileChip({ name, size }: { name: string; size?: number }) {
       <View style={{ flexShrink: 1 }}>
         <Text
           numberOfLines={2}
+          maxFontSizeMultiplier={fit(name, 14, beside + 80)}
           style={[quoted, { fontFamily: font.medium, color: c.ink }]}
         >
           {name}
@@ -262,8 +281,12 @@ function WebPicture({
     </>
   )
 }
+/** What a bubble and the page's margins take from the width of its words. */
+const beside = 62
 /** How the text of one kind of block looks. */
 type Face = {
+  /** How far it grows with the phone's text size, so that no word breaks. */
+  most?: number
   size: number
   leading: number
   color: string
@@ -312,17 +335,70 @@ function parse(body: string) {
   })
   return tokens
 }
+/** How far in a list's words are, and at most, where text is large. */
+const listed = 30
+const words = (node: Token) =>
+  node.content || (/break$/.test(node.type) ? " " : "")
+/** The most a message's text grows: all of it as far as its longest word. */
+function growth(tokens: Token[], fit: ReturnType<typeof useFit>) {
+  let least: number | undefined
+  let inside = 0
+  let apart = 0
+  for (const t of tokens) {
+    const way = t.nesting
+    if (/^(bullet_list|ordered_list|blockquote)_/.test(t.type)) inside += way
+    // These are sized by themselves.
+    if (/^(heading|table)_/.test(t.type)) apart += way
+    if (t.type !== "inline" || apart) continue
+    const own = fit(
+      (t.children ?? []).map(words).join(""),
+      15,
+      beside + inside * listed
+    )
+    if (own) least = Math.min(least ?? own, own)
+  }
+  return least
+}
+/** How wide a table's cell and its longest word are, at a text size of 1. */
+function spread(nodes: Token[]) {
+  let line = 0,
+    word = 0,
+    strong = 1,
+    icon = 0
+  for (const node of nodes) {
+    if (node.type === "strong_open") strong = 1.06
+    else if (node.type === "strong_close") strong = 1
+    else if (node.type === "link_open")
+      icon = threadDocFromHref(node.attrGet("href") || "") ? 1.7 : 0
+    else if (node.type === "link_close") icon = 0
+    // What a mark and a Doc's icon add stays on the line of the word beside it.
+    const more = node.type === "code_inline" ? 0.4 : node.content ? icon : 0
+    line += lengthOf(words(node)) * strong + more
+    word = Math.max(word, wordOf(words(node)) * strong + more)
+  }
+  return { line, word }
+}
 const bullet = { width: 22.5, alignItems: "flex-end" } as const
 
-function Bullet({ depth }: { depth: number }) {
+function Bullet({ depth, grown }: { depth: number; grown: number }) {
   const c = useColors()
+  const size = 5 * grown
   return (
-    <View style={[bullet, { paddingRight: 8, paddingTop: 10 }]}>
+    <View
+      style={[
+        bullet,
+        {
+          minWidth: 10 + size,
+          paddingRight: 8,
+          paddingTop: 10 * grown,
+        },
+      ]}
+    >
       <View
         style={{
-          width: 5,
-          height: 5,
-          borderRadius: depth > 1 ? 0 : 2.5,
+          width: size,
+          height: size,
+          borderRadius: depth > 1 ? 0 : size / 2,
           borderWidth: depth === 1 ? 1 : 0,
           borderColor: c.muted,
           backgroundColor: depth === 1 ? undefined : c.muted,
@@ -331,19 +407,19 @@ function Bullet({ depth }: { depth: number }) {
     </View>
   )
 }
-function Checkbox({ done }: { done: boolean }) {
+function Checkbox({ done, grown }: { done: boolean; grown: number }) {
   const c = useColors()
   return (
     <View
       accessibilityRole="checkbox"
       accessibilityState={{ checked: done, disabled: true }}
       style={{
-        width: 12,
-        height: 12,
-        marginTop: 6,
-        marginLeft: 13,
+        width: 12 * grown,
+        height: 12 * grown,
+        marginTop: 6 * grown,
+        marginLeft: 13 / grown,
         marginRight: 9,
-        borderRadius: 3,
+        borderRadius: 3 * grown,
         borderWidth: 1,
         alignItems: "center",
         justifyContent: "center",
@@ -351,7 +427,7 @@ function Checkbox({ done }: { done: boolean }) {
         backgroundColor: done ? c.primary : undefined,
       }}
     >
-      {done && <Check size={10} color="#ffffff" strokeWidth={3.5} />}
+      {done && <Check size={10 * grown} color="#ffffff" strokeWidth={3.5} />}
     </View>
   )
 }
@@ -373,6 +449,11 @@ export const RichMessage = memo(function RichMessage({
     { origin } = useSession()
   const [opened, open] = useState<ThreadFile>()
   const tokens = useMemo(() => parse(body), [body])
+  const fit = useFit()
+  const large = useLarge()
+  const { fontScale } = useWindowDimensions()
+  const most = large ? growth(tokens, fit) : undefined
+  const grown = Math.max(1, Math.min(fontScale, most ?? fontScale))
   function link(href: string, title?: string) {
     const file = threadFileFromHref(href)
     if (file) return open(file)
@@ -398,6 +479,7 @@ export const RichMessage = memo(function RichMessage({
   }
 
   const plain: Face = {
+    most,
     size: reading.fontSize,
     leading: reading.lineHeight,
     color: c.reading,
@@ -411,7 +493,12 @@ export const RichMessage = memo(function RichMessage({
     color: c.muted,
     italic: true,
   }
-  const cellFace: Face = { ...plain, leading: 22.5, names: false }
+  const cellFace: Face = {
+    ...plain,
+    most: undefined,
+    leading: 22.5,
+    names: false,
+  }
   const headings: Face[] = [
     { size: 26.25, leading: 34, color: c.ink, heavy: true },
     { size: 18.75, leading: 26.25, color: c.ink, heavy: true },
@@ -519,7 +606,7 @@ export const RichMessage = memo(function RichMessage({
             )
           } else if (target && threadDocFromHref(target)) {
             marked = true
-            const icon = marks.icon(face.size, face.leading)
+            const icon = marks.icon(face.size, face.leading, face.most)
             say(
               "\u202f" + content + "\u202f",
               {
@@ -568,6 +655,7 @@ export const RichMessage = memo(function RichMessage({
       <Text
         key={key}
         nativeID="words"
+        maxFontSizeMultiplier={face.most}
         // Being held for its menu doesn't make a paragraph a link.
         accessibilityRole="text"
         // iOS would fill it with gray under every finger.
@@ -589,7 +677,7 @@ export const RichMessage = memo(function RichMessage({
       </Text>
     )
     return marked ? (
-      <View key={key}>{marks.around(body, content)}</View>
+      <View key={key}>{marks.around(body, content, face.most)}</View>
     ) : (
       content
     )
@@ -686,6 +774,7 @@ export const RichMessage = memo(function RichMessage({
           <FileText size={14} color={c.focus} />
           <Text
             numberOfLines={2}
+            maxFontSizeMultiplier={most}
             style={[
               reading,
               { fontFamily: font.medium, color: c.focus, flexShrink: 1 },
@@ -710,7 +799,14 @@ export const RichMessage = memo(function RichMessage({
       switch (t.type) {
         case "heading_open": {
           const level = Number(t.tag.slice(1)) - 1
-          const heading = headings[level]!
+          const heading = {
+            ...headings[level]!,
+            most: fit(
+              (tokens[at + 1]!.children ?? []).map(words).join(""),
+              headings[level]!.size * 1.06,
+              beside
+            ),
+          }
           add(
             line(tokens[at + 1]!, key, heading),
             tokens[at - 1]?.type === "heading_close" ? 15 : gaps[level]
@@ -781,18 +877,22 @@ export const RichMessage = memo(function RichMessage({
           break
         case "table_open": {
           const rows: Token[][] = []
-          const widths: number[] = []
+          const widths: ReturnType<typeof spread>[] = []
           while (++at < tokens.length && tokens[at]!.type !== "table_close") {
             const cell = tokens[at]!
             if (cell.type === "tr_open") rows.push([])
             if (cell.type !== "inline" || !rows.length) continue
             const row = rows.at(-1)!,
               column = row.length
-            const letters = (cell.children ?? []).reduce(
-              (sum, node) => sum + node.content.length,
-              0
-            )
-            widths[column] = Math.max(widths[column] ?? 1, letters)
+            const { line, word } = spread(cell.children ?? [])
+            const { line: longest, word: least } = widths[column] ?? {
+              line: 1,
+              word: 1,
+            }
+            widths[column] = {
+              line: Math.max(longest, line),
+              word: Math.max(least, word),
+            }
             row.push(cell)
           }
           add(
@@ -875,13 +975,21 @@ export const RichMessage = memo(function RichMessage({
           style={{ flexDirection: "row", marginTop: items.length ? 7.5 : 0 }}
         >
           {task ? (
-            <Checkbox done={task.done} />
+            <Checkbox done={task.done} grown={grown} />
           ) : t.type === "bullet_list_open" ? (
-            <Bullet depth={depth} />
+            <Bullet depth={depth} grown={grown} />
           ) : (
-            <View style={[bullet, { paddingRight: 3 }]}>
+            <View
+              style={[
+                bullet,
+                { paddingRight: 3 },
+                // Nothing beside the message to reach over into.
+                large && { width: undefined },
+              ]}
+            >
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={most}
                 style={[
                   reading,
                   {
@@ -936,6 +1044,7 @@ export const RichMessage = memo(function RichMessage({
       >
         {chosen && <Check size={16} color={c.focus} strokeWidth={2.4} />}
         <Text
+          maxFontSizeMultiplier={fit(choice, 16, beside + 55)}
           style={[
             s.label,
             { flexShrink: 1, color: chosen || answer ? c.focus : c.muted },

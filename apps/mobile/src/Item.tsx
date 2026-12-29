@@ -28,7 +28,15 @@ import {
   useSession,
 } from "./session"
 import { Busy, Failure } from "./states"
-import { Action, Empty, layout as s, Top, useColors } from "./ui"
+import {
+  Action,
+  Empty,
+  layout as s,
+  Top,
+  useColors,
+  useFit,
+  useLarge,
+} from "./ui"
 
 type Nav = Screen<"Item">["navigation"]
 
@@ -233,6 +241,15 @@ function Opened({
       true
     )
   }
+  const large = useLarge()
+  const fit = useFit()
+  const away = row.here && (
+    <Action
+      label={questions ? "Dismiss" : "Done"}
+      tone={c.muted}
+      onPress={() => letGo(row, undone)}
+    />
+  )
   const hint = questions?.text.trim() && noteHint(questions.question)
   return (
     <View style={s.fill}>
@@ -263,13 +280,7 @@ function Opened({
               </Text>
             )}
           </Pressable>
-          {row.here && (
-            <Action
-              label={questions ? "Dismiss" : "Done"}
-              tone={c.muted}
-              onPress={() => letGo(row, undone)}
-            />
-          )}
+          {!large && away}
         </View>
         {questions ? (
           <FadeIn grow key={questions.step}>
@@ -283,11 +294,19 @@ function Opened({
           <Words row={row} follow={follow} visit={visit} />
         ) : (
           <>
-            <Text style={[s.display, { color: c.ink, marginBottom: 20 }]}>
+            <Text
+              maxFontSizeMultiplier={fit(row.asks, 26, 40)}
+              style={[s.display, { color: c.ink, marginBottom: 20 }]}
+            >
               {row.asks}
             </Text>
             <Action outline label={row.opens} onPress={visit} />
           </>
+        )}
+        {large && (
+          <View style={{ alignItems: "flex-start", marginTop: 12 }}>
+            {away}
+          </View>
         )}
       </ScrollView>
       {row.here && (

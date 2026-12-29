@@ -16,6 +16,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type GestureResponderEvent,
 } from "react-native"
 import { Alert } from "./alert"
 import { File } from "expo-file-system"
@@ -32,9 +33,11 @@ import {
   FullScreen,
   isPhoto,
   Photo,
+  PhotoView,
   Top,
   layout as s,
   useColors,
+  useTap,
 } from "./ui"
 import { notice } from "./Notice"
 import { Failure } from "./states"
@@ -136,6 +139,7 @@ function PdfPage({
 }) {
   const c = useColors()
   const [page, set] = useState<string>()
+  const tap = useTap({ onPress: () => page && open(page) })
   useEffect(() => {
     let current = true
     // Sharp enough to read when it is opened and zoomed.
@@ -153,7 +157,7 @@ function PdfPage({
       accessibilityRole="imagebutton"
       accessibilityLabel={`Page ${index + 1}`}
       disabled={!page}
-      onPress={() => page && open(page)}
+      {...tap}
       style={{
         width,
         height: width / shape,
@@ -240,7 +244,7 @@ function SaveToSpace({ path, done }: { path: string; done: () => void }) {
   }
   if (saving || spaces.isPending) return <ActivityIndicator />
   if (spaces.isError)
-    return <Action label="Try Again" onPress={spaces.refetch} />
+    return <Action label="Try Again" onPress={() => void spaces.refetch()} />
   return (
     <ScrollView>
       {spaces.rows.some((row) => !row.readOnly) ? (
@@ -283,17 +287,23 @@ export function FilePreview({
   close: () => void
 }) {
   const [choose, setChoose] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const c = useColors()
-  async function share() {
+  async function share(from: GestureResponderEvent) {
+    const { pageX: x, pageY: y } = from.nativeEvent
+    setSharing(true)
     try {
-      if (uri) await shareAsync(uri)
+      // An iPad points at what was pressed.
+      if (uri) await shareAsync(uri, { anchor: { x, y, width: 1, height: 1 } })
     } catch {
       Alert.alert("Couldn’t share this file")
+    } finally {
+      setSharing(false)
     }
   }
-  async function open() {
+  async function open(from: GestureResponderEvent) {
     if (!uri) return
-    if (Platform.OS !== "android") return share()
+    if (Platform.OS !== "android") return share(from)
     try {
       await device.openFile(uri)
     } catch {
@@ -326,43 +336,56 @@ export function FilePreview({
           icon={Share}
           tone={tone}
           label="Share"
-          onPress={() => void share()}
+          onPress={(event) => void share(event)}
         />
       )}
     </View>
   )
-  if (choose && path)
-    return (
-      <FullScreen close={() => setChoose(false)}>
-        <Top title="Save to Space" sub={name} back={() => setChoose(false)} />
-        <SaveToSpace path={path} done={() => setChoose(false)} />
-      </FullScreen>
-    )
-  if (uri && isPhoto(name))
-    return <Photo uri={uri} close={close} actions={actions("#fff")} />
   const other = (
     <View style={s.center}>
       <FileText size={28} strokeWidth={1.6} color={c.muted} />
       <Text style={[s.title, { color: c.ink }]}>{name}</Text>
-      {uri && <Action primary label="Open" onPress={() => void open()} />}
+      {uri && (
+        <Action primary label="Open" onPress={(event) => void open(event)} />
+      )}
     </View>
   )
+  const page = () =>
+    loading ? (
+      <ActivityIndicator style={s.fill} />
+    ) : retry ? (
+      <Failure title="Couldn’t open this file" retry={retry} />
+    ) : uri &&
+      /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
+        name
+      ) ? (
+      <TextFile name={name} uri={uri} />
+    ) : uri && /\.pdf$/i.test(name) ? (
+      <PdfFile uri={uri} fallback={other} />
+    ) : (
+      other
+    )
+  const back = () => setChoose(false)
+  const saving = choose && path
+  const photo = isPhoto(name) && !retry && !saving
+  // One screen throughout. An iPhone can't close one and open the next at once.
   return (
-    <FullScreen close={close}>
-      <Top title={name} back={close} right={actions()} />
-      {loading ? (
-        <ActivityIndicator style={s.fill} />
-      ) : retry ? (
-        <Failure title="Couldn’t open this file" retry={retry} />
-      ) : uri &&
-        /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
-          name
-        ) ? (
-        <TextFile name={name} uri={uri} />
-      ) : uri && /\.pdf$/i.test(name) ? (
-        <PdfFile uri={uri} fallback={other} />
+    <FullScreen dark={photo} close={saving ? back : close}>
+      {saving ? (
+        <>
+          <Top title="Save to Space" sub={name} back={back} />
+          <SaveToSpace path={path} done={back} />
+        </>
+      ) : photo ? (
+        <PhotoView uri={uri} close={close} actions={actions("#fff")} />
       ) : (
-        other
+        <>
+          <Top title={name} back={close} right={actions()} />
+          {/* On an iPad, the tap that puts Share away also lands here. */}
+          <View style={s.fill} pointerEvents={sharing ? "none" : "auto"}>
+            {page()}
+          </View>
+        </>
       )}
     </FullScreen>
   )

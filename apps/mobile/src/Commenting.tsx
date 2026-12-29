@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react"
-import { BackHandler, ScrollView, Text, TextInput, View } from "react-native"
+import {
+  BackHandler,
+  Platform,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native"
 import { randomUUID } from "expo-crypto"
 import X from "lucide-react-native/icons/x"
 import type { DraftComment } from "../../../packages/types/src/thread-compose"
@@ -144,13 +151,27 @@ export function SelectText({
     <FullScreen close={close}>
       <Top title="Select Text" back={close} />
       <ScrollView contentContainerStyle={{ padding: 18 }}>
-        <Text
-          selectable
-          selectionColor={c.focus + "55"}
-          style={[s.label, { lineHeight: 25, color: c.reading }]}
-        >
-          {text}
-        </Text>
+        {Platform.OS === "ios" ? (
+          // An iPhone copies all of a Text or none. A field gives part of it.
+          <TextInput
+            multiline
+            editable={false}
+            value={text}
+            selectionColor={c.focus}
+            style={[
+              s.label,
+              { lineHeight: 25, color: c.reading, padding: 0, paddingTop: 0 },
+            ]}
+          />
+        ) : (
+          <Text
+            selectable
+            selectionColor={c.focus + "55"}
+            style={[s.label, { lineHeight: 25, color: c.reading }]}
+          >
+            {text}
+          </Text>
+        )}
       </ScrollView>
     </FullScreen>
   )

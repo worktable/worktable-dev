@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
 import {
+  ActivityIndicator,
   Image,
   Platform,
   ScrollView,
@@ -60,6 +61,8 @@ function ZoomPhoto({ uri }: { uri: string }) {
       accessibilityRole="image"
       accessibilityLabel="Photo"
       onStartShouldSetResponder={() => true}
+      // Moved around, it keeps the touch from the screens around it.
+      onResponderTerminationRequest={() => false}
       onResponderGrant={start}
       onResponderStart={start}
       onResponderMove={drag}
@@ -90,18 +93,19 @@ function ZoomPhoto({ uri }: { uri: string }) {
   )
 }
 export const isPhoto = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
-export function Photo({
+/** What a dark `FullScreen` holds. Without a `uri` the picture is on its way. */
+export function PhotoView({
   uri,
   close,
   actions,
 }: {
-  uri: string
+  uri?: string
   close: () => void
   /** What can be done with it, in white. */
   actions?: ReactNode
 }) {
   return (
-    <FullScreen dark close={close}>
+    <>
       <View style={[layout.bar, { justifyContent: "flex-end" }]}>
         {actions}
         <Action
@@ -112,7 +116,9 @@ export function Photo({
           onPress={close}
         />
       </View>
-      {Platform.OS === "android" ? (
+      {!uri ? (
+        <ActivityIndicator style={layout.fill} color="#fff" />
+      ) : Platform.OS === "android" ? (
         <ZoomPhoto uri={uri} />
       ) : (
         <ScrollView
@@ -120,10 +126,22 @@ export function Photo({
           maximumZoomScale={5}
           minimumZoomScale={1}
           centerContent
+          alwaysBounceVertical
+          // Pulled down, unless that moves around a larger picture.
+          onScrollEndDrag={({ nativeEvent: { contentOffset, zoomScale } }) => {
+            if (contentOffset.y < -70 && (zoomScale ?? 1) <= 1.01) close()
+          }}
         >
           <Image source={{ uri }} resizeMode="contain" style={{ flex: 1 }} />
         </ScrollView>
       )}
+    </>
+  )
+}
+export function Photo({ uri, close }: { uri: string; close: () => void }) {
+  return (
+    <FullScreen dark close={close}>
+      <PhotoView uri={uri} close={close} />
     </FullScreen>
   )
 }

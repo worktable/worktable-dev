@@ -29,6 +29,12 @@ class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
 class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
   // Extension point for config-plugins
 
+  // React Native paints this white or black, which showed as the launch screen faded.
+  override func customize(_ rootView: UIView) {
+    super.customize(rootView)
+    rootView.backgroundColor = UIColor(named: "Canvas")
+  }
+
   override func sourceURL(for bridge: RCTBridge) -> URL? {
     // needed to return the correct URL for expo-dev-client.
     bridge.bundleURL ?? bundleURL()

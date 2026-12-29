@@ -151,7 +151,13 @@ function ResponsiveDialogContent({
           keyboardFriendly ? { ...aboveKeyboard(), ...props.style } : props.style
         }
       >
-        <div className={cn("flex min-h-0 flex-1 flex-col px-5 pt-7 pb-0", mobileBodyClassName)}>
+        {/* A phone on its side has no height to spare, so there it all scrolls. */}
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col px-5 pt-7 pb-0 [@media(max-height:480px)_and_(min-width:600px)]:overflow-y-auto",
+            mobileBodyClassName
+          )}
+        >
           {children}
         </div>
       </DrawerContent>
@@ -261,13 +267,40 @@ function ResponsiveDialogDescription({
 
 function ResponsiveDialogBody({
   className,
+  ref: given,
   ...props
 }: React.ComponentProps<"div">) {
+  const { isMobile, keyboardFriendly } = useResponsiveDialog()
+  const own = React.useRef<HTMLDivElement>(null)
+  const ref = React.useCallback(
+    (body: HTMLDivElement | null) => {
+      own.current = body
+      if (typeof given === "function") given(body)
+      else if (given) given.current = body
+    },
+    [given]
+  )
+
+  // The keyboard makes this shorter after the field was scrolled to.
+  React.useEffect(() => {
+    const body = own.current
+    if (!body || !keyboardFriendly) return
+    const observer = new ResizeObserver(() => {
+      if (body.contains(document.activeElement))
+        document.activeElement?.scrollIntoView({ block: "nearest" })
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [keyboardFriendly])
+
   return (
     <div
+      ref={ref}
       data-slot="responsive-dialog-body"
       className={cn(
         "-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-1 py-4 [scrollbar-gutter:stable]",
+        isMobile &&
+          "[@media(max-height:480px)_and_(min-width:600px)]:flex-none",
         className
       )}
       {...props}

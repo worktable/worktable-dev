@@ -26,7 +26,7 @@ import {
 } from "react-native-safe-area-context"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
-import { Clock, Notices } from "./Notice"
+import { Clock, Foot, Notices } from "./Notice"
 import { Safe } from "./states"
 import {
   device,
@@ -316,7 +316,6 @@ function Phone() {
               selectionColor={c.focus}
               defaultValue={login ? "" : address}
               placeholderTextColor={c.muted}
-              editable={!busy}
               onChangeText={(v) => {
                 setProblem("")
                 if (login) setPassword(v)
@@ -339,6 +338,7 @@ function Phone() {
               inputMode={login ? "text" : "url"}
               placeholder={login ? "Password" : "work.example.org"}
               returnKeyType="go"
+              submitBehavior="submit"
               onSubmitEditing={() => {
                 if (!busy && (!login || password))
                   void connect(login || address, password)
@@ -418,6 +418,10 @@ function Phone() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: c.paper },
+            // An iPhone asks the screen for its clock's color, not <StatusBar>.
+            ...(Platform.OS === "ios" && {
+              statusBarStyle: c.dark ? "light" : "dark",
+            }),
           }}
         >
           <Stack.Screen name="Start">
@@ -489,6 +493,7 @@ export default function App() {
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
+      <Foot />
       <Clock />
     </SafeAreaProvider>
   )

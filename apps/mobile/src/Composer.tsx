@@ -74,6 +74,7 @@ import {
 import { hasContent, useDraft } from "./drafts"
 import { dropFiles, keepFile, useOutgoing, useSending } from "./sending"
 import { Queued } from "./Queued"
+import { sheetGone } from "./Sheet"
 import { FilePreview } from "./FilePreview"
 import { answersInWords, takeWords } from "./Docked"
 import type { Questions } from "./questions"
@@ -332,6 +333,8 @@ export function Composer({
     store.set({ draft: { ...empty(), seedId: draft.seedId }, error: "" })
     store.persist()
     expand(false)
+    // An iPhone's box keeps its height unless it is told to empty itself.
+    if (Platform.OS === "ios") input.current?.clear()
     show(undefined)
     sent(key)
   }
@@ -355,6 +358,7 @@ export function Composer({
   }
   async function pick(from: "camera" | "photos" | "files") {
     show(undefined)
+    await sheetGone()
     try {
       if (from === "files") {
         const { assets } = await getDocumentAsync({

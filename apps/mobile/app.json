@@ -2,7 +2,7 @@
   "expo": {
     "name": "Worktable",
     "slug": "worktable-mobile",
-    "version": "0.10.0",
+    "version": "0.10.1",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "icon": "../web/public/pwa-512x512.png",
@@ -11,7 +11,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Take a photo for a thread.",
-        "NSMicrophoneUsageDescription": false
+        "NSMicrophoneUsageDescription": false,
+        "NSPhotoLibraryAddUsageDescription": "Save a picture to your photos."
       }
     },
     "android": {

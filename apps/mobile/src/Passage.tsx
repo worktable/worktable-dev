@@ -1,4 +1,4 @@
-import { TextInput } from "react-native"
+import { Platform, TextInput } from "react-native"
 import { layout, useColors } from "./ui"
 
 /** A message's words to choose from, where they can't be selected in place. */
@@ -14,10 +14,10 @@ export function Passage({
     <TextInput
       value={text}
       multiline
-      scrollEnabled={false}
-      showSoftInputOnFocus={false}
-      autoCorrect={false}
-      caretHidden
+      // An iPhone leaves out the last line of a field that can't scroll.
+      scrollEnabled={Platform.OS === "ios"}
+      // Only read, so holding a word selects it and nothing offers to replace it.
+      editable={false}
       selectionColor={c.focus}
       accessibilityLabel="Passage"
       style={[layout.label, { lineHeight: 25, color: c.reading, padding: 0 }]}

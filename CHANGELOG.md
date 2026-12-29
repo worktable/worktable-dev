@@ -50,7 +50,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Inbox:** **Inbox** in the sidebar lists everything waiting on you, and its **History** keeps closed requests for 30 days.
+- **Inbox:** **Inbox** in the sidebar lists everything waiting on you, and **History** shows each conversation's latest closed request for 30 days.
 - **All Spaces:** A new page lists every Space you can open.
 - **Swiping on phones:** Swipe between tabs in Space Home, comments and Settings, and each tab keeps its place.
 

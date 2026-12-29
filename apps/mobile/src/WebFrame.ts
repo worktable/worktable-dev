@@ -67,11 +67,6 @@ if (window.top === window) {
   const bars = () => view()?.querySelector("[data-document-loading]");
   const loading = () => logo() || bars() || (view() && !view().textContent.trim() &&
     !view().querySelector("img, canvas, iframe, video, svg, input, button"));
-  // Who edited the Doc comes with the page's own text, moments later.
-  const byline = () => {
-    const line = document.querySelector("main .worktable-doc-byline");
-    return line ? line.textContent.trim() : !early();
-  };
   const shown = () => {
     // This runs twice in a page. What has been shown isn't covered again.
     if (window.__worktableShown || !embedded()) return tell(true);
@@ -99,14 +94,13 @@ if (window.top === window) {
       // to draw with them.
       document.body.offsetHeight;
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-      Promise.race([document.fonts.ready, wait(1500)]).then(async () => {
-        for (let i = 0; i < 20 && !byline(); i++) await wait(20);
+      Promise.race([document.fonts.ready, wait(1500)]).then(() =>
         requestAnimationFrame(() => requestAnimationFrame(() => {
           drawing = false;
           if (loading()) check();
           else show();
-        }));
-      });
+        }))
+      );
     };
     const watch = new MutationObserver(check);
     watch.observe(document.body, {

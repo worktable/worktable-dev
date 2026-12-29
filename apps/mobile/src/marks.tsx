@@ -31,7 +31,7 @@ export function useMarks() {
   // Phones fill behind text in plain rectangles. The text gets a background too
   // faint to see instead, and the rounded one is drawn where that is.
   const fill = (index: number) =>
-    TextMarks ? "#0000000" + (index + 1) : looks[index]![0]
+    TextMarks ? c.paper + "0" + (index + 1) : looks[index]![0]
   const said = ([
     color,
     corner,
@@ -51,6 +51,12 @@ export function useMarks() {
     code: fill(0),
     mention: fill(1),
     doc: fill(2),
+    /** A Doc's icon in a line. iOS sizes it by itself, and stands it lower than the letters. */
+    icon: (size: number, leading: number) => ({
+      scale: grown,
+      rise:
+        Platform.OS === "ios" ? (leading / 2 - 0.385 * size) * grown - 2.76 : 0,
+    }),
     /** Holds one text with marks in it. */
     around: (text: string, child: ReactElement) =>
       TextMarks ? (

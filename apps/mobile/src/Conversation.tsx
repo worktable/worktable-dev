@@ -61,9 +61,9 @@ import {
   OutgoingRow,
   type MessageActions,
 } from "./Message"
-import { inPlace, SelectWords, type WordSelection } from "./SelectWords"
+import { SelectWords, type WordSelection } from "./SelectWords"
 import { Composer } from "./Composer"
-import { CommentBox, SelectText, type Commenting } from "./Commenting"
+import { CommentBox, type Commenting } from "./Commenting"
 import { Docked } from "./Docked"
 import { FailureSheet, MessageSheet } from "./MessageSheet"
 import { useThreadChanges } from "./thread-changes"
@@ -184,7 +184,6 @@ export function ConversationView({
   const [menu, setMenu] = useState<Menu>()
   const [comment, annotate] = useState<Commenting>()
   const words = useRef<WordSelection>(null)
-  const [plain, showPlain] = useState<string>()
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
   const follow = useFollow(nav)
@@ -433,7 +432,9 @@ export function ConversationView({
   // Rows keep one object of actions, so only a row that changed draws again.
   const current = useRef({} as MessageActions)
   current.current = {
-    menu: (message) => {
+    menu: async (message) => {
+      // A hold that selected words is not about the message.
+      if (await words.current?.selected()) return
       Keyboard.dismiss()
       void selectionAsync().catch(() => {})
       setMenu({ kind: "message", message })
@@ -449,7 +450,6 @@ export function ConversationView({
     },
     follow,
     failure: (_, activity) => setMenu({ kind: "failure", activity }),
-    quote: (quote) => annotate((now) => now && { ...now, quote }),
     details: () => setMenu({ kind: "details" }),
     unsent: (job) => {
       Keyboard.dismiss()
@@ -463,7 +463,6 @@ export function ConversationView({
     jump: (...args) => current.current.jump(...args),
     follow: (...args) => current.current.follow(...args),
     failure: (...args) => current.current.failure(...args),
-    quote: (...args) => current.current.quote(...args),
     unsent: (...args) => current.current.unsent(...args),
     details: () => current.current.details(),
   }))
@@ -607,7 +606,6 @@ export function ConversationView({
         }
         highlighted={target === m.id}
         commenting={!!comment}
-        selecting={!inPlace && comment?.messageId === m.id}
         path={path}
         viewer={viewer}
         actions={actions}
@@ -871,15 +869,9 @@ export function ConversationView({
             const index = rows.findIndex((row) => row.message?.id === chosen.id)
             if (index >= 0) requestAnimationFrame(() => jump(index, true))
           }}
-          select={() => {
-            if (inPlace) void words.current?.select(chosen.id)
-            else showPlain(markdownPlainText(chosen.body))
-          }}
+          select={() => void words.current?.select(chosen.id)}
           close={() => setMenu(undefined)}
         />
-      )}
-      {plain !== undefined && (
-        <SelectText text={plain} close={() => showPlain(undefined)} />
       )}
     </>
   )

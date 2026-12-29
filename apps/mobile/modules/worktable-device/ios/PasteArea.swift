@@ -78,7 +78,21 @@ final class PasteArea: ExpoView, UITextPasteDelegate {
     guard let start = field.position(from: field.beginningOfDocument, offset: range.location),
           let end = field.position(from: start, offset: range.length),
           let span = field.textRange(from: start, to: end), let font = field.font else { return [] }
-    return field.selectionRects(for: span).map(\.rect).filter { $0.width > 0 }.map { box in
+    var boxes = field.selectionRects(for: span).map(\.rect).filter { $0.width > 0 }
+    // Of a line that wraps they reach the edge, past where its letters end.
+    if boxes.count > 1 {
+      let letters = (range.location..<NSMaxRange(range)).compactMap { at -> CGRect? in
+        guard let from = field.position(from: field.beginningOfDocument, offset: at),
+              let to = field.position(from: from, offset: 1), let one = field.textRange(from: from, to: to) else { return nil }
+        return field.firstRect(for: one)
+      }
+      for at in boxes.indices.dropLast() {
+        let here = boxes[at]
+        let right = letters.filter { $0.midY > here.minY && $0.midY < here.maxY }.map(\.maxX).max() ?? here.maxX
+        boxes[at].size.width = min(here.maxX, right) - here.minX
+      }
+    }
+    return boxes.map { box in
       let here = box.offsetBy(dx: -field.contentOffset.x, dy: -field.contentOffset.y)
       return (box: here, baseline: here.minY + (here.height - font.lineHeight) / 2 + font.ascender)
     }
@@ -87,17 +101,32 @@ final class PasteArea: ExpoView, UITextPasteDelegate {
   // Pasting.
 
   func textPasteConfigurationSupporting(_ support: UITextPasteConfigurationSupporting, transform item: UITextPasteItem) {
-    let provider = item.itemProvider
-    // Copied text can come with a picture of itself. That is still text.
-    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-    let file = types.first { $0.conforms(to: .image) || $0.conforms(to: .movie) }
-    guard let file, !types.contains(where: { $0.conforms(to: .text) && !$0.conforms(to: .svg) }) else {
-      return item.setDefaultResult()
-    }
+    guard let file = Self.file(item.itemProvider) else { return item.setDefaultResult() }
     item.setNoResult()
     // Every picture of one paste is asked about in turn, and told of together.
     if coming.isEmpty { DispatchQueue.main.async { [weak self] in self?.take() } }
-    coming.append(Coming(provider: provider, type: file))
+    coming.append(file)
+  }
+
+  /// What comes as a file. Copied text can come with a picture of itself, and is still text.
+  private static func file(_ provider: NSItemProvider) -> Coming? {
+    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+    guard let file = types.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) }),
+          !types.contains(where: { $0.conforms(to: .text) && !$0.conforms(to: .svg) }) else { return nil }
+    return Coming(provider: provider, type: file)
+  }
+
+  // Someone who copied only pictures is not offered Paste by the text itself. iOS
+  // then asks what is around it.
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    guard action == #selector(paste(_:)) else { return super.canPerformAction(action, withSender: sender) }
+    return UIPasteboard.general.itemProviders.contains { Self.file($0) != nil }
+  }
+
+  override func paste(_ sender: Any?) {
+    coming = UIPasteboard.general.itemProviders.compactMap(Self.file)
+    take()
   }
 
   private func take() {

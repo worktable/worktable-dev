@@ -23,8 +23,11 @@ final class TextMarks: ExpoView {
         guard let fill = value as? UIColor else { return }
         let number = Int((fill.cgColor.alpha * 255).rounded()) - 1
         guard marks.indices.contains(number) else { return }
+        // A Doc's icon is in the mark too, though iOS gives it no background.
+        let icon = range.location > 0 && lines.text.attribute(.attachment, at: range.location - 1, effectiveRange: nil) != nil
+        let whole = icon ? NSRange(location: range.location - 1, length: range.length + 1) : range
         var move = CGAffineTransform(translationX: view.frame.minX, y: view.frame.minY)
-        let path = marks[number].path(lines.parts(range))
+        let path = marks[number].path(lines.parts(whole))
         drawn.append((path.copy(using: &move) ?? path, marks[number].fill))
       }
     }

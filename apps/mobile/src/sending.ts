@@ -15,6 +15,7 @@ import {
   withReceipt,
   withTokens,
   type Attachment,
+  type Draft,
 } from "./message"
 import { passing, request, RequestError, upload } from "./device"
 import { digest } from "./seen"
@@ -34,6 +35,18 @@ export async function keepFile(item: Attachment): Promise<Attachment> {
   )
   await new File(item.uri).copy(copy)
   return { ...item, uri: copy.uri }
+}
+/** What was saved, as it is now. An iPhone app moves to a new folder with every update. */
+export function restored(draft: Draft): Draft {
+  return withTokens({
+    ...draft,
+    files: draft.files.map((item) => {
+      const [, kept] = item.uri.split("/threads-v1/files/")
+      return kept
+        ? { ...item, uri: files.uri.replace(/\/?$/, "/") + kept }
+        : item
+    }),
+  })
 }
 export function dropFiles(items: Attachment[]) {
   for (const item of items)
@@ -112,7 +125,7 @@ export function sendingFor(
     if (file.exists)
       jobs = (JSON.parse(file.textSync()) as Job[]).map((job) => ({
         ...job,
-        draft: withTokens(job.draft),
+        draft: restored(job.draft),
       }))
   } catch {}
 

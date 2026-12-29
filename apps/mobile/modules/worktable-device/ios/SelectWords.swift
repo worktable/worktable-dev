@@ -235,6 +235,8 @@ final class SelectWords: ExpoView, UIGestureRecognizerDelegate, UIEditMenuIntera
     showMenu()
   }
 
+  var selected: Bool { message != nil }
+
   func clear() {
     guard message != nil else { return }
     drop()
@@ -467,17 +469,29 @@ final class SelectWords: ExpoView, UIGestureRecognizerDelegate, UIEditMenuIntera
 
   /// The bar is owed once things are still.
   private var owed = false
+  private var bar: UIEditMenuConfiguration?
 
   private func showMenu() {
     guard !kept, drag == nil, message != nil else { return }
     owed = false
     let box = extent()
     guard !box.isNull else { return owed = true }
-    menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: box.midX, y: box.minY)))
+    let shown = UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: box.midX, y: box.minY))
+    bar = shown
+    menu.presentEditMenu(with: shown)
+  }
+
+  /// iOS puts the bar away at any touch beside it, also one that leaves the words selected.
+  func editMenuInteraction(_: UIEditMenuInteraction, willDismissMenuFor gone: UIEditMenuConfiguration, animator _: UIEditMenuInteractionAnimating) {
+    guard gone === bar else { return }
+    bar = nil
+    owed = true
+    stirred = CACurrentMediaTime()
   }
 
   private func hideMenu() {
     owed = false
+    bar = nil
     menu.dismissMenu()
   }
 
@@ -500,6 +514,7 @@ final class SelectWords: ExpoView, UIGestureRecognizerDelegate, UIEditMenuIntera
   }
 
   private func pick(_ choice: String) {
+    hideMenu()
     onChoice(["choice": choice, "id": message ?? "", "text": said()])
   }
 

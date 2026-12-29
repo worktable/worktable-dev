@@ -23,11 +23,13 @@ export type WordSelection = {
   /** Selects a whole message, to be narrowed from there. */
   select: (id: string) => Promise<void>
   clear: () => Promise<void>
+  /** Whether words are selected now, which JavaScript can be late to hear of. */
+  selected: () => Promise<boolean>
 }
 type Event<T> = (event: { nativeEvent: T }) => void
 
 /** Whether words are selected right where a message shows them, as in the app. */
-export const inPlace = Platform.OS !== "web"
+const inPlace = Platform.OS !== "web"
 const NativeWords = inPlace
   ? (requireNativeView("WorktableDevice", "SelectWords") as ComponentType<
       ViewProps & {
@@ -68,6 +70,9 @@ export function SelectWords({
   useImperativeHandle(ref, () => ({
     select: async (id) => native.current?.select(id),
     clear: async () => native.current?.clear(),
+    // Android ends the touch before a hold can be about the message.
+    selected: async () =>
+      Platform.OS === "ios" && !!(await native.current?.selected()),
   }))
   // Back puts the selection away before it leaves the thread.
   useEffect(() => {

@@ -519,6 +519,7 @@ export const RichMessage = memo(function RichMessage({
             )
           } else if (target && threadDocFromHref(target)) {
             marked = true
+            const icon = marks.icon(face.size, face.leading)
             say(
               "\u202f" + content + "\u202f",
               {
@@ -527,8 +528,15 @@ export const RichMessage = memo(function RichMessage({
                 backgroundColor: marks.doc,
               },
               target,
-              <View style={{ width: 19, height: 13, paddingLeft: 3 }}>
-                <FileText size={14} color={c.focus} />
+              <View
+                style={{
+                  width: 19 * icon.scale,
+                  height: 13 * icon.scale,
+                  paddingLeft: 3 * icon.scale,
+                  transform: [{ translateY: -icon.rise }],
+                }}
+              >
+                <FileText size={14 * icon.scale} color={c.focus} />
               </View>
             )
           } else if (target) {
@@ -562,6 +570,8 @@ export const RichMessage = memo(function RichMessage({
         nativeID="words"
         // Being held for its menu doesn't make a paragraph a link.
         accessibilityRole="text"
+        // iOS would fill it with gray under every finger.
+        suppressHighlighting
         onLongPress={menu}
         style={{
           fontFamily: face.heavy ? font.strong : family,

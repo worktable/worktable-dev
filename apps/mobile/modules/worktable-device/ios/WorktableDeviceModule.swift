@@ -5,6 +5,7 @@ import Network
 public class WorktableDeviceModule: Module {
   private var stream: Task<Void, Never>?
   private var network: NWPathMonitor?
+  private var typing: SteadyTyping?
 
   public func definition() -> ModuleDefinition {
     Name("WorktableDevice")
@@ -18,6 +19,7 @@ public class WorktableDeviceModule: Module {
       }
       monitor.start(queue: DispatchQueue(label: "dev.worktable.network"))
       self.network = monitor
+      self.typing = SteadyTyping()
     }
     OnDestroy {
       self.stream?.cancel()
@@ -31,6 +33,7 @@ public class WorktableDeviceModule: Module {
       Prop("kept") { (view: SelectWords, kept: Bool) in view.kept = kept }
       AsyncFunction("select") { (view: SelectWords, id: String) in view.selectMessage(id) }.runOnQueue(.main)
       AsyncFunction("clear") { (view: SelectWords) in view.clear() }.runOnQueue(.main)
+      AsyncFunction("selected") { (view: SelectWords) in view.selected }.runOnQueue(.main)
     }
     View(PasteArea.self) {
       Events("onFiles")

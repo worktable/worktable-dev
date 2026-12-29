@@ -21,6 +21,8 @@ final class TextLines {
   init?(_ view: UIView) {
     guard let text = Self.said(view), text.length > 0 else { return nil }
     self.text = text
+    // A text learns where it draws only as it is laid out, which is after what holds it.
+    view.layoutIfNeeded()
     size = view.bounds.size
     // Inside the text's own padding.
     var frame = view.bounds
@@ -37,7 +39,8 @@ final class TextLines {
     manager.addTextContainer(container)
     storage.addLayoutManager(manager)
     var line: CGFloat = 0, font: CGFloat = 0
-    text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { said, _, _ in
+    // In the fonts it is drawn with: an emoji's is only known here, and is taller.
+    storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { said, _, _ in
       line = max(line, (said[.paragraphStyle] as? NSParagraphStyle)?.maximumLineHeight ?? 0)
       font = max(font, (said[.font] as? UIFont)?.lineHeight ?? 0)
     }
@@ -102,7 +105,7 @@ final class TextLines {
       let here = NSIntersectionRange(row, glyphs)
       guard here.length > 0 else { return }
       let box = self.manager.boundingRect(forGlyphRange: here, in: self.container)
-      let baseline = line.minY + self.manager.location(forGlyphAt: here.location).y - self.lift
+      let baseline = line.minY + self.manager.location(forGlyphAt: NSMaxRange(here) - 1).y - self.lift
       found.append((box.offsetBy(dx: self.origin.x, dy: self.origin.y), baseline + self.origin.y))
     }
     return found

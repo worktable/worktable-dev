@@ -4,9 +4,9 @@ import { Directory, File, Paths } from "expo-file-system"
 import { digestStringAsync, CryptoDigestAlgorithm } from "expo-crypto"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { DraftComment } from "../../../packages/types/src/thread-compose"
-import { type Draft, empty, withTokens } from "./message"
+import { type Draft, empty } from "./message"
 import { useSession } from "./session"
-import { keepFile, threadsFolder, useSending } from "./sending"
+import { keepFile, restored, threadsFolder, useSending } from "./sending"
 import { photoUri, savedOrigin } from "./device"
 import type { Note } from "./model"
 
@@ -76,7 +76,7 @@ function draftStore(key: string) {
         draft.text = [draft.text, ...(waiting ?? []).map((w) => w.text)]
           .filter(Boolean)
           .join("\n\n")
-        set({ draft: withTokens(draft), loading: false })
+        set({ draft: restored(draft), loading: false })
         if (earlier.exists) {
           persist()
           earlier.delete()

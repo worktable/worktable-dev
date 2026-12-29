@@ -156,7 +156,8 @@ export function Foot() {
         right: 0,
         bottom: 0,
         left: 0,
-        height: bottom,
+        // One more, or the screen shows as a line between the two.
+        height: bottom + 1,
         backgroundColor,
       }}
     />

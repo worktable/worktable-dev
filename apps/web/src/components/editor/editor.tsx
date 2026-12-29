@@ -50,7 +50,7 @@ import { TextSelection } from "@tiptap/pm/state"
 import type { Awareness } from "y-protocols/awareness"
 import type { Annotation } from "@worktable/types"
 import { annotationTextRemoved, findPassageBlock } from "@worktable/types"
-import { MessageSquarePlus } from "lucide-react"
+import { KeyboardOff, MessageSquarePlus } from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -84,6 +84,7 @@ import {
   normalizeEditorInitialContent,
 } from "./initial-content"
 import { MobileFormattingToolbar } from "./mobile-formatting-toolbar"
+import { isEmbedded } from "@/lib/embedded"
 import { useHeaderContextualAction } from "@/hooks/use-page-meta"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -733,8 +734,7 @@ function EditorInner({
     return initMermaidTouchHandler(editorContainerRef.current)
   }, [])
   useEffect(() => {
-    if (editable && editorContainerRef.current)
-      return tapBeforeHover(editorContainerRef.current)
+    if (editable) return tapBeforeHover()
   }, [editable])
 
   // The empty page under the text is part of the page: writing starts there.
@@ -1188,6 +1188,7 @@ function MobileEditorToolbarController({
       aria-hidden={!active}
     >
       <MobileFormattingToolbar>
+        <HideKeyboardButton />
         <AnnotationToolbarButton onAnnotate={onAnnotate} />
       </MobileFormattingToolbar>
     </div>
@@ -1591,6 +1592,21 @@ function annotationAnchor(
   return (
     editor.domElement?.querySelector(`[data-id="${CSS.escape(blockId)}"]`) ??
     undefined
+  )
+}
+
+/** An iPhone's keyboard has no key that puts it away, and the app hides the bar that did. */
+function HideKeyboardButton() {
+  const Components = useComponentsContext()!
+  if (!isEmbedded || /Android/.test(navigator.userAgent)) return null
+  return (
+    <Components.FormattingToolbar.Button
+      className="bn-button"
+      onClick={() => (document.activeElement as HTMLElement | null)?.blur()}
+      label="Hide Keyboard"
+      mainTooltip="Hide Keyboard"
+      icon={<KeyboardOff className="size-3.5" />}
+    />
   )
 }
 

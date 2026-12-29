@@ -21,4 +21,8 @@ export function markdownPlainText(markdown: string): string {
     .replace(/(^|\s)_+([^_\s])/g, "$1$2")
     .replace(/([^_\s])_+(\s|$)/g, "$1$2")
     .replace(/<\/?[a-zA-Z][^>\n]*>/g, " ")
+    // What a quote or a file's name was written with, so as not to be markup.
+    .replace(/&#(38|64|91|93|92|42|95|96|60|62|126);/g, (_, code) =>
+      String.fromCharCode(Number(code))
+    )
 }

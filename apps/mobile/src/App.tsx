@@ -338,6 +338,7 @@ function Phone() {
               inputMode={login ? "text" : "url"}
               placeholder={login ? "Password" : "work.example.org"}
               returnKeyType="go"
+              submitBehavior="submit"
               onSubmitEditing={() => {
                 if (!busy && (!login || password))
                   void connect(login || address, password)
@@ -417,6 +418,10 @@ function Phone() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: c.paper },
+            // An iPhone asks the screen for its clock's color, not <StatusBar>.
+            ...(Platform.OS === "ios" && {
+              statusBarStyle: c.dark ? "light" : "dark",
+            }),
           }}
         >
           <Stack.Screen name="Start">

@@ -156,7 +156,6 @@ export function SelectText({
           <TextInput
             multiline
             editable={false}
-            scrollEnabled={false}
             value={text}
             selectionColor={c.focus}
             style={[

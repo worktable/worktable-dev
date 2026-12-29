@@ -201,7 +201,6 @@ export function Composer({
   const [previewFile, viewFile] = useState<Attachment>()
   const [photo, preview] = useState<string>()
   const [tall, expand] = useState(false)
-  const [boxes, fresh] = useState(0)
   // Where writing goes on, which is not always the end.
   const cursor = useRef(0)
   const [at, setCursor] = useState(0)
@@ -334,9 +333,8 @@ export function Composer({
     store.set({ draft: { ...empty(), seedId: draft.seedId }, error: "" })
     store.persist()
     expand(false)
-    // An iPhone's box keeps its height when it is emptied without the keyboard.
-    if (Platform.OS === "ios" && !input.current?.isFocused())
-      fresh((n) => n + 1)
+    // An iPhone's box keeps its height unless it is told to empty itself.
+    if (Platform.OS === "ios") input.current?.clear()
     show(undefined)
     sent(key)
   }
@@ -694,7 +692,6 @@ export function Composer({
           >
             <TextInput
               selectionColor={c.focus}
-              key={boxes}
               ref={input}
               multiline
               accessibilityLabel="Message"

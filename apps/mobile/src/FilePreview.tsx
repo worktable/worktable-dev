@@ -287,14 +287,18 @@ export function FilePreview({
   close: () => void
 }) {
   const [choose, setChoose] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const c = useColors()
   async function share(from: GestureResponderEvent) {
     const { pageX: x, pageY: y } = from.nativeEvent
+    setSharing(true)
     try {
       // An iPad points at what was pressed.
       if (uri) await shareAsync(uri, { anchor: { x, y, width: 1, height: 1 } })
     } catch {
       Alert.alert("Couldn’t share this file")
+    } finally {
+      setSharing(false)
     }
   }
   async function open(from: GestureResponderEvent) {
@@ -377,7 +381,10 @@ export function FilePreview({
       ) : (
         <>
           <Top title={name} back={close} right={actions()} />
-          {page()}
+          {/* On an iPad, the tap that puts Share away also lands here. */}
+          <View style={s.fill} pointerEvents={sharing ? "none" : "auto"}>
+            {page()}
+          </View>
         </>
       )}
     </FullScreen>

@@ -1,4 +1,5 @@
 import {
+  THREAD_FILE_LIMIT,
   ThreadQuestionLinkSchema,
   answerMessage,
   documentReferenceHref,
@@ -33,7 +34,7 @@ export interface AskedQuestion {
   kind: ThreadQuestion["kind"]
   question: string
   context: string
-  choices?: { label: string; note?: string }[]
+  choices?: { label: string; note?: string; file?: string }[]
   recommended?: string
   link?: string
   files?: string[]
@@ -80,6 +81,12 @@ async function storedQuestion(
   { kind, question, context, choices, recommended, link, files }: AskedQuestion,
   origin?: string
 ): Promise<ThreadQuestion> {
+  const review = kind === "review"
+  const stands = await Promise.all(
+    (review ? [] : (choices ?? [])).map(({ file }) =>
+      file ? questionFile(file, origin) : undefined
+    )
+  )
   // Uploads go in the text of an ordinary message, so they may come there too.
   const sent = [
     ...(files ?? []),
@@ -93,11 +100,13 @@ async function storedQuestion(
     )
   // What to change is written, so a review has one thing to press: a choice
   // such as "Needs changes" would tell the agent nothing.
-  const review = kind === "review"
   const offered = review
     ? REVIEW_CHOICES
     : choices?.length
-      ? choices
+      ? choices.map((choice, index) => ({
+          ...choice,
+          file: stands[index]?.href,
+        }))
       : undefined
   const pick = review ? undefined : recommended?.trim().toLowerCase()
   const index = pick
@@ -109,6 +118,16 @@ async function storedQuestion(
       "FORBIDDEN",
       "recommended must be the label of one of the choices."
     )
+  // What a choice stands for is shown too, in the order of the choices.
+  const shown = once([
+    ...stands.flatMap((file) => file || []),
+    ...(await Promise.all(sent.map((file) => questionFile(file, origin)))),
+  ])
+  if (shown.length > THREAD_FILE_LIMIT)
+    throw new ThreadError(
+      "FORBIDDEN",
+      `A question shows up to ${THREAD_FILE_LIMIT} files.`
+    )
   return {
     kind,
     question,
@@ -116,13 +135,7 @@ async function storedQuestion(
     ...(offered ? { choices: offered } : {}),
     ...(index === undefined ? {} : { recommended: index }),
     ...(link ? { link: await questionLink(link, origin) } : {}),
-    ...(sent.length
-      ? {
-          files: once(
-            await Promise.all(sent.map((file) => questionFile(file, origin)))
-          ),
-        }
-      : {}),
+    ...(shown.length ? { files: shown } : {}),
   }
 }
 
@@ -153,7 +166,10 @@ export async function withdrawQuestion(
 }
 
 /** The path of a link into this Worktable; another one's Docs are web pages. */
-function pathHere(link: string, origin: string | undefined): string | undefined {
+function pathHere(
+  link: string,
+  origin: string | undefined
+): string | undefined {
   if (link.startsWith("/") && !link.startsWith("//")) return link
   if (!origin || !URL.canParse(link)) return undefined
   const { href, searchParams } = new URL(link)
@@ -222,7 +238,8 @@ async function questionLink(
   const url = URL.canParse(link) ? new URL(link) : undefined
   const page = ThreadQuestionLinkSchema.safeParse({
     title:
-      url && `${url.host}${url.pathname === "/" ? "" : url.pathname}`.slice(0, 200),
+      url &&
+      `${url.host}${url.pathname === "/" ? "" : url.pathname}`.slice(0, 200),
     href: url?.href,
   })
   if (!url || !["http:", "https:"].includes(url.protocol) || !page.success)

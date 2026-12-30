@@ -18,7 +18,7 @@ import { CodeBlock } from "./CodeBlock"
 import { codeOf, lengthOf, wordOf } from "./letters"
 import { useMarks } from "./marks"
 import { MessageTable } from "./MessageTable"
-import { FilePreview } from "./FilePreview"
+import { FilePreviews } from "./FilePreview"
 import { renderThreadLinkHref } from "../../web/src/lib/thread-links"
 import { threadMentionSegments } from "../../../packages/types/src/thread-chat"
 import {
@@ -36,7 +36,7 @@ import {
   useLarge,
 } from "./ui"
 import { font } from "./theme"
-import { useQuery } from "@tanstack/react-query"
+import { useQueries, useQuery } from "@tanstack/react-query"
 import { useSession } from "./session"
 import { download } from "./device"
 import { within } from "./model"
@@ -90,15 +90,15 @@ export function QuoteSource({ name }: { name: string }) {
     </View>
   )
 }
+const copyOf = (origin: string, route: string, name: string) => ({
+  queryKey: [route, "file"],
+  queryFn: () => download(origin, route, name),
+  staleTime: Infinity,
+})
 /** A file of the server's, copied to this phone once. */
 export function useCopy(route: string, name: string, wanted: boolean) {
   const { origin } = useSession()
-  return useQuery({
-    queryKey: [route, "file"],
-    queryFn: () => download(origin, route, name),
-    enabled: wanted,
-    staleTime: Infinity,
-  })
+  return useQuery({ ...copyOf(origin, route, name), enabled: wanted })
 }
 /** A thread's file. */
 export const useFile = (
@@ -106,23 +106,65 @@ export const useFile = (
   file: ThreadFile | undefined,
   wanted: boolean
 ) => useCopy(path + "/files/" + (file?.id ?? ""), file?.name ?? "", wanted)
-export function OpenFile({
-  file,
-  path,
+
+/** More than this waits until it is asked for, to spare someone's data. */
+export const light = 12 * 1024 * 1024
+export type FileAt = {
+  key: string
+  name: string
+  route: string
+  size?: number
+  /** What was sent in a thread can be saved to a Space. */
+  sent: boolean
+}
+export const sentAt = (path: string, file: ThreadFile): FileAt => ({
+  key: file.id,
+  name: file.name,
+  route: path + "/files/" + file.id,
+  size: file.size,
+  sent: true,
+})
+/** Files that came together, with one of them open. */
+export function OpenFiles({
+  files,
+  first,
   close,
 }: {
-  file: ThreadFile
-  path: string
+  files: FileAt[]
+  first: string
   close: () => void
 }) {
-  const q = useFile(path, file, true)
+  const { origin } = useSession()
+  const [at, go] = useState(() =>
+    Math.max(
+      0,
+      files.findIndex((file) => file.key === first)
+    )
+  )
+  const copies = useQueries({
+    queries: files.map(({ route, name, size = 0 }, index) => ({
+      ...copyOf(origin, route, name),
+      enabled:
+        index === at ||
+        // What a swipe brings in next is there already.
+        (Math.abs(index - at) === 1 && isPhoto(name) && size <= light),
+    })),
+  })
   return (
-    <FilePreview
-      path={path + "/files/" + file.id}
-      name={file.name}
-      uri={q.data}
-      loading={!q.data && q.isFetching}
-      retry={q.isError ? () => void q.refetch() : undefined}
+    <FilePreviews
+      files={files.map(({ key, name, route, sent }, index) => {
+        const copy = copies[index]!
+        return {
+          key,
+          name,
+          path: sent ? route : undefined,
+          uri: copy.data,
+          loading: !copy.data && copy.isFetching,
+          retry: copy.isError ? () => void copy.refetch() : undefined,
+        }
+      })}
+      at={at}
+      go={go}
       close={close}
     />
   )
@@ -206,32 +248,30 @@ export function FileChip({ name, size }: { name: string; size?: number }) {
 function Attachment({
   file,
   path,
+  open,
   menu,
 }: {
   file: ThreadFile
   path: string
+  open: () => void
   menu: () => void
 }) {
-  const [full, show] = useState(false)
   const image = isPhoto(file.name)
   // A larger picture waits for a tap, so a scroll never spends someone's data.
-  const q = useFile(path, file, image && file.size <= 12 * 1024 * 1024)
+  const q = useFile(path, file, image && file.size <= light)
   return (
-    <>
-      <Pressable
-        accessibilityLabel={file.name}
-        accessibilityRole="button"
-        onPress={() => show(true)}
-        onLongPress={menu}
-      >
-        {image && !q.isError && file.size <= 12 * 1024 * 1024 ? (
-          <Picture id={file.id} uri={q.data} />
-        ) : (
-          <FileChip name={file.name} size={file.size} />
-        )}
-      </Pressable>
-      {full && <OpenFile file={file} path={path} close={() => show(false)} />}
-    </>
+    <Pressable
+      accessibilityLabel={file.name}
+      accessibilityRole="button"
+      onPress={open}
+      onLongPress={menu}
+    >
+      {image && !q.isError && file.size <= light ? (
+        <Picture id={file.id} uri={q.data} />
+      ) : (
+        <FileChip name={file.name} size={file.size} />
+      )}
+    </Pressable>
   )
 }
 /** A picture from the web. One that doesn't load stays a link to it. */
@@ -433,6 +473,18 @@ function Checkbox({ done, grown }: { done: boolean; grown: number }) {
       {done && <Check size={10 * grown} color="#ffffff" strokeWidth={3.5} />}
     </View>
   )
+}
+
+/** What a message carries, in order. `also` was named another way. */
+function filesIn(tokens: Token[], also: ThreadFile) {
+  const files = tokens
+    .flatMap((token) => token.children ?? [])
+    .flatMap(
+      (node) =>
+        threadFileFromHref(node.attrGet("href") ?? node.attrGet("src") ?? "") ??
+        []
+    )
+  return [...new Map([...files, also].map((file) => [file.id, file])).values()]
 }
 
 export const RichMessage = memo(function RichMessage({
@@ -705,7 +757,15 @@ export const RichMessage = memo(function RichMessage({
       const file = threadFileFromHref(at)
       if (file) {
         shows = true
-        return <Attachment key={index} file={file} path={path} menu={menu} />
+        return (
+          <Attachment
+            key={index}
+            file={file}
+            path={path}
+            open={() => open(file)}
+            menu={menu}
+          />
+        )
       }
       if (node.type === "link_open") {
         leads = at
@@ -1062,7 +1122,11 @@ export const RichMessage = memo(function RichMessage({
     <View nativeID={id && "words:" + id}>
       {stack(blocks(plain, 0))}
       {opened && (
-        <OpenFile file={opened} path={path} close={() => open(undefined)} />
+        <OpenFiles
+          files={filesIn(tokens, opened).map((file) => sentAt(path, file))}
+          first={opened.id}
+          close={() => open(undefined)}
+        />
       )}
     </View>
   )

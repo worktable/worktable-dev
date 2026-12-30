@@ -9,7 +9,12 @@ import {
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import ExternalLink from "lucide-react-native/icons/external-link"
 import FileText from "lucide-react-native/icons/file-text"
-import type { ThreadQuestionLink } from "../../../packages/types/src/thread-questions"
+import {
+  choiceOf,
+  type ThreadQuestionLink,
+} from "../../../packages/types/src/thread-questions"
+import { answerPlaceholder } from "../../web/src/lib/question-words"
+import { ViewerBar, ViewerFoot } from "./FilePreview"
 import { AnswerTile, ItemPlace } from "./ItemFrame"
 import { QuestionFiles } from "./QuestionFiles"
 import type { Questions } from "./questions"
@@ -141,12 +146,34 @@ export function QuestionCard({
           follow={follow}
         />
       )}
-      <QuestionFiles
-        question={question}
-        path={base(questions.space) + "/" + questions.thread}
-        follow={follow}
-        compact={compact}
-      />
+      <ViewerFoot
+        value={(file, close) => (
+          <Answers
+            questions={questions}
+            file={file}
+            choose={(choice) => {
+              close()
+              tap(choice)
+            }}
+            // In a thread, the box to write in is the thread's own.
+            send={
+              compact
+                ? undefined
+                : () => {
+                    close()
+                    questions.answer({ text: questions.text.trim() })
+                  }
+            }
+          />
+        )}
+      >
+        <QuestionFiles
+          question={question}
+          path={base(questions.space) + "/" + questions.thread}
+          follow={follow}
+          compact={compact}
+        />
+      </ViewerFoot>
       {/* The choices sit at the bottom, by the thumb. */}
       {!compact && <View style={{ flexGrow: 1, minHeight: 20 }} />}
       {only ? (
@@ -175,6 +202,79 @@ export function QuestionCard({
         )
       )}
     </View>
+  )
+}
+
+/** The answers under an open file: its own one, when it stands for one. */
+function Answers({
+  questions: { question, asker, text, setText },
+  file,
+  choose,
+  send,
+}: {
+  questions: Questions
+  file: string
+  choose: (choice: number) => void
+  send?: () => void
+}) {
+  const c = useColors()
+  const fit = useFit()
+  const choices = question.choices ?? []
+  const own = choiceOf(question, { href: file })
+  const pick = (index: number) =>
+    question.recommended === index ? `${asker}’s pick` : undefined
+  const stands = own === undefined ? undefined : choices[own]
+  if (!choices.length && !send) return null
+  return (
+    <ViewerBar>
+      {stands ? (
+        <View style={[s.row, { gap: 12, minHeight: 48, paddingLeft: 4 }]}>
+          <View style={s.fill}>
+            <Text
+              numberOfLines={2}
+              maxFontSizeMultiplier={fit(stands.label, 16, 180)}
+              style={[s.label, { color: c.ink }]}
+            >
+              {stands.label}
+            </Text>
+            {[stands.note, pick(own!)].map(
+              (line) =>
+                line && (
+                  <Text
+                    key={line}
+                    numberOfLines={2}
+                    maxFontSizeMultiplier={fit(line, 14, 180)}
+                    style={[s.detail, { color: c.muted }]}
+                  >
+                    {line}
+                  </Text>
+                )
+            )}
+          </View>
+          <Action primary label="Choose" onPress={() => choose(own!)} />
+        </View>
+      ) : choices.length === 1 ? (
+        <Action primary label={choices[0]!.label} onPress={() => choose(0)} />
+      ) : (
+        choices.map(({ label }, index) => (
+          <AnswerTile
+            key={index}
+            compact
+            label={label}
+            badge={pick(index)}
+            onPress={() => choose(index)}
+          />
+        ))
+      )}
+      {send && (
+        <AnswerBox
+          value={text}
+          change={setText}
+          send={send}
+          placeholder={answerPlaceholder(question)}
+        />
+      )}
+    </ViewerBar>
   )
 }
 

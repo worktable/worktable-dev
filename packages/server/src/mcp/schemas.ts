@@ -57,7 +57,9 @@ export const CreateSpaceInput = z.object({
   group: z
     .string()
     .optional()
-    .describe("Optional workspace group name; reuse an existing group when appropriate"),
+    .describe(
+      "Optional workspace group name; reuse an existing group when appropriate"
+    ),
 })
 
 export const GetStateInput = z.object({
@@ -98,10 +100,7 @@ export const ReadDocInput = z.object({
     ),
 })
 
-const ExpectedDocRevision = z
-  .string()
-  .min(1)
-  .max(256)
+const ExpectedDocRevision = z.string().min(1).max(256)
 
 export const WriteDocInput = z.object({
   spaceId: z.string().describe("ID of the space to write the document to"),
@@ -143,7 +142,9 @@ export const EditDocInput = z.object({
           .boolean()
           .optional()
           .default(false)
-          .describe("Replace every occurrence instead of requiring exactly one."),
+          .describe(
+            "Replace every occurrence instead of requiring exactly one."
+          ),
       })
     )
     .min(1)
@@ -235,7 +236,9 @@ export const SearchInput = z.object({
     .min(1)
     .max(500)
     .optional()
-    .describe("The most results to return; a search by meaning returns up to 50."),
+    .describe(
+      "The most results to return; a search by meaning returns up to 50."
+    ),
 })
 
 // ---- Widget schemas ----
@@ -554,7 +557,9 @@ const ArchiveReasonInput = z
   .string()
   .max(2048)
   .optional()
-  .describe("With archived: true, why, in a sentence. It shows in the Record's history.")
+  .describe(
+    "With archived: true, why, in a sentence. It shows in the Record's history."
+  )
 
 export const UpdateRecordInput = z.object({
   spaceId: z.string(),
@@ -640,15 +645,17 @@ const [docTarget, blockTarget, textTarget, ...otherTargets] =
 const blockTargetInput = blockTarget.omit({ original: true, removed: true })
 const textTargetInput = textTarget.omit({ original: true, removed: true })
 // Storable subset: the store only persists doc/block/text/widget targets.
-const AnnotationTargetInput = z.discriminatedUnion("type", [
-  docTarget.omit({ original: true, removed: true }),
-  blockTargetInput,
-  textTargetInput,
-  ...otherTargets,
-]).refine(
-  (target) => ["doc", "block", "text", "widget"].includes(target.type),
-  { message: "Annotation target must be doc, block, text, or widget" }
-)
+const AnnotationTargetInput = z
+  .discriminatedUnion("type", [
+    docTarget.omit({ original: true, removed: true }),
+    blockTargetInput,
+    textTargetInput,
+    ...otherTargets,
+  ])
+  .refine(
+    (target) => ["doc", "block", "text", "widget"].includes(target.type),
+    { message: "Annotation target must be doc, block, text, or widget" }
+  )
 
 export const ListAnnotationsInput = z.object({
   spaceId: z.string(),
@@ -690,10 +697,7 @@ export const ReplyAnnotationInput = z.object({
   body: z.string().min(1),
 })
 
-const CommentRecipientsInput = z
-  .array(z.string().min(1))
-  .max(10)
-  .optional()
+const CommentRecipientsInput = z.array(z.string().min(1)).max(10).optional()
 
 /** Preview: comments are sent to people and agents, and have no type. */
 export const CreateAnnotationInputPreview = CreateAnnotationInput.extend({
@@ -970,6 +974,15 @@ export const AskInThreadInput = z.object({
                 .max(300)
                 .optional()
                 .describe("What happens if they pick it."),
+              file: z
+                .string()
+                .trim()
+                .min(1)
+                .max(4_096)
+                .optional()
+                .describe(
+                  "The picture or file this choice is, when they choose between them. Given as in files, and shown without being there too."
+                ),
             })
           )
           .max(MAX_QUESTION_CHOICES)
@@ -980,7 +993,9 @@ export const AskInThreadInput = z.object({
         recommended: z
           .string()
           .optional()
-          .describe("The label of the choice you would pick, if you have a view."),
+          .describe(
+            "The label of the choice you would pick, if you have a view."
+          ),
         link: z
           .string()
           .max(4_096)
@@ -1026,7 +1041,9 @@ export const ReplyThreadDeliveryInput = AcceptThreadDeliveryInput.extend({
     .string()
     .min(1)
     .max(100_000)
-    .describe("Posted as your reply on each claimed comment you haven't answered yet."),
+    .describe(
+      "Posted as your reply on each claimed comment you haven't answered yet."
+    ),
 })
 
 export const FailThreadDeliveryInput = AcceptThreadDeliveryInput.extend({
@@ -1183,7 +1200,9 @@ export const GrepDocsInput = z.object({
     .string()
     .min(1)
     .max(1000)
-    .describe("Text to find on one line; a JavaScript regular expression when regex is true"),
+    .describe(
+      "Text to find on one line; a JavaScript regular expression when regex is true"
+    ),
   regex: z.boolean().optional().default(false),
   caseSensitive: z.boolean().optional().default(true),
   spaceId: z
@@ -1217,7 +1236,9 @@ export const DocsReadInput = z.strictObject({
         .int()
         .min(1)
         .optional()
-        .describe("First line to return (1-based). Ranged reads return Markdown."),
+        .describe(
+          "First line to return (1-based). Ranged reads return Markdown."
+        ),
       limit: z
         .number()
         .int()
@@ -1259,7 +1280,13 @@ export const DocumentsReadInput = z.strictObject({
         .enum(["durable", "temporary"])
         .optional()
         .describe("Only durable or only temporary documents"),
-      limit: z.number().int().min(1).max(1000).optional().describe("Page size (default 200)"),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe("Page size (default 200)"),
       cursor: z
         .string()
         .max(32)
@@ -1294,7 +1321,9 @@ export const DocumentsReadInput = z.strictObject({
         .int()
         .min(1)
         .optional()
-        .describe("With source: the first line of the file's contents to return, from 1 (default 1)."),
+        .describe(
+          "With source: the first line of the file's contents to return, from 1 (default 1)."
+        ),
       limit: z
         .number()
         .int()
@@ -1325,14 +1354,18 @@ export const DocumentsReadInput = z.strictObject({
         .min(1)
         .max(256)
         .optional()
-        .describe("Later point in the same forms; defaults to the current source"),
+        .describe(
+          "Later point in the same forms; defaults to the current source"
+        ),
       context: z
         .number()
         .int()
         .min(0)
         .max(DOCUMENT_DIFF_MAX_CONTEXT)
         .optional()
-        .describe(`Unchanged lines around each change (default ${DOCUMENT_DIFF_DEFAULT_CONTEXT})`),
+        .describe(
+          `Unchanged lines around each change (default ${DOCUMENT_DIFF_DEFAULT_CONTEXT})`
+        ),
     }),
   ]),
 })
@@ -1442,7 +1475,9 @@ export const DocumentsWriteInputPreview = z.strictObject({
         .string()
         .min(1)
         .max(4096)
-        .describe("The file's path in the Space, with its extension, such as onboarding/signup-flow/error.png"),
+        .describe(
+          "The file's path in the Space, with its extension, such as onboarding/signup-flow/error.png"
+        ),
       ifExists: z
         .enum(["fail", "keep_both", "replace"])
         .optional()
@@ -1455,7 +1490,9 @@ export const DocumentsWriteInputPreview = z.strictObject({
         .min(1)
         .max(256)
         .optional()
-        .describe("With ifExists replace: replace only while the file is still at this revision"),
+        .describe(
+          "With ifExists replace: replace only while the file is still at this revision"
+        ),
     }),
   ]),
   file: ChatGptFileInput.optional(),
@@ -1651,11 +1688,15 @@ export const RecordsWriteInputPreview = z.strictObject({
         .string()
         .min(1)
         .max(4096)
-        .describe("A .csv, .tsv or .jsonl file in the Space, e.g. research/feedback.csv"),
+        .describe(
+          "A .csv, .tsv or .jsonl file in the Space, e.g. research/feedback.csv"
+        ),
       dryRun: z
         .boolean()
         .optional()
-        .describe("Return the file's columns and proposed fields, writing nothing"),
+        .describe(
+          "Return the file's columns and proposed fields, writing nothing"
+        ),
       columns: z
         .array(
           z.strictObject({
@@ -1671,11 +1712,15 @@ export const RecordsWriteInputPreview = z.strictObject({
       idColumn: z
         .string()
         .optional()
-        .describe("A column whose values become record ids, so a row already imported is skipped"),
+        .describe(
+          "A column whose values become record ids, so a row already imported is skipped"
+        ),
       titleColumn: z
         .string()
         .optional()
-        .describe("An imported column that names each record; a new collection defaults to the proposal's titleColumn"),
+        .describe(
+          "An imported column that names each record; a new collection defaults to the proposal's titleColumn"
+        ),
     }),
   ]),
 })
@@ -1851,7 +1896,9 @@ export const GuidanceInput = z.strictObject({
     actionSchema("drawings", {}),
     // Preview only: the current guide behind one of the plugin's skills.
     actionSchema("workflow", {
-      name: z.enum(WORKFLOW_GUIDE_NAMES).describe("The skill whose current guide to read."),
+      name: z
+        .enum(WORKFLOW_GUIDE_NAMES)
+        .describe("The skill whose current guide to read."),
     }),
   ]),
 })
@@ -1875,7 +1922,10 @@ export const ReadSkillInput = z.object({
   library: SkillLibraryInput.optional().describe(
     "When skills in more than one library share the name: worktable, space, or agent for your own."
   ),
-  spaceId: z.string().optional().describe("With library space: the Space whose library holds it."),
+  spaceId: z
+    .string()
+    .optional()
+    .describe("With library space: the Space whose library holds it."),
 })
 
 export const ProposeSkillInput = z.object({
@@ -1888,7 +1938,9 @@ export const ProposeSkillInput = z.object({
     .min(1)
     .max(4096)
     .optional()
-    .describe("To add: the Doc's path. Its current content is what you propose."),
+    .describe(
+      "To add: the Doc's path. Its current content is what you propose."
+    ),
   library: SkillLibraryInput.optional().describe(
     "To add: worktable for every agent, space for agents that can work in the Doc's Space, or agent for only you. To update or remove, picks between skills that share a name."
   ),
@@ -1898,7 +1950,10 @@ export const ProposeSkillInput = z.object({
     .max(280)
     .optional()
     .describe("One line saying when the skill applies. Required to add."),
-  remove: z.boolean().optional().describe("true proposes removing the named skill from its library."),
+  remove: z
+    .boolean()
+    .optional()
+    .describe("true proposes removing the named skill from its library."),
   reason: z
     .string()
     .trim()

@@ -32,7 +32,14 @@ export const ThreadQuestionSchema = z.object({
   question: text(300),
   context: text(2_000).optional(),
   choices: z
-    .array(z.object({ label: text(120), note: text(300).optional() }))
+    .array(
+      z.object({
+        label: text(120),
+        note: text(300).optional(),
+        /** The one of `files` it stands for, by its address there. */
+        file: text(4_096).optional(),
+      })
+    )
     .max(MAX_QUESTION_CHOICES)
     .optional(),
   /** The choice the agent would make, by its place in `choices`. */
@@ -161,6 +168,15 @@ export function answersProblem(
   )
     ? "Choose one of the answers offered"
     : undefined
+}
+
+/** The answer a file stands for, by its place in the choices. */
+export const choiceOf = (
+  { choices = [] }: ThreadQuestion,
+  { href }: { href: string }
+): number | undefined => {
+  const at = choices.findIndex(({ file }) => file === href)
+  return at < 0 ? undefined : at
 }
 
 /** Where a question's file is: sent with it, or in a Space. */

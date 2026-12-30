@@ -11,17 +11,20 @@ import {
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import FileText from "lucide-react-native/icons/file-text"
 import {
+  choiceOf,
   questionFiles,
   type QuestionFile,
   type ThreadQuestion,
 } from "../../../packages/types/src/thread-questions"
 import { device } from "./device"
-import { FilePreview } from "./FilePreview"
-import { FileChip, OpenFile, useCopy, useFile } from "./RichMessage"
+import { FileChip, light, OpenFiles, useCopy, useFile } from "./RichMessage"
 import { spaceAt } from "./routes"
 import { isPhoto, layout as s, radius, useColors } from "./ui"
 
-/** What an agent sent along to look at, under what it asks. */
+/**
+ * What an agent sent along to look at, under what it asks. All of it opens
+ * together, one swipe apart.
+ */
 export function QuestionFiles({
   question,
   path,
@@ -35,7 +38,17 @@ export function QuestionFiles({
   compact?: boolean
 }) {
   const { pictures, others } = questionFiles(question, isPhoto)
+  const [open, show] = useState<string>()
   if (!pictures.length && !others.length) return null
+  const files = [...pictures, ...others.filter(({ file }) => file)].map(
+    (file) => ({
+      key: file.href,
+      name: file.name,
+      route: routeOf(file, path),
+      size: file.file?.size,
+      sent: !!file.file,
+    })
+  )
   return (
     <View style={{ gap: 8, marginTop: compact ? 10 : 16 }}>
       {pictures.length > 0 && (
@@ -44,9 +57,15 @@ export function QuestionFiles({
             <Shown
               key={file.href}
               file={file}
+              // What it stands for says more than what it is called.
+              name={
+                question.choices?.[choiceOf(question, file) ?? -1]?.label ??
+                file.name
+              }
               path={path}
               across={Math.min(3, pictures.length)}
               compact={compact}
+              open={() => show(file.href)}
             />
           ))}
         </View>
@@ -56,10 +75,15 @@ export function QuestionFiles({
           key={file.href}
           file={file}
           path={path}
-          follow={follow}
           compact={compact}
+          open={() =>
+            file.file ? show(file.href) : follow(file.href, file.name)
+          }
         />
       ))}
+      {open && (
+        <OpenFiles files={files} first={open} close={() => show(undefined)} />
+      )}
     </View>
   )
 }
@@ -77,20 +101,23 @@ const shapes = new Map<string, number>()
 /** A picture, whole: alone as wide as it can be, or two beside each other. */
 function Shown({
   file,
+  name,
   path,
   across,
   compact,
+  open,
 }: {
   file: QuestionFile
+  name: string
   path: string
   /** How many share its row. Three at most, so the choices stay in sight. */
   across: number
   compact: boolean
+  open: () => void
 }) {
   const c = useColors()
   const route = routeOf(file, path)
   const copy = useCopy(route, file.name, true)
-  const [open, show] = useState(false)
   const [shape, setShape] = useState(shapes.get(route) ?? 1.4)
   const [broken, setBroken] = useState(false)
   const failed = copy.isError || broken
@@ -103,8 +130,8 @@ function Shown({
     >
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={file.name}
-        onPress={() => show(true)}
+        accessibilityLabel={name}
+        onPress={open}
         style={({ pressed }) => ({
           overflow: "hidden",
           borderRadius: radius.card,
@@ -142,19 +169,8 @@ function Shown({
           numberOfLines={1}
           style={[s.small, { color: c.muted, marginTop: 5, marginLeft: 4 }]}
         >
-          {file.name}
+          {name}
         </Text>
-      )}
-      {open && (
-        <FilePreview
-          // Only what was sent in a thread can be saved to a Space.
-          path={file.file && route}
-          name={file.name}
-          uri={copy.data}
-          loading={!copy.data && copy.isFetching}
-          retry={copy.isError ? () => void copy.refetch() : undefined}
-          close={() => show(false)}
-        />
       )}
     </View>
   )
@@ -163,10 +179,7 @@ function Shown({
 /** How a PDF starts, drawn once it is on the phone. */
 function useCover({ file }: QuestionFile, path: string, wanted: boolean) {
   const pdf =
-    wanted &&
-    !!file &&
-    /\.pdf$/i.test(file.name) &&
-    file.size <= 12 * 1024 * 1024
+    wanted && !!file && /\.pdf$/i.test(file.name) && file.size <= light
   const { data: uri } = useFile(path, file, pdf)
   const width = useWindowDimensions().width
   const [cover, set] = useState<{ uri: string; shape: number }>()
@@ -194,70 +207,61 @@ function useCover({ file }: QuestionFile, path: string, wanted: boolean) {
 function Other({
   file,
   path,
-  follow,
   compact,
+  open,
 }: {
   file: QuestionFile
   path: string
-  follow: (path: string, title?: string) => void
   compact: boolean
+  open: () => void
 }) {
   const c = useColors()
-  const [open, show] = useState(false)
   const cover = useCover(file, path, !compact)
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={file.name}
-        onPress={() => (file.file ? show(true) : follow(file.href, file.name))}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-      >
-        {cover ? (
-          <View
-            style={{
-              overflow: "hidden",
-              borderRadius: radius.card,
-              borderWidth: 1,
-              borderColor: c.panelEdge,
-              backgroundColor: c.panel,
-            }}
-          >
-            <View style={{ height: 208, backgroundColor: "#fff" }}>
-              <Image
-                source={{ uri: cover.uri }}
-                style={{ width: "100%", aspectRatio: cover.shape }}
-              />
-            </View>
-            <View
-              style={[
-                s.row,
-                {
-                  gap: 10,
-                  minHeight: 48,
-                  paddingHorizontal: 14,
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                  borderColor: c.line,
-                },
-              ]}
-            >
-              <FileText size={18} color={c.muted} />
-              <Text
-                numberOfLines={1}
-                style={[s.label, s.fill, { color: c.ink }]}
-              >
-                {file.name}
-              </Text>
-              <ChevronRight size={16} color={c.muted} />
-            </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={file.name}
+      onPress={open}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      {cover ? (
+        <View
+          style={{
+            overflow: "hidden",
+            borderRadius: radius.card,
+            borderWidth: 1,
+            borderColor: c.panelEdge,
+            backgroundColor: c.panel,
+          }}
+        >
+          <View style={{ height: 208, backgroundColor: "#fff" }}>
+            <Image
+              source={{ uri: cover.uri }}
+              style={{ width: "100%", aspectRatio: cover.shape }}
+            />
           </View>
-        ) : (
-          <FileChip name={file.name} size={file.file?.size} />
-        )}
-      </Pressable>
-      {open && file.file && (
-        <OpenFile file={file.file} path={path} close={() => show(false)} />
+          <View
+            style={[
+              s.row,
+              {
+                gap: 10,
+                minHeight: 48,
+                paddingHorizontal: 14,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderColor: c.line,
+              },
+            ]}
+          >
+            <FileText size={18} color={c.muted} />
+            <Text numberOfLines={1} style={[s.label, s.fill, { color: c.ink }]}>
+              {file.name}
+            </Text>
+            <ChevronRight size={16} color={c.muted} />
+          </View>
+        </View>
+      ) : (
+        <FileChip name={file.name} size={file.file?.size} />
       )}
-    </>
+    </Pressable>
   )
 }

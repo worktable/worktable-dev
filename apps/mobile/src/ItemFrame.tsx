@@ -1,22 +1,10 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react"
-import {
-  Keyboard,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native"
+import { createContext, useContext, type ReactNode } from "react"
+import { Pressable, ScrollView, Text, View } from "react-native"
 import type { LucideIcon } from "lucide-react-native"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import { ItemFace } from "./Inbox"
+import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
 import {
   Action,
@@ -39,24 +27,6 @@ export const ItemPlace = createContext<{
   /** The Doc it came up over, which needs no link to itself. */
   over?: string
 }>({})
-
-/** Whether the keyboard is up, which needs the room. */
-export function useTyping() {
-  const [typing, set] = useState(false)
-  useEffect(() => {
-    const [up, down] =
-      Platform.OS === "ios"
-        ? (["keyboardWillShow", "keyboardWillHide"] as const)
-        : (["keyboardDidShow", "keyboardDidHide"] as const)
-    const shown = Keyboard.addListener(up, () => set(true))
-    const hidden = Keyboard.addListener(down, () => set(false))
-    return () => {
-      shown.remove()
-      hidden.remove()
-    }
-  }, [])
-  return typing
-}
 
 /** To the one before or after. */
 function Step({
@@ -165,6 +135,7 @@ export function ItemFrame({
     <View style={s.fill}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        directionalLockEnabled
         contentContainerStyle={{
           flexGrow: 1,
           paddingHorizontal: 20,

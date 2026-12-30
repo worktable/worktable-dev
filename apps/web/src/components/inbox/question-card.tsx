@@ -146,9 +146,8 @@ export function QuestionCard({
       {shows && (
         <Suspense>
           <QuestionFiles
-            question={question}
-            location={questions.location}
-            threadId={questions.threadId}
+            questions={questions}
+            choose={choose}
             compact={compact}
           />
         </Suspense>

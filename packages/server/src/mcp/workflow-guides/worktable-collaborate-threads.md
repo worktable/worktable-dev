@@ -29,7 +29,7 @@ Keep one continuing conversation in one thread. Do not create a fresh thread for
 
 ## Ask a person
 
-When `worktable_ask` is listed, use it whenever your reply would ask a person something, or give them something to check before it is used. It puts the question in their Inbox and in the thread; a question written in an ordinary message can be missed. Give enough context to answer without opening anything else, offer likely answers as choices, and link the Doc a review is about. When they need to see a picture, PDF or other file to answer, pass it in `files`, so it shows with the question. The answer comes back as a message assigned to you. Take back a question that no longer needs an answer with `withdraw` on `worktable_threads_update`.
+When `worktable_ask` is listed, use it whenever your reply would ask a person something, or give them something to check before it is used. It puts the question in their Inbox and in the thread; a question written in an ordinary message can be missed. Give enough context to answer without opening anything else, offer likely answers as choices, and link the Doc a review is about. When they need to see a picture, PDF or other file to answer, pass it in `files`, so it shows with the question. When they choose between pictures or files, give each choice its own as `file`. The answer comes back as a message assigned to you. Take back a question that no longer needs an answer with `withdraw` on `worktable_threads_update`.
 
 ## Share files
 

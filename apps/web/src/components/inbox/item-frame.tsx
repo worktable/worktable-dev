@@ -9,12 +9,21 @@ import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { itemWords } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
 
-export function Pane({ children }: { children: ReactNode }) {
+export function Pane({
+  children,
+  className,
+}: {
+  children: ReactNode
+  className?: string
+}) {
   const fade = useScrollFade<HTMLDivElement>()
   return (
     <div
       ref={fade}
-      className="scroll-fade min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      className={cn(
+        "scroll-fade min-h-0 flex-1 overflow-y-auto overscroll-contain",
+        className
+      )}
     >
       {children}
     </div>
@@ -65,7 +74,8 @@ export function ItemFrame({
   )
   return (
     <>
-      <Pane>
+      {/* A swipe goes to the item beside it, which what scrolls has to allow. */}
+      <Pane className="touch-pan-y touch-pinch-zoom">
         <div
           className={cn(
             "mx-auto flex w-full max-w-2xl flex-col px-5",

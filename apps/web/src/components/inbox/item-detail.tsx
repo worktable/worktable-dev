@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { lazy, Suspense, useRef, useState } from "react"
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react"
 import { type PendingItem, type ThreadLocation } from "@worktable/types"
 import { Composer } from "@/components/composer"
 import { ItemFrame } from "@/components/inbox/item-frame"
@@ -12,6 +12,7 @@ import {
 } from "@/components/inbox/other-items"
 import { NoteHint, QuestionCard } from "@/components/inbox/question-card"
 import { SkillJob } from "@/components/inbox/skill-job"
+import { ViewerFoot } from "@/components/viewer/viewer-dialog"
 import {
   detailKey,
   dropPending,
@@ -75,6 +76,7 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
   const queryClient = useQueryClient()
   const showPosted = useShowPosted()
   const box = useRef<HTMLTextAreaElement>(null)
+  const viewerBox = useRef<HTMLTextAreaElement>(null)
   const key = pendingKey(item)
   const draftKey = detailKey(item)
   const [reply, writeReply] = useState(() => replies.get(draftKey) ?? "")
@@ -175,7 +177,28 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
         </div>
       ) : (
         <>
-          <Words item={item} />
+          <Words
+            item={item}
+            footer={(close) => (
+              <ViewerFoot>
+                <Composer
+                  ref={viewerBox}
+                  layout="chat"
+                  placement="inline"
+                  value={reply}
+                  onChange={setReply}
+                  onSubmit={() => {
+                    close()
+                    sendReply()
+                  }}
+                  pending={false}
+                  placeholder={`Reply to ${who}`}
+                  label="Write a reply"
+                  sendLabel="Send reply"
+                />
+              </ViewerFoot>
+            )}
+          />
           <div className="min-h-5 flex-1 md:flex-none" />
           <Composer
             ref={box}
@@ -198,7 +221,14 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
 const MessageWords = lazy(() => import("@/components/inbox/message-words"))
 
 /** What they wrote: how it begins, then all of it as the thread shows it. */
-function Words({ item }: { item: Asked }) {
+function Words({
+  item,
+  footer,
+}: {
+  item: Asked
+  /** Stays under its pictures while one is open. */
+  footer: (close: () => void) => ReactNode
+}) {
   const asked = item.kind === "threadRequest" ? item : undefined
   const messageId = asked && (asked.excerptMessageId ?? asked.messageId)
   const { data } = useQuery({
@@ -224,6 +254,7 @@ function Words({ item }: { item: Asked }) {
             threadId={asked.threadId}
             messageId={messageId}
             body={data.message.body}
+            footer={footer}
           />
         </Suspense>
       ) : (

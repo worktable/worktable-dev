@@ -31,13 +31,24 @@ export function ViewerDialog({
         showCloseButton={false}
         // The editor leaves gestures in here out of what counts as an edit.
         data-viewer=""
-        className="top-0 left-0 h-dvh max-h-none w-dvw max-w-none translate-x-0 translate-y-0 gap-0 rounded-none border-0 p-0 sm:max-w-none"
+        className="top-0 left-0 h-dvh max-h-none w-dvw max-w-none translate-x-0 translate-y-0 gap-0 rounded-none border-0 p-0 sm:max-w-none [body[data-keyboard-open]_&]:top-(--app-visual-viewport-offset-top) [body[data-keyboard-open]_&]:h-(--app-visual-viewport-height)"
       >
         {/* The popup mounts only while open or closing, so the body stays
             visible through the exit animation. */}
         {children}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Under what is open, by the thumb: the answer to what it came with. */
+export function ViewerFoot({ children }: { children: ReactNode }) {
+  return (
+    <div className="shrink-0 border-t border-border bg-background px-3 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+0.625rem)]">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
+        {children}
+      </div>
+    </div>
   )
 }
 

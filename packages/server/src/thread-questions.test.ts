@@ -3,8 +3,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import {
   DEFAULT_AGENT_TOKEN_SCOPES,
+  choiceOf,
   type PendingResult,
   type ThreadMessage,
+  type ThreadQuestion,
   type ThreadReadResult,
 } from "@worktable/types"
 import { Hono } from "hono"
@@ -256,12 +258,23 @@ it("sends a question's files along, wherever the agent put them", async () => {
         context: `Both are from Tuesday.\n\n${await upload("mug.png")}`,
         files: [await upload("bowl [2].png")],
       },
+      {
+        question: "Which glaze?",
+        context: "All three are dry.",
+        choices: [
+          { label: "Moss", file: await upload("moss.png") },
+          { label: "Neither" },
+        ],
+      },
     ],
     idempotencyKey: "files",
   })
   const [item] = await waiting()
-  const asked = item?.kind === "threadRequest" && item.question?.questions[0]
-  if (!asked) throw new Error("Nothing was asked")
+  const set = item?.kind === "threadRequest" && item.question?.questions
+  if (!set) throw new Error("Nothing was asked")
+  const [asked, choosing] = set as [ThreadQuestion, ThreadQuestion]
+  expect(choosing.files?.map(({ title }) => title)).toEqual(["moss.png"])
+  expect(choiceOf(choosing, choosing.files![0]!)).toBe(0)
   expect(asked.context).toBe("Both are from Tuesday.")
   expect(asked.files?.map(({ title }) => title)).toEqual([
     "bowl [2].png",

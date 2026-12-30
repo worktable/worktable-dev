@@ -8,7 +8,9 @@ import { answerPlaceholder, noteHint } from "../../web/src/lib/question-words"
 import { request, RequestError } from "./device"
 import { holdSend } from "./held"
 import { Asks, ItemFrame, ItemPlace } from "./ItemFrame"
+import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
+import { ViewerBar, ViewerFoot } from "./FilePreview"
 import { FadeIn } from "./motion"
 import {
   open,
@@ -39,6 +41,7 @@ import {
 } from "./session"
 import { SkillJob } from "./SkillJob"
 import { Busy, Failure } from "./states"
+import { Swipe } from "./Swipe"
 import { Action, Empty, layout as s, Top, useColors } from "./ui"
 
 export type ItemNav = Pick<Nav, "push" | "popTo" | "getState" | "isFocused">
@@ -106,11 +109,12 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
   // Answered somewhere else while someone writes here: what they wrote about
   // stays in front of them until they are done with it.
   const closed = useClosed()
-  const writing = useRef(false)
+  const writing = useRef(new Set<string>())
+  const typing = useTyping()
   const last = useRef<Waiting>(undefined)
   const stays =
     found < 0 &&
-    writing.current &&
+    writing.current.has(id) &&
     last.current?.id === id &&
     !closed.has(id) &&
     !closed.has(last.current.messageId ?? "")
@@ -120,7 +124,21 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
   last.current = row
   if (found >= 0 && found !== place) setPlace(found)
   if (found < 0 && row && !stays) show(row.id)
-  const nav = row ? carrying(navigation, row.id) : navigation
+  // One that was just answered is still drawn on its way out.
+  const drawn = useRef(new Map<string, Waiting>())
+  drawn.current = new Map(
+    [...drawn.current.values(), ...rows, ...(row ? [row] : [])].map((one) => [
+      one.id,
+      one,
+    ])
+  )
+  /** What is on either side of one, or of where it was. */
+  const beside = (id: string) => {
+    const at = rows.findIndex((one) => one.id === id)
+    return at < 0
+      ? { previous: rows[place - 1]?.id, next: rows[place]?.id }
+      : { previous: rows[at - 1]?.id, next: rows[at + 1]?.id }
+  }
   return (
     <>
       <Top
@@ -129,32 +147,31 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
         back={() => navigation.goBack()}
       />
       {row ? (
-        <ItemPlace
-          value={{
-            steps:
-              rows.length > 1
-                ? {
-                    previous: at > 0 ? () => show(rows[at - 1]!.id) : undefined,
-                    next:
-                      at < rows.length - 1
-                        ? () => show(rows[at + 1]!.id)
-                        : undefined,
-                  }
-                : undefined,
+        <Swipe
+          at={row.id}
+          {...beside(row.id)}
+          go={show}
+          // A finger in a field moves its cursor.
+          locked={typing}
+          page={(id) => {
+            const row = drawn.current.get(id)
+            return row ? (
+              <Page
+                // The next question in a thread opens fresh.
+                key={row.messageId || row.id}
+                row={row}
+                {...beside(id)}
+                several={rows.length > 1}
+                show={show}
+                navigation={navigation}
+                writing={(on) => {
+                  if (on) writing.current.add(id)
+                  else writing.current.delete(id)
+                }}
+              />
+            ) : null
           }}
-        >
-          <Opened
-            // The next question in a thread opens fresh.
-            key={row.messageId || row.id}
-            row={row}
-            visit={() => open(nav, fromRow(row))}
-            undone={() => show(row.id)}
-            nav={nav}
-            writing={(on) => {
-              writing.current = on
-            }}
-          />
-        </ItemPlace>
+        />
       ) : pending.data ? (
         <Empty icon={Check} title="You’re all caught up" />
       ) : pending.isError ? (
@@ -163,6 +180,46 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
         <Busy round />
       )}
     </>
+  )
+}
+
+function Page({
+  row,
+  previous,
+  next,
+  several,
+  show,
+  navigation,
+  writing,
+}: {
+  row: Waiting
+  previous?: string
+  next?: string
+  several: boolean
+  show: (id: string) => void
+  navigation: ItemNav
+  writing: (on: boolean) => void
+}) {
+  const nav = carrying(navigation, row.id)
+  return (
+    <ItemPlace
+      value={{
+        steps: several
+          ? {
+              previous: previous ? () => show(previous) : undefined,
+              next: next ? () => show(next) : undefined,
+            }
+          : undefined,
+      }}
+    >
+      <Opened
+        row={row}
+        visit={() => open(nav, fromRow(row))}
+        undone={() => show(row.id)}
+        nav={nav}
+        writing={writing}
+      />
+    </ItemPlace>
   )
 }
 
@@ -341,7 +398,23 @@ function Asked({
           />
         </FadeIn>
       ) : (
-        <Words row={row} follow={follow} visit={visit} />
+        <ViewerFoot
+          value={(_, close) => (
+            <ViewerBar>
+              <AnswerBox
+                value={reply}
+                change={(text) => store.change({ text })}
+                send={() => {
+                  close()
+                  sendReply()
+                }}
+                placeholder={"Reply to " + row.who}
+              />
+            </ViewerBar>
+          )}
+        >
+          <Words row={row} follow={follow} visit={visit} />
+        </ViewerFoot>
       )}
     </ItemFrame>
   )

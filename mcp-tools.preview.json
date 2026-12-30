@@ -16618,6 +16618,12 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 300
+                    },
+                    "file": {
+                      "description": "The picture or file this choice is, when they choose between them. Given as in files, and shown without being there too.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
                     }
                   },
                   "required": [

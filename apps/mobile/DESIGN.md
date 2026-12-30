@@ -67,6 +67,8 @@ card, 24 for a sheet.
 | Who did it, to what, and when           | `Latest`, `Byline`, `WorkRow`       |
 | Two weeks at a glance                   | `Tracker`                           |
 | Views of one thing                      | `SwipeTabs`                         |
+| Things to go through one by one         | `Swipe`                             |
+| Files that came together, opened        | `FilePreviews`                      |
 | Narrowing a list                        | `Filters` with `Filter`, `Find`     |
 | The rest of a list                      | `More` in place, `Onward` to a page |
 | Things to do with what was held         | `ActionSheet`, or `Actions`         |
@@ -112,6 +114,13 @@ does this on both phones.
 the four places at the bottom don't swipe either. Use `Sideways`, or `Shelf` for
 cards, for anything that scrolls sideways: a plain ScrollView grows to fill the
 page, and inside a tab it can lose its swipe to the tabs.
+
+`Swipe` goes through things one at a time, such as what waits in the Inbox: the
+next one follows the finger. It only moves on. Answering is always a tap, so a
+slip never answers.
+
+What an opened file is part of can be finished under it: put that in
+`ViewerFoot`.
 
 An action that needs an answer first leads on inside its sheet, with a way back.
 Return the same `<Sheet>` for each step and change its title and what is in it;

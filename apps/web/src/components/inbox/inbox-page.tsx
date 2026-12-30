@@ -10,6 +10,7 @@ import {
 import { Button } from "@worktable/ui/components/button"
 import { Skeleton } from "@worktable/ui/components/skeleton"
 import { SwipeTabs } from "@worktable/ui/components/swipe-tabs"
+import { useSwipe } from "@worktable/ui/hooks/use-swipe"
 import { cn } from "@worktable/ui/lib/utils"
 import {
   ItemAvatar,
@@ -96,6 +97,12 @@ export function InboxPage() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   })
+  const { track, moving, handlers } = useSwipe({
+    at: current?.id ?? "",
+    previous: step(at - 1),
+    next: step(at + 1),
+    can: letsSwipe,
+  })
   const carry = useCarryItem(current?.id)
   // The address follows the item that took over, or the list when none is
   // left, so Back and a reload show what is on screen.
@@ -171,20 +178,47 @@ export function InboxPage() {
                 {items.length > 1 && `${at + 1} of ${items.length}`}
               </span>
             </div>
-            <ItemPlace
-              value={{
-                steps:
-                  items.length > 1
-                    ? { previous: step(at - 1), next: step(at + 1) }
-                    : undefined,
-              }}
+            <div
+              {...handlers}
+              className="flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom overflow-hidden"
             >
-              <ItemDetail
-                key={detailKey(current)}
-                item={current}
-                onUndone={() => open(current.id, true)}
-              />
-            </ItemPlace>
+              <div ref={track} className="relative flex min-w-0 flex-1">
+                {(moving ? [at - 1, at, at + 1] : [at]).map((place) => {
+                  const item = items[place]
+                  return (
+                    item && (
+                      <div
+                        key={detailKey(item)}
+                        inert={place !== at}
+                        className={cn(
+                          "flex min-h-0 min-w-0 flex-col",
+                          place === at ? "flex-1" : "absolute inset-y-0 w-full",
+                          place < at && "right-full",
+                          place > at && "left-full"
+                        )}
+                      >
+                        <ItemPlace
+                          value={{
+                            steps:
+                              items.length > 1
+                                ? {
+                                    previous: step(place - 1),
+                                    next: step(place + 1),
+                                  }
+                                : undefined,
+                          }}
+                        >
+                          <ItemDetail
+                            item={item}
+                            onUndone={() => open(item.id, true)}
+                          />
+                        </ItemPlace>
+                      </div>
+                    )
+                  )
+                })}
+              </div>
+            </div>
           </>
         ) : (
           items && <CaughtUp />
@@ -193,6 +227,11 @@ export function InboxPage() {
     </main>
   )
 }
+
+/** A finger where someone is writing moves the cursor. */
+const letsSwipe = (target: Element) =>
+  !document.body.hasAttribute("data-keyboard-open") &&
+  !target.closest("textarea:focus, input:focus")
 
 function CaughtUp() {
   return (

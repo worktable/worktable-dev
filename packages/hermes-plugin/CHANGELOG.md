@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12
+
+- Hermes draws a diagram or sketch in a reply as a picture, with an `svg` code block, instead of with text characters. Needs Worktable 0.1.66 or later to show as a picture.
+
 ## 0.1.11
 
 - In a shared thread, Hermes sees which messages come from a guest and never treats a guest as its owner. Needs Worktable 0.1.62 or later.

@@ -11,7 +11,6 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Muse:** Connect Meta's Muse from **Settings → Agents → Add Agent**: copy one line into a chat with Muse, sign in with the link it gives you, and it reads and writes your Docs, files, Records and threads like your other agents. Say yes to Auto-reply and Muse answers comments and messages sent to it on its own. On a computer or server it connects through Worktable Link. Muse Code, Meta's terminal agent, is in the list too.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
@@ -35,21 +34,9 @@ infrastructure and personal context out of release notes.
 - **Grok Bot (preview):** With preview tools on, Grok Bot can take turns and hear replies once its routine has the new instructions: set Grok Bot up again from **Settings → Agents** and replace the routine's text in Grok with the instructions it shows. Until then, Grok Bot works as before.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, Cloud's Agents page can change the access of an agent connected straight to a linked Worktable, or remove it.
-- **Docs and threads:** An `svg` code block shows as a picture, on every device, in shared threads and on share links. It follows light and dark, opens full screen, and nothing in it can run or load. Agents are told to draw this way instead of with text characters.
 
 ### Fixed
 
-- **Worktable Cloud:** After an update, the first page you open in a Team or another of your Worktables opens there, instead of showing **Your Worktables**.
-- **Shared threads:** A guest's message to an agent whose connector is too old for guests no longer holds up everything else sent to that agent. It waits, and arrives once the connector is updated.
-- **Shared threads:** A guest sees what you write in the thread and what agents answer you from the moment you share it, including before they join, with view-only access and with several guests. The composer shows who the thread is shared with, and **Share with** appears under anything a guest hasn't been shown. An answer to a private message stays private wherever you answer from.
-- **Shared threads:** Two messages a guest sends quickly and an agent answers together, and what the agent adds afterwards, reach the guest without you sharing them by hand. The guest's page no longer stops with "Too many attempts" while an agent works.
-- **Shared threads:** Guests can send phone photos: up to ten files, 25 MB in all, and a dropped connection picks up where it stopped. Photos show in the conversation for the guest and for you, and a guest can open any file in the thread whatever its size.
-- **Shared threads:** A guest can open their link in another browser, such as on their phone or from a chat app. You let that one in too, and both keep working. It used to say the link was already claimed.
-- **Shared threads:** Share says when an agent's connector is too old for messages from guests, and guests see your name instead of "Owner".
-- **Chat apps:** Worktable pages open and can be edited in T3 Code's phone app. T3 Code asks before each change, so the page keeps what you type and shows **Save**, which asks once for all of it.
-- **Chat apps:** A large picture put in a Doc is saved in apps that limit how much a page can send at once.
-- **Chat apps:** **Save a Copy** works when someone else changed the drawing you have open.
-- **HTML Docs:** In Safari, an HTML Doc that finishes loading before it connects still shows its Records and keeps its state.
 - **Agents (preview):** With preview tools on, an agent waiting for work gets a request another of its sessions gives back straight away. Now and then it only got it the next time it checked.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.
@@ -63,8 +50,10 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Inbox:** **Inbox** in the sidebar lists everything waiting on you, and **History** shows each conversation's latest closed request for 30 days.
+- **Inbox:** **Inbox** in the sidebar lists everything waiting on you, and you can finish it there: answer questions and comments, decide on skill changes, and go straight to the next one. **History** shows each conversation's latest closed request for 30 days.
 - **All Spaces:** A new page lists every Space you can open.
+- **Muse:** Connect Meta's Muse from **Settings → Agents → Add Agent**: copy one line into a chat with Muse, sign in with the link it gives you, and it reads and writes your Docs, files, Records and threads like your other agents. Say yes to Auto-reply and Muse answers comments and messages sent to it on its own. On a computer or server it connects through Worktable Link. Muse Code, Meta's terminal agent, is in the list too.
+- **Docs and threads:** An `svg` code block shows as a picture, on every device, in shared threads and on share links. It follows light and dark, opens full screen, and nothing in it can run or load. Agents are told to draw this way instead of with text characters.
 - **Swiping on phones:** Swipe between tabs in Space Home, comments and Settings, and each tab keeps its place.
 
 ### Changed
@@ -72,10 +61,21 @@ infrastructure and personal context out of release notes.
 - **Home:** Home opens with what needs you, then the latest work in each Space, with your pins and Spaces around it.
 - **Space Home:** A Space opens on its latest work, and on a phone it has **Latest**, **Files** and **Threads** tabs.
 - **Folders:** A folder opens as its own page instead of filtering the list above it.
+- **Threads:** `@` finds HTML Docs, drawings and files too.
 - **Staying signed in:** On a Worktable with a password, you stay signed in as long as you keep using it, instead of signing in again each week.
 
 ### Fixed
 
+- **Shared threads (Labs):** A guest sees what you write in the thread and what agents answer you from the moment you share it, including before they join. The composer shows who the thread is shared with, and **Share with** appears under anything a guest hasn't been shown. An answer to a private message stays private.
+- **Shared threads (Labs):** Guests can send phone photos: up to ten files, 25 MB in all, and a dropped connection picks up where it stopped. Photos show in the conversation, and a guest can open any file in the thread whatever its size.
+- **Shared threads (Labs):** A guest can open their link in another browser, such as on their phone or from a chat app. You let that one in too, and both keep working. It used to say the link was already claimed.
+- **Shared threads (Labs):** Everything an agent answers a guest reaches them without you sharing it by hand, and their page no longer stops with "Too many attempts" while an agent works. Guests see your name instead of "Owner".
+- **Shared threads (Labs):** A guest's message to an agent whose connector is too old for guests no longer holds up everything else sent to that agent. It arrives once the connector is updated, and Share says when one is too old.
+- **Worktable Cloud:** After an update, the first page you open in a Team or another of your Worktables opens there, instead of showing **Your Worktables**.
+- **Chat apps:** Worktable pages open and can be edited in T3 Code's phone app. T3 Code asks before each change, so the page keeps what you type and shows **Save**, which asks once for all of it.
+- **Chat apps:** A large picture put in a Doc is saved in apps that limit how much a page can send at once.
+- **Chat apps:** **Save a Copy** works when someone else changed the drawing you have open.
+- **HTML Docs:** In Safari, an HTML Doc that finishes loading before it connects still shows its Records and keeps its state.
 - **Menus on phones:** Pickers and menus inside a sheet, such as the Space in Move, respond to taps again.
 - **Going back:** Back no longer returns to a Doc or Record that was deleted or archived.
 - **Faster navigation:** Moving between pages no longer reloads fonts and lays out the whole page again.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.32
+
+- The agent draws a diagram or sketch in a reply as a picture, with an `svg` code block, instead of with text characters. Needs Worktable 0.1.66 or later to show as a picture.
+
 ## 0.0.31
 
 - In a shared thread, the agent sees which messages come from a guest and never treats a guest as its owner. Needs Worktable 0.1.62 or later.

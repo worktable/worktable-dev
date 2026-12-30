@@ -125,7 +125,8 @@ function drawing(frame: HTMLElement, code: HTMLElement, editable: boolean) {
     open.dataset.opensImage = ""
     open.addEventListener("mousedown", (event) => event.preventDefault())
     controls.append(edit, open)
-    shell.append(controls)
+    // Without hover they take a row of their own above the drawing.
+    shell.prepend(controls)
   }
   let next = 0
   const changes = new MutationObserver(() => {

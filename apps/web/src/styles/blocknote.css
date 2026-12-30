@@ -516,6 +516,12 @@
   margin-bottom: 0;
 }
 
+@media (hover: none) {
+  .bn-editor .worktable-code-drawing .worktable-diagram-controls {
+    margin-bottom: 0.3125rem;
+  }
+}
+
 .bn-editor .worktable-code-edit[aria-pressed="true"] {
   color: var(--primary);
 }

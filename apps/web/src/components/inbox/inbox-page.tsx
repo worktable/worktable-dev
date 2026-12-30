@@ -20,12 +20,12 @@ import {
 import { ItemDetail } from "@/components/inbox/item-detail"
 import { Pane } from "@/components/inbox/item-frame"
 import { ItemPlace } from "@/components/inbox/item-place"
-import { useIsMobile } from "@/hooks/use-mobile"
 import { detailKey, useInboxHistory, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
 import { justHeld } from "@/lib/held-send"
 import { useCarryItem } from "@/lib/inbox-carry"
 import { itemWords, skillChanges } from "@/lib/inbox-words"
+import { useFolderColumnFits } from "@/lib/list-beside"
 import { useActorName } from "@/lib/queries"
 import { decidedText } from "@/lib/skill-review"
 
@@ -36,13 +36,13 @@ const rowClass =
 
 /**
  * What waits on the reader. On a wide screen the list stays beside the one
- * that is open; on a phone they take turns, one after another.
+ * that is open; on a phone or a small tablet they take turns.
  */
 export function InboxPage() {
   const { view, item: itemId } = route.useSearch()
   const history = view === "history"
   const navigate = route.useNavigate()
-  const narrow = useIsMobile()
+  const narrow = !useFolderColumnFits()
   const pending = usePending()
   const items = pending.data?.items
   // Where the open one sits, so that once it is closed the next takes over.
@@ -124,8 +124,9 @@ export function InboxPage() {
       <aside
         aria-label="Inbox"
         className={cn(
-          "min-h-0 w-full shrink-0 flex-col md:flex md:w-80 md:border-r md:border-border/60",
-          detail ? "hidden" : "flex"
+          "min-h-0 shrink-0 flex-col",
+          narrow ? "w-full" : "w-80 border-r border-border/60",
+          narrow && detail ? "hidden" : "flex"
         )}
       >
         <SwipeTabs
@@ -146,6 +147,7 @@ export function InboxPage() {
               content: (
                 <Waiting
                   query={pending}
+                  narrow={narrow}
                   currentId={narrow ? undefined : current?.id}
                   onOpen={(id) => open(id, !narrow)}
                 />
@@ -164,26 +166,28 @@ export function InboxPage() {
           } else carry(event)
         }}
         className={cn(
-          "min-h-0 min-w-0 flex-1 flex-col md:flex",
-          detail ? "flex" : "hidden"
+          "min-h-0 min-w-0 flex-1 flex-col",
+          narrow && !detail ? "hidden" : "flex"
         )}
       >
         {current && items ? (
           <>
-            <div className="flex h-12 shrink-0 items-center gap-1 px-2 md:hidden">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-11"
-                aria-label="Back to Inbox"
-                onClick={() => open(undefined, true)}
-              >
-                <ChevronLeft />
-              </Button>
-              <span className="mr-11 flex-1 text-center text-[0.8125rem] text-muted-foreground tabular-nums">
-                {items.length > 1 && `${at + 1} of ${items.length}`}
-              </span>
-            </div>
+            {narrow && (
+              <div className="flex h-12 shrink-0 items-center gap-1 px-2">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-11"
+                  aria-label="Back to Inbox"
+                  onClick={() => open(undefined, true)}
+                >
+                  <ChevronLeft />
+                </Button>
+                <span className="mr-11 flex-1 text-center text-[0.8125rem] text-muted-foreground tabular-nums">
+                  {items.length > 1 && `${at + 1} of ${items.length}`}
+                </span>
+              </div>
+            )}
             <div
               {...handlers}
               className="flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom overflow-hidden"
@@ -206,7 +210,7 @@ export function InboxPage() {
                         <ItemPlace
                           value={{
                             steps:
-                              items.length > 1
+                              narrow && items.length > 1
                                 ? {
                                     previous: step(place - 1),
                                     next: step(place + 1),
@@ -298,10 +302,12 @@ function Rows({
 
 function Waiting({
   query,
+  narrow,
   currentId,
   onOpen,
 }: {
   query: ReturnType<typeof usePending>
+  narrow: boolean
   currentId?: string
   onOpen: (id: string) => void
 }) {
@@ -319,9 +325,11 @@ function Waiting({
       query={query}
       // Beside the list on a wide screen; the open item's side says it.
       empty={
-        <div className="flex flex-1 md:hidden">
-          <CaughtUp />
-        </div>
+        narrow && (
+          <div className="flex flex-1">
+            <CaughtUp />
+          </div>
+        )
       }
       row={(item) => (
         <li key={item.id}>

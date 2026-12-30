@@ -30,7 +30,7 @@ export function Pane({
   )
 }
 
-/** To the one before or after, at either end of the last row on a phone. */
+/** To the one before or after, at either end of the last row. */
 function Step({
   icon: Icon,
   label,
@@ -46,7 +46,7 @@ function Step({
       aria-label={label}
       disabled={!go}
       onClick={go}
-      className="mb-1 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full press-row text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 md:hidden [body[data-keyboard-open]_&]:hidden"
+      className="mb-1 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full press-row text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 [body[data-keyboard-open]_&]:hidden"
     >
       <Icon className="size-6" />
     </button>

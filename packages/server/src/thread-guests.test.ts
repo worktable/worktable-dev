@@ -121,7 +121,31 @@ it("keeps two invitations independent through join, file review, agent delivery,
     expect(JSON.stringify(await a(joinGuest))).not.toContain(
       "private background"
     )
-    await a({ ...joinGuest, device: secret() }, 400)
+    // The link in another browser: it sees nothing, and changes nothing for
+    // the one that joined, until the inviter lets it in.
+    const second = { device: secret() }
+    expect(await a(second)).toMatchObject({ join: true, approval: true })
+    expect((await a({ ...second, ...joinGuest })).waiting).toBe(true)
+    await a({ ...second, op: "post", id: crypto.randomUUID(), body: "x" })
+    expect((await a(second)).view).toBeUndefined()
+    expect((await a()).view.posts).toHaveLength(0)
+    const [reviewed] = await pendingGuestReviews(owner)
+    expect(reviewed?.excerpt).toBe("Wants to join from another browser")
+    const asked = async () =>
+      (await manage({ op: "list" })).invitations.find(
+        (i: { asking?: string }) => i.asking
+      )
+    const answer = async (op: string) => {
+      const { id, version } = await asked()
+      await manage({ op, id, version })
+    }
+    await answer("refuse")
+    expect(await a(second)).toMatchObject({ join: true })
+    await a({ ...second, ...joinGuest })
+    await answer("approve")
+    expect((await a(second)).view.posts).toHaveLength(0)
+    expect((await a()).view).toBeDefined()
+    expect(await asked()).toBeUndefined()
     await b({ ...joinGuest, name: "Pat" })
     const post = {
       op: "post",
@@ -171,7 +195,10 @@ it("keeps two invitations independent through join, file review, agent delivery,
     // counts once, and a message waits for all of it.
     const photo = Buffer.alloc(4_000_000, "photo")
     const large = { id: crypto.randomUUID(), body: "", agent: undefined }
-    const uploads = [{ name: "photo.jpg", size: photo.length }]
+    const uploads = [
+      { name: "photo.jpg", size: photo.length },
+      { name: "empty.txt", size: 0 },
+    ]
     const { piece } = result.view.attach
     const sendPiece = async (from: number) =>
       (
@@ -187,8 +214,10 @@ it("keeps two invitations independent through join, file review, agent delivery,
     expect(await sendPiece(0)).toBe(piece)
     await a({ op: "post", ...large, uploads }, 400)
     expect(await sendPiece(piece)).toBe(photo.length)
-    const shown = (await a({ op: "post", ...large, uploads })).view.posts.at(-1)
-      .files[0]
+    const [shown, empty] = (
+      await a({ op: "post", ...large, uploads })
+    ).view.posts.at(-1).files
+    expect((await a({ op: "file", id: empty.id })).data).toBe("")
     const pieces = [0, piece].map(async (from) =>
       Buffer.from((await a({ op: "file", id: shown.id, from })).data, "base64")
     )
@@ -563,12 +592,13 @@ it("keeps two invitations independent through join, file review, agent delivery,
         const saved = JSON.parse(row.payload)
         expect(saved.closed).toBe(true)
         expect(saved.device).toBeUndefined()
+        expect(saved.browsers).toBeUndefined()
         expect(saved.passwordHash).toBeUndefined()
       }
       // Only what no agent was sent: the thread keeps the rest.
       expect(
         db.query("SELECT length(bytes) AS size FROM guest_files").all()
-      ).toEqual([{ size: photo.length }])
+      ).toEqual([{ size: photo.length }, { size: 0 }])
       expect(db.query("SELECT * FROM guest_reviews").get()).toBeNull()
     } finally {
       db.close()

@@ -61,7 +61,10 @@ export default function GuestRow({
   const name = inv.name ?? "Guest"
   const own = post?.kind === "person"
   const waiting =
-    live && (post ? !!post.request && !post.decision : !!inv.waiting)
+    live &&
+    (post
+      ? !!post.request && !post.decision
+      : inv.waiting || inv.asking !== undefined)
   const group =
     waiting && post
       ? inv.posts.filter(
@@ -286,6 +289,10 @@ export default function GuestRow({
                   ? "Sharing paused"
                   : inv.waiting
                     ? name + " wants to join"
+                    : inv.asking !== undefined
+                      ? inv.asking === name
+                        ? name + " wants to join from another browser"
+                        : inv.asking + " wants to join with " + name + "’s link"
                     : inv.name
                       ? "Shared with " + name
                       : "Invitation sent"}
@@ -312,7 +319,7 @@ export default function GuestRow({
                 size="sm"
                 variant="ghost"
                 disabled={busy}
-                onClick={() => void send("revoke")}
+                onClick={() => void send(inv.waiting ? "revoke" : "refuse")}
               >
                 Decline
               </Button>

@@ -13,6 +13,7 @@ import {
 } from "@worktable/hosted-contract"
 import { serveFile } from "../file-response.ts"
 import { filesEnabled } from "../files-enabled.ts"
+import { StagingLimitError } from "../staged-file.ts"
 import { isHumanWorkspaceOwner, publicSurfaceAuthRequired } from "../auth.ts"
 import { cameThroughGateway, isHosted } from "../hosted.ts"
 import { labEnabled } from "../labs.ts"
@@ -52,7 +53,9 @@ import {
   guestFile,
   eligibleAgents,
   ended,
+  forgetBrowsers,
   guestInput,
+  joinedWith,
   newInvite,
   passwordInput,
   project,
@@ -79,6 +82,7 @@ const operation = z.object({
     "decline",
     "release",
     "private",
+    "refuse",
     "reply",
     "view",
     "choices",
@@ -140,7 +144,7 @@ export async function openGuestFile(
   const missing = () => c.json({ error: "Attachment unavailable." }, 404)
   if (!permitted(c) || !labEnabled("sharedThreads") || !filesEnabled())
     return missing()
-  try {
+  const open = async () => {
     const ns = await visitorCommentNamespace()
     const inv = invites(ns, threadId).find(
       (i) =>
@@ -165,10 +169,18 @@ export async function openGuestFile(
     )
     response.headers.set("Vary", "Cookie, Authorization, X-Worktable-Member")
     return response
-  } catch (error) {
-    if (error instanceof GuestError) return missing()
+  }
+  const unavailable = (error: unknown) => {
+    if (error instanceof GuestError) return undefined
     throw error
   }
+  // Letting a message through moves its files to the thread. One that moved
+  // while it was being opened is found there the second time.
+  return (
+    (await open().catch(unavailable)) ??
+    (await open().catch(unavailable)) ??
+    missing()
+  )
 }
 export async function manageGuests(
   c: Context,
@@ -265,7 +277,7 @@ export async function manageGuests(
         )
         if (input.op === "revoke") {
           inv.closed = true
-          delete inv.device
+          forgetBrowsers(inv)
           for (const p of inv.posts)
             if (p.request && !p.decision) p.decision = "declined"
         } else {
@@ -282,8 +294,11 @@ export async function manageGuests(
           } else if (input.op === "pause" || input.op === "resume")
             inv.paused = input.op === "pause"
           else if (input.op === "reset") {
-            delete inv.device
+            forgetBrowsers(inv)
             inv.waiting = false
+          } else if (input.op === "refuse") {
+            check(inv.asking)
+            delete inv.asking
           } else {
             validateAccess(inv, identity, thread)
             const { view, panel: current } = project(inv, thread, agents)
@@ -300,8 +315,12 @@ export async function manageGuests(
               inv.history[post.id] = post.version
             }
             if (input.op === "approve") {
-              check(inv.waiting)
-              inv.waiting = false
+              check(inv.waiting || inv.asking)
+              if (inv.waiting) inv.waiting = false
+              else if (inv.asking) {
+                inv.browsers = [...(inv.browsers ?? []), inv.asking.device]
+                delete inv.asking
+              }
             }
             if (input.op === "view") panel.preview = view
             if (input.op === "reply") {
@@ -471,7 +490,7 @@ export function publicThreadRouter(
             canInvite(reviewer(current), current.location, current.access) &&
             !current.paused &&
             !ended(current) &&
-            current.device === digest(input.device) &&
+            joinedWith(current, digest(input.device)) &&
             !current.waiting
         )
         return c.json(
@@ -510,6 +529,11 @@ export function publicThreadRouter(
     } catch (error) {
       if (error instanceof SharePasswordLimited)
         return c.json({ error: "Too many attempts. Try again later." }, 429)
+      if (error instanceof StagingLimitError)
+        return c.json(
+          { error: "There’s no room for these files right now." },
+          400
+        )
       return c.json(
         {
           error:

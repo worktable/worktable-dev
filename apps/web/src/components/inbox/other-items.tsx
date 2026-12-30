@@ -367,7 +367,7 @@ export function GuestReviews({ item }: { item: Kind<"threadRequest"> }) {
       )}
       <Suspense>
         {live.flatMap((inv) => [
-          ...(inv.waiting
+          ...(inv.waiting || inv.asking !== undefined
             ? [<GuestRow key={inv.id} files={files} act={act} inv={inv} />]
             : []),
           ...inv.posts

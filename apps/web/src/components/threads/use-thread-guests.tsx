@@ -139,7 +139,7 @@ export function useThreadGuests(
   }
   for (const inv of invitations) {
     const live = active.includes(inv)
-    if (live && inv.waiting) pending.push("guest_" + inv.id)
+    if (live && (inv.waiting || inv.asking !== undefined)) pending.push("guest_" + inv.id)
     rows.push({
       id: inv.id,
       at: inv.createdAt,

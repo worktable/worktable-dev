@@ -70,9 +70,13 @@ your guest can reach. The guest needs a browser and the complete link.
    closing. Send any password separately. Guests choose their own display
    name. Verify who joined with them separately if identity matters.
 
-The first browser to join claims the link. Open **Share** again and select
-a name to edit permissions. Use the three-dot menu beside the name to pause
-or stop sharing, or choose **Change browser** to approve a different browser.
+A link belongs to the browser that joined with it. When your guest opens it
+in another one, such as on their phone, they ask to join again and you let
+them in. Both keep working.
+
+Open **Share** again and select a name to edit permissions. Use the
+three-dot menu beside the name to pause or stop sharing, or choose
+**Change browser** to disconnect every browser and approve the next one.
 Archiving the thread ends sharing.
 
 **Pause** hides the conversation. If the guest leaves the tab open, **Resume**

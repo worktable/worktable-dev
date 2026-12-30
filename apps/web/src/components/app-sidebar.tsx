@@ -1,3 +1,4 @@
+import { Dialog } from "@base-ui/react/dialog"
 import { useInboxCount } from "@/lib/activity"
 import { TruncatedText } from "@worktable/ui/components/truncated-text"
 import type { SpaceView } from "@/lib/api"
@@ -161,9 +162,9 @@ const UnpinDocumentButton = lazy(() =>
     default: module.UnpinDocumentButton,
   }))
 )
-import { SearchHost } from "@/components/search/search-host"
+export { SearchHost } from "@/components/search/search-host"
 import { SidebarSearchButton } from "@/components/search/sidebar-search-button"
-import { RecentOpensRecorder } from "@/components/search/recent-opens-recorder"
+export { RecentOpensRecorder } from "@/components/search/recent-opens-recorder"
 import { openSettings } from "@/lib/settings-open"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
@@ -613,8 +614,7 @@ const SpaceSection = memo(function SpaceSection({
 }) {
   const { navigation, update } = usePersonalNavigation()
   const pinned = navigation?.pins.includes(space.id) ?? false
-  const isMobile = useIsMobile()
-  const { setOpen } = useSidebar()
+  const { overlay: isMobile, setOpen } = useSidebar()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const router = useRouter()
@@ -3038,7 +3038,53 @@ type GroupDialogState =
   | { mode: "rename"; group: PersonalGroup }
   | null
 
-export function AppSidebar() {
+// ── Mobile Sidebar Overlay ───────────────────────────────────
+
+export function MobileSidebarOverlay() {
+  const { open, setOpen } = useSidebar()
+  const router = useRouter()
+  const navigating = useRef(false)
+  useEffect(() => {
+    if (!open) return
+    navigating.current = false
+    return router.subscribe("onBeforeNavigate", () => {
+      navigating.current = true
+    })
+  }, [open, router])
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChangeComplete={(shown) => {
+        // Keep focus in the modal until the page is interactive again.
+        if (!shown && navigating.current) {
+          document
+            .querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+            ?.focus({ preventScroll: true })
+        }
+      }}
+      onOpenChange={(next) => {
+        if (!next) setOpen(false)
+      }}
+    >
+      <Dialog.Portal keepMounted>
+        <Dialog.Backdrop
+          data-slot="mobile-navigation-backdrop"
+          className="navigation-backdrop fixed inset-0 z-40 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none"
+        />
+        <Dialog.Popup
+          aria-label="Navigation"
+          data-slot="mobile-navigation-drawer"
+          inert={!open}
+          className="navigation-drawer fixed inset-y-0 right-0 z-50 w-[min(21rem,calc(100vw-2.5rem))] overflow-hidden transition-transform duration-200 ease-out outline-none data-ending-style:translate-x-full data-starting-style:translate-x-full motion-reduce:transition-none"
+        >
+          <AppSidebar />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+export const AppSidebar = memo(function AppSidebar() {
   const { data: spaces, isLoading: spacesLoading } = useSpaces()
   const { navigation, update } = usePersonalNavigation()
   // Select only what the shell shows, so navigating between documents does
@@ -3050,8 +3096,7 @@ export function AppSidebar() {
   const currentSpaceId = useRouterState({
     select: (s) => s.location.pathname.match(/^\/spaces\/([^/]+)/)?.[1] ?? null,
   })
-  const isMobile = useIsMobile()
-  const { setOpen } = useSidebar()
+  const { overlay: isMobile, setOpen } = useSidebar()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [newSpace, setNewSpace] = useState<{ groupId: string | null } | null>(
@@ -3521,10 +3566,6 @@ export function AppSidebar() {
         />
       </DeferredMount>
 
-      {/* Search over the page, carried with the sidebar's code. */}
-      <SearchHost />
-      <RecentOpensRecorder />
-
       {navigation && (
         <DeferredMount active={groupDialog !== null}>
         <GroupNameDialog
@@ -3545,4 +3586,4 @@ export function AppSidebar() {
       )}
     </div>
   )
-}
+})

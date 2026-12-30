@@ -127,23 +127,27 @@ Portaled surfaces use semantic elevation recipes from the canonical theme: `--ov
 
 Application notifications use the shared `Toaster` and `toast` exports from `@worktable/ui/components/sonner`; product code must not import Sonner directly. The adapter preserves Sonner's behavior while applying the opaque popover surface, `.overlay-floating` elevation, semantic status icons, General Sans typography, and shared `xs` button treatment for toast actions.
 
-On narrow screens the header title opens the page menu, a `HeaderSheet` from `@worktable/ui/components/header-sheet`. It unrolls from beneath the header at full width with `.header-sheet` and `.header-sheet-backdrop`, then rolls back up faster than it opened. It holds the page's location and every page action except the main one, which stays in the header. Folders in it expand in place with the shared collapsible height transition. The whole stretch between the logo and the header actions opens it. Its bottom handle closes it on tap, or follows a drag up and slides it back under the header, springing back when released early.
+Keep the header on one row, at least 48px tall above the safe area. On touch screens allow 44px for frequent actions. A selection takes the one direct action slot on a phone, followed in priority by the primary and then secondary action. Keep displaced actions in the title menu. Put the full path there too.
 
-Mobile navigation is shell chrome rather than a portaled content overlay. It uses `--navigation-surface`, `--navigation-backdrop`, and `--navigation-drawer-shadow` through `.navigation-drawer` and `.navigation-backdrop`. The navigation surface is opaque so nested translucent sidebar roles resolve against the canonical canvas instead of recompositing the dimmed page. App and docs mobile navigation must share this contract.
+Dock the browser sidebar only when the content beside it has room. Count the saved pane widths and allow 360px for a conversation beside its list. At smaller widths, show the list or the selected thread with a way back. Automatic collapse preserves saved widths. A navigation drawer contains focus until dismissal. Escape returns focus to its opener and navigation moves focus to the new page.
+
+On narrow screens the header title opens the page menu, a `HeaderSheet` from `@worktable/ui/components/header-sheet`. It unrolls from beneath the header at full width with `.header-sheet` and `.header-sheet-backdrop`, then rolls back up faster than it opened. It holds the page's location and every page action except the main one, which stays in the header. Folders in it expand in place with the shared collapsible height transition. The whole stretch between the leading button and the header actions opens it. Its bottom handle closes it on tap, or follows a drag up and slides it back under the header, springing back when released early.
+
+Use the navigation colors for the sidebar drawer, including when it renders in a dialog portal. It uses `--navigation-surface`, `--navigation-backdrop`, and `--navigation-drawer-shadow` through `.navigation-drawer` and `.navigation-backdrop`. The navigation surface is opaque so nested translucent sidebar roles resolve against the canonical canvas instead of recompositing the dimmed page. App and docs mobile navigation must share this contract.
 
 ### Typography
 
 | Font           | Variable         | Usage         |
 | -------------- | ---------------- | ------------- |
-| General Sans   | `--font-sans`    | Body text, UI |
-| Fraunces       | `--font-display` | Headings      |
+| General Sans   | `--font-sans`    | Interface text and headings, body text |
+| Fraunces       | `--font-display` | Long-form reading headings |
 | JetBrains Mono | `--font-mono`    | Code          |
 
 Use the body weight and tracking defined in `packages/ui/src/styles/globals.css`.
 Long-form prose uses `--reading-foreground`, which is deliberately softer than UI `--foreground`; headings, labels, links, statuses, and syntax colors keep their existing semantic roles.
 
 
-Operational state titles such as empty states, errors, and recovery prompts use the body font at a larger semibold weight. Reserve the display font for major page and artifact headings where its character has enough size and space to read clearly.
+Use General Sans for controls, screen headings, previews, greetings and prompts. Reserve Fraunces for reading headings in long-form content. Keep the same reading hierarchy in the editor, viewer, preview, print and public pages. Honor fonts chosen by an author.
 
 ### HTML Docs
 
@@ -170,7 +174,7 @@ Choose the smallest state treatment that preserves the user’s sense of place:
 | Content is resolving  | Skeleton shaped like the content     | Lists, documents, panels, and other data regions whose layout is already known                                          |
 | One action is pending | Busy state on the initiating control | Saves, submissions, refreshes, and isolated operations                                                                  |
 
-A full transition screen uses the filled Worktable icon, one Fraunces heading, one General Sans live-status line, and one indeterminate cobalt progress line over the faded drafting backdrop. Keep the heading stable. Change the status only when naming a genuinely distinct phase helps the user; do not restate the heading in a second line. Replace progress with recovery actions when the state needs intervention, and honor reduced-motion preferences.
+A full transition screen uses the filled Worktable icon, one semibold General Sans heading, one General Sans live-status line, and one indeterminate cobalt progress line over the faded drafting backdrop. Keep the heading stable. Change the status only when naming a genuinely distinct phase helps the user; do not restate the heading in a second line. Replace progress with recovery actions when the state needs intervention, and honor reduced-motion preferences.
 
 This is a cross-runtime product contract, not a requirement for one shared component. Desktop’s trusted shell is the reference implementation (`apps/desktop/ui/src/screens/progress.tsx`), and the Gateway mirrors it in its self-contained HTML response. Add a shared React primitive only when a concrete React surface needs this full-screen lifecycle; ordinary web route, content, and action loading states continue to use their scoped treatments above.
 
@@ -251,10 +255,11 @@ function MyTable() {
 
 | Container                             | Type        | Size |
 | ------------------------------------- | ----------- | ---- |
-| Main content area (`<main>`)          | Bottom only | 32px |
+| Main content area (`<main>`)          | Vertical    | 32px |
+| Below a pinned Space tab row          | Top         | 20px |
 | Sidebar (via `ScrollFadeArea`)        | Vertical    | 32px |
-| Editor and primary artifact scrollers | Bottom only | 32px |
-| Thread conversation                   | Bottom only | 32px |
+| Editor and primary artifact scrollers | Vertical    | 32px |
+| Thread conversation                   | Vertical    | 32px |
 | Doc sidebar (outline panel)           | Vertical    | 32px |
 | Tables, code blocks, feature matrices | Horizontal  | 24px |
 | Icon picker grids                     | Vertical    | 20px |
@@ -262,7 +267,8 @@ function MyTable() {
 ### Rules
 
 - **Every scrollable container should have scroll-fade.** If it scrolls vertically, add `scroll-fade` + `useScrollFade`. If horizontally, add `scroll-fade-x` + `useScrollFadeX`.
-- **Do not stack a border and fade on the same edge.** The shared header owns the main viewport's top boundary with a quiet bottom border, so `<main>` disables its top fade and keeps only the bottom fade. Nested scroll regions retain both fades unless they have their own explicit edge treatment.
+- **Keep the title bar and tabs together.** Leave out full-width rules under both rows. Underline only the active tab. When content moves under a fixed header or pinned tabs, fade the content at that edge. Keep the labels, active indicator and actions fully visible. At the start of a list, show the first row at full contrast.
+- **Keep the first line of a Doc readable.** In reading previews, Markdown, text files and the editor, use `scroll-fade-bottom worktable-reading-scroll` with `useScrollFade`. Once the reader scrolls away from the top, a 1px divider appears inside the reading pane. It stops before the side panels and disappears back at the top. Fade the bottom only while more content follows. Use the same treatment on phones, including embedded Docs.
 - **Scroll fade CSS lives outside `@layer`** (same Tailwind v4 issue as glass).
 
 ## Tabs

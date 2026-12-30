@@ -127,43 +127,6 @@ export function Notices() {
   )
 }
 
-let paint: (color?: string) => void = () => {}
-
-/** Carries a bar at the foot of the screen on under the phone's own. */
-export function useFoot(color: string | false) {
-  useEffect(() => {
-    if (!color) return
-    paint(color)
-    return () => paint()
-  }, [color])
-}
-
-export function Foot() {
-  const { bottom } = useSafeAreaInsets()
-  const [backgroundColor, set] = useState<string>()
-  useEffect(() => {
-    paint = set
-    return () => {
-      paint = () => {}
-    }
-  }, [])
-  if (!backgroundColor) return null
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        position: "absolute",
-        right: 0,
-        bottom: 0,
-        left: 0,
-        // One more, or the screen shows as a line between the two.
-        height: bottom + 1,
-        backgroundColor,
-      }}
-    />
-  )
-}
-
 let dim: (on: boolean) => void = () => {}
 
 /** While a web dialog is open, dims the strip behind the clock with the page. */

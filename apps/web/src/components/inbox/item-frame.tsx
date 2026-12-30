@@ -162,7 +162,7 @@ function From({ item, children }: { item: PendingItem; children?: ReactNode }) {
 
 export function Asks({ children }: { children: ReactNode }) {
   return (
-    <h2 className="mt-5 font-display text-[1.625rem] leading-[1.2] font-semibold tracking-tight text-balance break-words">
+    <h2 className="mt-5 font-sans text-[1.625rem] leading-[1.2] font-semibold tracking-tight text-balance break-words">
       {children}
     </h2>
   )

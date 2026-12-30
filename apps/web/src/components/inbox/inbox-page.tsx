@@ -89,7 +89,7 @@ export function InboxPage() {
         (event.target as HTMLElement | null)?.closest(
           "input, textarea, select, [contenteditable=true], [role=tablist]"
         ) ||
-        document.querySelector("[role=dialog], [role=menu]")
+        document.querySelector("[role=dialog]:not([inert]), [role=menu]")
       )
         return
       event.preventDefault()

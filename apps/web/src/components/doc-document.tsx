@@ -2382,7 +2382,10 @@ function BlockNoteDocPage({
             to,
             idempotencyKey,
           })
-          if (!belowXl) setAnnotationsOpen(true)
+          if (!belowXl) {
+            setVersionsOpen(false)
+            setAnnotationsOpen(true)
+          }
         }}
       />
 
@@ -2396,7 +2399,10 @@ function BlockNoteDocPage({
               ...input,
               category: "comment",
             })
-            if (!belowXl) setAnnotationsOpen(true)
+            if (!belowXl) {
+              setVersionsOpen(false)
+              setAnnotationsOpen(true)
+            }
           }}
         />
       )}

@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Text, View } from "react-native"
 import { setStringAsync } from "expo-clipboard"
+import SearchIcon from "lucide-react-native/icons/search"
 import Archive from "lucide-react-native/icons/archive"
 import ArchiveRestore from "lucide-react-native/icons/archive-restore"
 import ArrowUpDown from "lucide-react-native/icons/arrow-up-down"
@@ -186,6 +187,11 @@ export function SpaceSheet({
       <Actions
         close={close}
         of={acts(
+          !archived && {
+            icon: SearchIcon,
+            label: "Search This Space",
+            run: () => nav.push("Search", { space: id }),
+          },
           !archived &&
             !!arrangement && {
               icon: pinned ? PinOff : Pin,

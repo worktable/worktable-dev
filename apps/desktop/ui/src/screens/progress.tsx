@@ -20,7 +20,7 @@ export function ProgressScreen({
       <BrandMark className="mb-5.5 size-16" />
       <h1
         id="progress-title"
-        className="font-display text-[clamp(34px,4vw,44px)] leading-[1.1] font-medium"
+        className="font-sans text-[clamp(34px,4vw,44px)] leading-[1.1] font-medium"
       >
         Preparing Worktable
       </h1>

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import { FlatList } from "react-native"
+import { renderPageScroll } from "./PageScroll"
 import { useIsFocused } from "@react-navigation/native"
 import Archive from "lucide-react-native/icons/archive"
 import Folder from "lucide-react-native/icons/folder"
@@ -37,8 +38,9 @@ function ArchivedSpaces({ navigation: nav }: Screen<"Archived">) {
   const rows = useMemo(() => (q.data ? spaceRows(q.data, true) : []), [q.data])
   return (
     <>
-      <Top place title="Archived Spaces" back={() => nav.goBack()} />
+      <Top title="Archived Spaces" back={() => nav.goBack()} />
       <FlatList
+        renderScrollComponent={renderPageScroll}
         data={rows}
         refreshControl={<Refresh {...pull} />}
         contentContainerStyle={listStyle}
@@ -122,8 +124,9 @@ function ArchivedDocs({
         )
   return (
     <>
-      <Top place title={title} sub={space.title} back={() => nav.goBack()} />
+      <Top title={space.title + " / " + title} back={() => nav.goBack()} />
       <FlatList
+        renderScrollComponent={renderPageScroll}
         data={nodes}
         refreshControl={<Refresh {...pull} />}
         contentContainerStyle={listStyle}

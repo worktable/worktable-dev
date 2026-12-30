@@ -166,3 +166,21 @@ test("pickers open in one click, cancel drafts, and keep link navigation separat
     .poll(async () => (await data()).metadata)
     .toEqual({ priority: 2 })
 })
+
+test("table editing keeps the collection menu and exit in reach on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(`${harness.webUrl}/spaces/inline-editing/records/tasks`)
+  const actions = page.getByRole("button", { name: "Collection actions" })
+  const view = page.getByRole("button", { name: "View options" })
+  await expect(actions).toBeInViewport({ ratio: 1 })
+  await view.click()
+  await page.getByRole("button", { name: "Edit table cells" }).click()
+  await expect(actions).toBeInViewport({ ratio: 1 })
+  await view.click()
+  const done = page.getByRole("button", { name: "Done editing table cells" })
+  await expect(done).toBeInViewport({ ratio: 1 })
+  await done.click()
+  await expect(done).toBeHidden()
+})

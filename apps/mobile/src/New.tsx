@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { FlatList, StyleSheet, Text, View } from "react-native"
+import { renderPageScroll } from "./PageScroll"
 import { SpaceChoices } from "./SpaceChoices"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
@@ -113,6 +114,7 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
       )}
       {participant === undefined ? (
         <FlatList
+          renderScrollComponent={renderPageScroll}
           data={people.data?.participants}
           ItemSeparatorComponent={FaceDivider}
           ListHeaderComponent={<SectionTitle title="To" />}

@@ -284,7 +284,7 @@ ${DOCUMENT_CONTENT_CSS}
 .unavailable { width: min(100%, 32rem); }
 .unavailable .large-mark { width: 3.75rem; height: 3.75rem; display: grid; place-items: center; margin: 0 auto 1.5rem; }
 .unavailable .large-mark svg { display: block; width: 100%; height: 100%; }
-.unavailable h1 { margin: 0; font-family: var(--font-display); font-size: 1.75rem; font-weight: 400; line-height: 1.2; letter-spacing: -.02em; }
+.unavailable h1 { margin: 0; font-size: 1.75rem; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
 .unavailable p { max-width: 28rem; margin: .875rem auto 0; color: var(--muted-foreground); }
 .comment-toggle, .comment-retry { min-height: 2rem; display: inline-flex; flex: none; align-items: center; margin-left: auto; padding: 0 .75rem; border: 1px solid var(--border-input); border-radius: .625rem; color: var(--foreground); background: var(--field); font: inherit; font-size: .8125rem; font-weight: 550; cursor: pointer; }
 .comment-retry { margin-left: 0; }

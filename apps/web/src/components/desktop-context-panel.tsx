@@ -1,4 +1,10 @@
-import type { ComponentType, ReactNode } from "react"
+import {
+  useContext,
+  useLayoutEffect,
+  type ComponentType,
+  type ReactNode,
+} from "react"
+import { SidebarContext } from "@/hooks/use-sidebar"
 import { ChevronsLeft } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
@@ -28,10 +34,17 @@ export function ContextPanelHeader({
   className?: string
 }) {
   return (
-    <div className={cn("flex shrink-0 items-center justify-between gap-3 p-4 pb-2", className)}>
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-between gap-3 p-4 pb-2",
+        className
+      )}
+    >
       <div className="flex min-w-0 items-center gap-2">
         {icon}
-        <Title className="text-sm leading-5 font-medium text-foreground">{title}</Title>
+        <Title className="text-sm leading-5 font-medium text-foreground">
+          {title}
+        </Title>
         {meta}
       </div>
       <div className="flex shrink-0 items-center gap-1">{actions}</div>
@@ -87,6 +100,15 @@ export function DesktopContextPanel({
   className?: string
   surfaceClassName?: string
 }) {
+  const setTotalPanelWidth = useContext(SidebarContext)?.setTotalPanelWidth
+  const panelWidth = width + PANEL_GUTTER * 2
+  useLayoutEffect(() => {
+    // On resize or close, subtract only the width this panel contributed.
+    if (!open || !setTotalPanelWidth) return
+    setTotalPanelWidth((total) => total + panelWidth)
+    return () => setTotalPanelWidth((total) => total - panelWidth)
+  }, [open, panelWidth, setTotalPanelWidth])
+
   return (
     <div
       className={cn(
@@ -95,7 +117,7 @@ export function DesktopContextPanel({
         className
       )}
       style={{
-        width: open ? width + PANEL_GUTTER * 2 : 0,
+        width: open ? panelWidth : 0,
         transition: resizing ? "none" : "width 300ms ease-out",
       }}
       aria-hidden={!open}

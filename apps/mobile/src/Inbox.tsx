@@ -1,6 +1,7 @@
 import { stamp } from "./dates"
 import { useEffect, useRef, useState } from "react"
 import { FlatList, Pressable, Text, View } from "react-native"
+import { useIsFocused } from "@react-navigation/native"
 import { useQueryClient } from "@tanstack/react-query"
 import { impactAsync, ImpactFeedbackStyle } from "expo-haptics"
 import Check from "lucide-react-native/icons/check"
@@ -19,8 +20,9 @@ import { pending as inWords, type Waiting } from "./model"
 import { Presence } from "./motion"
 import { open, type Nav } from "./navigation"
 import { fromRow, refresh, usePending, usePull, useRead } from "./session"
-import { Busy, Failure, listStyle, Refresh } from "./states"
+import { Busy, Failure, createListStyle, Refresh } from "./states"
 import { SwipeTabs } from "./SwipeTabs"
+import { renderPageScroll } from "./PageScroll"
 import { useScrollTop } from "./tabs"
 import {
   Avatar,
@@ -245,20 +247,21 @@ export function RequestCard({
   )
 }
 
-function NeedsYou({ nav }: { nav: Nav }) {
+function NeedsYou({ nav, shown }: { nav: Nav; shown: boolean }) {
   const pending = usePending()
   const pull = usePull(pending)
   const list = useRef<FlatList<Waiting>>(null)
-  useScrollTop("Inbox", list)
+  useScrollTop("Inbox", list, shown)
   if (pending.isError && !pending.data)
     return <Failure retry={() => void pending.refetch()} />
   return (
     <FlatList
+      renderScrollComponent={renderPageScroll}
       ref={list}
       data={pending.rows}
       refreshControl={<Refresh {...pull} />}
       keyExtractor={keyOf}
-      contentContainerStyle={listStyle}
+      contentContainerStyle={createListStyle}
       renderItem={({ item, index }) => (
         <RequestRow row={item} nav={nav} line={index > 0} />
       )}
@@ -282,6 +285,8 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
   const cache = useQueryClient()
   const history = useRead<{ items: unknown[] }>(historyPath, shown)
   const pull = usePull(history)
+  const list = useRef<FlatList<Waiting>>(null)
+  useScrollTop("Inbox", list, shown)
   // What closed since it was read moved here from the other list.
   const { dataUpdatedAt } = usePending()
   const read = useRef(dataUpdatedAt)
@@ -294,10 +299,12 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
     return <Failure retry={() => void history.refetch()} />
   return (
     <FlatList
+      renderScrollComponent={renderPageScroll}
+      ref={list}
       data={history.data ? inWords(history.data) : []}
       refreshControl={<Refresh {...pull} />}
       keyExtractor={keyOf}
-      contentContainerStyle={listStyle}
+      contentContainerStyle={createListStyle}
       ItemSeparatorComponent={Divider}
       renderItem={({ item }) => <HistoryRow row={item} nav={nav} />}
       ListEmptyComponent={
@@ -382,6 +389,7 @@ function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
 
 export function Inbox({ nav }: { nav: Nav }) {
   const [tab, show] = useState<"needs" | "history">("needs")
+  const focused = useIsFocused()
   return (
     <SwipeTabs
       label="Inbox"
@@ -391,12 +399,12 @@ export function Inbox({ nav }: { nav: Nav }) {
         {
           value: "needs",
           label: "Needs You",
-          content: <NeedsYou nav={nav} />,
+          content: <NeedsYou nav={nav} shown={focused && tab === "needs"} />,
         },
         {
           value: "history",
           label: "History",
-          content: <History nav={nav} shown={tab === "history"} />,
+          content: <History nav={nav} shown={focused && tab === "history"} />,
         },
       ]}
     />

@@ -16,6 +16,7 @@ import {
   Library as LibraryIcon,
   Inbox,
   MessageCircle,
+  Pencil,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import {
@@ -32,14 +33,17 @@ import { CrumbLink, PageDetailsSummary } from "@/components/breadcrumb"
 import { DocumentNodeIcon } from "@/components/document-node-icon"
 import { DocumentLifetimeControls } from "@/components/document-organize"
 import { ShareDocumentAction } from "@/components/share-document-action"
-import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
 import { useShareMode } from "@/hooks/use-document-share"
 import {
   useDocumentOrganizeActions,
   useTemporaryArchiveLabel,
 } from "@/hooks/use-document-organize"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
-import { narrowHeaderAction, usePageMeta } from "@/hooks/use-page-meta"
+import {
+  narrowHeaderAction,
+  usePageContextualAction,
+  usePageMeta,
+} from "@/hooks/use-page-meta"
 import type { PageOverflowAction } from "@/hooks/use-page-meta"
 import type { Breadcrumb } from "@/lib/breadcrumbs"
 import { documentPathIsAtOrBelow, documentPathKey } from "@/lib/document-views"
@@ -54,15 +58,22 @@ import { newestFirst, type TreeNode } from "@/lib/tree"
 
 const rowClass =
   "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-sm text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent active:bg-accent"
+
 const iconClass = "size-4 shrink-0 text-muted-foreground"
 
 /**
  * Narrow-screen header: the page title opens one sheet holding where the page
  * lives and everything the page can do, except its main action.
  */
-export function PageMenu() {
-  const crumbs = useBreadcrumbs()
+export default function PageMenu({
+  crumbs,
+  title,
+}: {
+  crumbs: Breadcrumb[]
+  title: string
+}) {
   const pageMeta = usePageMeta()
+  const contextual = usePageContextualAction()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [open, setOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -87,11 +98,6 @@ export function PageMenu() {
     documentKey !== null && pendingDocument === documentKey
   const shareMode = useShareMode(pageMeta?.shareTarget)
   const scrollRef = useScrollFade<HTMLDivElement>()
-  if (crumbs.length === 0) return null
-
-  // Panes that title themselves leave the header to name their location.
-  const title =
-    [...crumbs].reverse().find((crumb) => !crumb.mobileHidden) ?? crumbs[0]!
   const close = () => setOpen(false)
   const select = (action: () => void) => () => {
     setHandingOff(true)
@@ -101,11 +107,23 @@ export function PageMenu() {
 
   // Everything except the header's one action lives here.
   const shareTarget = pageMeta?.shareTarget
-  const inHeader = narrowHeaderAction(pageMeta)
+  const inHeader = contextual ? undefined : narrowHeaderAction(pageMeta)
   const menuActions = pageActions(
     pageMeta,
     shareMode ? () => setShareOpen(true) : undefined
   ).filter((action) => action.id !== inHeader)
+  if (contextual && pageMeta?.primaryAction) {
+    const action = pageMeta.primaryAction
+    menuActions.unshift({
+      id: "primary",
+      label: action.pending
+        ? (action.pendingLabel ?? action.label)
+        : action.label,
+      icon: action.icon ?? Pencil,
+      onSelect: action.onClick,
+      disabled: action.disabled || action.pending,
+    })
+  }
   const overflowActions = pageMeta?.overflowActions ?? []
 
   return (
@@ -123,7 +141,7 @@ export function PageMenu() {
           // The whole stretch between the logo and the actions opens it.
           className="group/title flex min-h-11 w-full min-w-0 items-center gap-1 rounded-md text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          <span className="truncate">{title.label}</span>
+          <span className="truncate">{title}</span>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-popup-open/title:rotate-180" />
         </HeaderSheetTrigger>
         <HeaderSheetContent
@@ -480,22 +498,22 @@ function CrumbIcon({
     crumb.role === "inbox"
       ? Inbox
       : crumb.role === "home"
-      ? House
-      : crumb.role === "spaces"
-        ? LayoutGrid
-      : crumb.role === "activity"
-        ? History
-        : crumb.role === "recent"
-        ? Clock3
-        : crumb.role === "library"
-        ? LibraryIcon
-        : crumb.role === "collection"
-        ? Database
-        : crumb.role === "threads" || crumb.role === "thread"
-          ? MessageCircle
-          : crumb.role === "folder"
-            ? Folder
-            : FileText
+        ? House
+        : crumb.role === "spaces"
+          ? LayoutGrid
+          : crumb.role === "activity"
+            ? History
+            : crumb.role === "recent"
+              ? Clock3
+              : crumb.role === "library"
+                ? LibraryIcon
+                : crumb.role === "collection"
+                  ? Database
+                  : crumb.role === "threads" || crumb.role === "thread"
+                    ? MessageCircle
+                    : crumb.role === "folder"
+                      ? Folder
+                      : FileText
   return <RoleIcon className={className} />
 }
 
@@ -716,7 +734,9 @@ function FolderRow({
       <button
         type="button"
         aria-expanded={expanded}
-        aria-label={expanded ? `Collapse ${node.label}` : `Expand ${node.label}`}
+        aria-label={
+          expanded ? `Collapse ${node.label}` : `Expand ${node.label}`
+        }
         onClick={() => onExpandedChange(!expanded)}
         className="-ml-3 flex size-11 shrink-0 items-center justify-center rounded-lg transition-colors outline-none hover:bg-accent focus-visible:bg-accent active:bg-accent"
       >

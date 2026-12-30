@@ -77,7 +77,7 @@ export function FilePage({
   const setPageMeta = useSetPageMeta()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const fade = useScrollFade<HTMLDivElement>(8, { top: false })
+  const fade = useScrollFade<HTMLDivElement>()
   const picker = useRef<HTMLInputElement>(null)
   const article = useRef<HTMLElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -388,7 +388,11 @@ export function FilePage({
       <div
         ref={fade}
         data-document-scroll-root
-        className="scroll-fade h-full w-full flex-1 overflow-auto"
+        className={`h-full w-full flex-1 overflow-auto ${
+          view === "text"
+            ? "scroll-fade-bottom worktable-reading-scroll"
+            : "scroll-fade"
+        }`}
       >
         <article
           ref={article}

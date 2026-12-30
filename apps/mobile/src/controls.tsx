@@ -32,7 +32,11 @@ import { useStill } from "./motion"
 import { ownSwipe } from "./Swipe"
 import { useColors } from "./theme"
 
-type Press = Omit<ComponentProps<typeof Pressable>, "style" | "children"> & {
+type Press = Omit<
+  ComponentProps<typeof Pressable>,
+  "style" | "children" | "onLongPress"
+> & {
+  onLongPress?: () => void
   children: ReactNode
   style?: StyleProp<ViewStyle>
 }
@@ -80,6 +84,19 @@ export function useTap({
   }
 }
 
+/** VoiceOver and TalkBack expose the same menu without requiring a hold. */
+function menuAction(
+  open?: () => void
+): Pick<Press, "accessibilityActions" | "onAccessibilityAction"> {
+  if (!open) return {}
+  return {
+    accessibilityActions: [{ name: "menu", label: "Show actions" }],
+    onAccessibilityAction: ({ nativeEvent }) => {
+      if (nativeEvent.actionName === "menu") open()
+    },
+  }
+}
+
 /** A row people tap: it tints under the finger. */
 export function PressRow({ style, children, ...props }: Press) {
   const c = useColors()
@@ -89,6 +106,7 @@ export function PressRow({ style, children, ...props }: Press) {
       accessibilityRole="button"
       // Long enough that a scroll which starts on a row doesn't tint it.
       unstable_pressDelay={50}
+      {...menuAction(props.onLongPress)}
       {...props}
       {...tap}
       style={({ pressed }) => [style, pressed && { backgroundColor: c.press }]}
@@ -117,6 +135,7 @@ export function PressTile({ style, children, ...props }: Press) {
       <Pressable
         accessibilityRole="button"
         unstable_pressDelay={50}
+        {...menuAction(props.onLongPress)}
         {...props}
         {...tap}
         onPressIn={() => to(0.97)}

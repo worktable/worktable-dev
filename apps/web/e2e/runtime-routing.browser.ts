@@ -103,3 +103,53 @@ test("a selected Cloud Worktable survives hydration, navigation and direct reloa
   // test ends would otherwise fail it.
   await page.unrouteAll({ behavior: "ignoreErrors" })
 })
+
+test("keyboard navigation stays in the open drawer and skips it after Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${harness.webUrl}/spaces/mounted-tools/records/tasks`)
+  const opener = page.getByRole("button", { name: "Toggle sidebar" })
+  const drawer = page.getByRole("dialog", { name: "Navigation" })
+  await opener.click()
+  const home = drawer.getByRole("link", { name: "Home", exact: true })
+  // Tab from the last control must wrap into the drawer.
+  await drawer.getByRole("button", { name: /^Settings/ }).focus()
+  await page.keyboard.press("Tab")
+  await expect(drawer.locator(":focus")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(drawer).toBeHidden()
+  await expect(opener).toBeFocused()
+  await page.keyboard.press("Tab")
+  const closed = page.locator('[data-slot="mobile-navigation-drawer"]')
+  await expect(closed).toBeAttached()
+  await expect(closed.locator(":focus")).toHaveCount(0)
+
+  await opener.click()
+  await drawer.getByRole("button", { name: "Search", exact: true }).click()
+  await expect(drawer).toBeHidden()
+  await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(opener).toBeFocused()
+
+  await opener.click()
+  await home.click()
+  await expect(page).toHaveURL(harness.webUrl + "/")
+  await expect(page.locator('[data-scroll-restoration-id="main"]')).toBeFocused()
+})
+
+test("a resize that undocks navigation releases the page and saves the width", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await page.goto(harness.webUrl)
+  const handle = page.getByRole("separator", { name: "Resize sidebar" })
+  await expect(handle).toBeVisible()
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, 100)
+  await page.mouse.down()
+  await expect(page.locator("body")).toHaveAttribute("data-resizing", "")
+  await page.mouse.move(430, 100)
+  await expect(handle).toHaveCount(0)
+  await page.mouse.up()
+  await expect(page.locator("body")).not.toHaveAttribute("data-resizing", "")
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.reload()
+  await expect(handle).toHaveAttribute("aria-valuenow", "430")
+})

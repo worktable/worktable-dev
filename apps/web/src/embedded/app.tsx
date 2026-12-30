@@ -15,12 +15,12 @@ import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { EmbeddedHeader } from "./header"
 
 // No sidebar here; pages only read whether one is open beside them.
-const NO_SIDEBAR = { open: false, setOpen: () => {}, toggle: () => {} }
+const NO_SIDEBAR = { open: false, overlay: false, setOpen: () => {}, toggle: () => {} }
 
 /** The open page and its dialogs, with nothing of the web app around it. */
 export function EmbeddedShell() {
   const { theme } = useTheme()
-  const mainRef = useScrollFade<HTMLElement>(8, { top: false })
+  const mainRef = useScrollFade<HTMLElement>()
   return (
     <PageMetaProvider>
       <SidebarContext.Provider value={NO_SIDEBAR}>

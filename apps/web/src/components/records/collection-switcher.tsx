@@ -26,7 +26,7 @@ export function CollectionSwitcher({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={<button type="button" />}
-        className="flex h-9 max-w-64 min-w-0 shrink-0 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent data-popup-open:bg-accent"
+        className="flex h-11 max-w-[45%] sm:h-9 sm:max-w-64 min-w-0 shrink-0 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent data-popup-open:bg-accent"
       >
         <Database className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">{name}</span>

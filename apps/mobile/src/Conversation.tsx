@@ -12,6 +12,7 @@ import {
   Keyboard,
   Platform,
   Pressable,
+  Text,
   View,
 } from "react-native"
 import { Alert } from "./alert"
@@ -19,7 +20,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useIsFocused } from "@react-navigation/native"
 import { selectionAsync } from "expo-haptics"
 import ArrowDown from "lucide-react-native/icons/arrow-down"
-import More from "lucide-react-native/icons/ellipsis"
+import SearchIcon from "lucide-react-native/icons/search"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import { directAgentIdentity } from "../../../packages/types/src/thread-compose"
 import type {
@@ -68,6 +69,7 @@ import { Docked } from "./Docked"
 import { FailureSheet, MessageSheet } from "./MessageSheet"
 import { useThreadChanges } from "./thread-changes"
 import { KeyboardRoom } from "./KeyboardRoom"
+import { ScrollFade } from "./PageScroll"
 import { useClosed, useQuestions } from "./questions"
 import { noteRecent } from "./recent"
 import {
@@ -186,16 +188,26 @@ export function ConversationView({
   const words = useRef<WordSelection>(null)
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
+  const [above, setAbove] = useState(false)
   const follow = useFollow(nav)
   const list = useRef<FlatList<Row>>(null)
-  const hidden = useRef(0)
+  // The list is inverted. Its top edge moves when the keyboard covers the
+  // composer, even if the scroll offset hasn't changed.
+  const bounds = useRef({ content: 0, height: 0, offset: 0, hidden: 0 })
+  function measure(change: Partial<typeof bounds.current>) {
+    const { content, height, offset, hidden } = Object.assign(
+      bounds.current,
+      change
+    )
+    setAbove(height > 0 && content - height + hidden - offset > 4)
+  }
   /** Puts a message halfway up what the keyboard leaves in sight. */
   const jump = (index: number, animated: boolean) =>
     list.current?.scrollToIndex({
       index,
       animated,
       viewPosition: 0.55,
-      viewOffset: -0.55 * hidden.current,
+      viewOffset: -0.55 * bounds.current.hidden,
     })
   const sending = useRef(0)
   const [startedWith] = useState(
@@ -480,26 +492,18 @@ export function ConversationView({
       />
     )
   }
-  const sub = others.map((m) => m.name).join(", ")
   const heading = (
     <Top
       title={thread?.title || t.title}
-      sub={
-        offline
-          ? "Waiting for connection"
-          : sub && sub !== thread?.title
-            ? sub
-            : undefined
-      }
       onPress={read && (() => setMenu({ kind: "details" }))}
       back={() => nav.goBack()}
       right={
         read && (
           <Action
-            icon={More}
+            icon={SearchIcon}
             compact
-            label="Thread Options"
-            onPress={() => setMenu({ kind: "details" })}
+            label="Search This Thread"
+            onPress={() => nav.push("Search", { thread: t })}
           />
         )
       }
@@ -622,9 +626,16 @@ export function ConversationView({
   return (
     <>
       {heading}
+      {offline && (
+        <Text
+          style={[s.small, s.inset, { paddingVertical: 6, color: c.muted }]}
+        >
+          Waiting for connection
+        </Text>
+      )}
       <View style={[s.fill, { backgroundColor: c.chat }]}>
         <KeyboardRoom
-          hidden={hidden}
+          onHiddenChange={(hidden) => measure({ hidden })}
           list={
             !rows.length && !questions ? (
               <Opening />
@@ -667,14 +678,19 @@ export function ConversationView({
                       Platform.OS === "ios" ? "handled" : "always"
                     }
                     scrollEventThrottle={64}
+                    onLayout={({ nativeEvent }) =>
+                      measure({ height: nativeEvent.layout.height })
+                    }
                     onScroll={({ nativeEvent }) => {
+                      measure({ offset: nativeEvent.contentOffset.y })
                       setAway(nativeEvent.contentOffset.y > 500)
                       setBelow(nativeEvent.contentOffset.y > 4)
                       place(nativeEvent.contentOffset.y < 60)
                     }}
                     // The list keeps its place as it grows, except for what was
                     // just sent from here.
-                    onContentSizeChange={() => {
+                    onContentSizeChange={(_, content) => {
+                      measure({ content })
                       if (Date.now() - sending.current < 1500)
                         list.current?.scrollToOffset({
                           offset: 0,
@@ -731,19 +747,7 @@ export function ConversationView({
                   />
                 </SelectWords>
                 {/* What goes on below fades out above the composer. */}
-                {below && (
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: "absolute",
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      height: 32,
-                      experimental_backgroundImage: `linear-gradient(to bottom, ${c.chat}00, ${c.chat})`,
-                    }}
-                  />
-                )}
+                {below && <ScrollFade edge="bottom" color={c.chat} />}
                 {away && (
                   <Pressable
                     accessibilityRole="button"
@@ -816,6 +820,7 @@ export function ConversationView({
             )
           }
         />
+        {above && rows.length > 0 && <ScrollFade color={c.chat} />}
       </View>
       {menu?.kind === "details" && read && (
         <ThreadSheet
@@ -826,10 +831,6 @@ export function ConversationView({
           working={working}
           failed={progress.failed}
           close={() => setMenu(undefined)}
-          search={() => {
-            setMenu(undefined)
-            nav.push("Search", { thread: t })
-          }}
           jump={actions.jump}
           follow={follow}
         />

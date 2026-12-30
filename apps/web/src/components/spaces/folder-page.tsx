@@ -176,7 +176,7 @@ export default function NarrowFolderPage({
         </Link>
       )}
       <header className="mt-1 flex items-start justify-between gap-4">
-        <h1 className="flex min-w-0 items-center gap-3 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground">
+        <h1 className="flex min-w-0 items-center gap-3 font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground">
           <FolderOpen className="size-6 shrink-0 text-primary/60" />
           <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
         </h1>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { AppState, FlatList, Text } from "react-native"
+import { renderPageScroll } from "./PageScroll"
 import { useQuery } from "@tanstack/react-query"
 import SquarePen from "lucide-react-native/icons/square-pen"
 import StickyNote from "lucide-react-native/icons/sticky-note"
@@ -37,6 +38,7 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
   if (q.isError && !q.data) return <Failure retry={() => void q.refetch()} />
   return (
     <FlatList
+      renderScrollComponent={renderPageScroll}
       data={q.data?.items.filter((n) =>
         n.body.toLowerCase().includes(filter.toLowerCase())
       )}
@@ -47,6 +49,11 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
       ItemSeparatorComponent={IconDivider}
       ListHeaderComponent={
         <>
+          <Text
+            style={[s.small, s.inset, { color: c.muted, paddingVertical: 10 }]}
+          >
+            On this phone
+          </Text>
           {!!q.data?.damaged && (
             <Text style={[s.body, s.inset, { color: c.warning }]}>
               Some notes couldn’t be opened. Their files are still on this
@@ -83,9 +90,7 @@ export function NotesScreen({ navigation: nav }: Screen<"Notes">) {
   return (
     <>
       <Top
-        place
         title="Private Notes"
-        sub="On this phone"
         back={() => nav.goBack()}
         right={
           <Action

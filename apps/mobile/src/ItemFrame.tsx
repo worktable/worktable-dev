@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react"
-import { Pressable, ScrollView, Text, View } from "react-native"
+import { Pressable, Text, View } from "react-native"
+import { PageScroll } from "./PageScroll"
 import type { LucideIcon } from "lucide-react-native"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
@@ -129,7 +130,7 @@ export function ItemFrame({
     )
   return (
     <View style={s.fill}>
-      <ScrollView
+      <PageScroll
         keyboardShouldPersistTaps="handled"
         directionalLockEnabled
         contentContainerStyle={{
@@ -141,7 +142,7 @@ export function ItemFrame({
       >
         {from}
         {children}
-      </ScrollView>
+      </PageScroll>
       {(footer || steps) && (
         <View
           style={{

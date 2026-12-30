@@ -133,7 +133,7 @@ export function WelcomeDialog({
                 aria-hidden={!shown}
                 className={cn("[grid-area:1/1]", !shown && "invisible")}
               >
-                <Title className="font-display text-2xl leading-tight font-semibold tracking-tight text-foreground sm:text-3xl">
+                <Title className="font-sans text-2xl leading-tight font-semibold tracking-tight text-foreground sm:text-3xl">
                   {screen.title}
                 </Title>
                 <Line className="mt-2 text-sm leading-relaxed text-muted-foreground sm:text-[0.9375rem]">
@@ -370,7 +370,7 @@ function PagePicture() {
           <i className="h-1 w-4 rounded-full bg-border" />
         </div>
         <div className="px-2.5 pt-2">
-          <p className="font-display text-[0.8125rem] leading-none font-semibold text-foreground">
+          <p className="font-sans text-[0.8125rem] leading-none font-semibold text-foreground">
             {words.title}
           </p>
           <i className="mt-1.5 block h-1 w-28 rounded-full bg-border" />

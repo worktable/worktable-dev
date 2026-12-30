@@ -5,13 +5,17 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react"
-import { Animated, RefreshControl, Text, View } from "react-native"
+import { Platform, Animated, RefreshControl, Text, View } from "react-native"
 import CircleAlert from "lucide-react-native/icons/circle-alert"
 import { useStill } from "./motion"
 import { radius, Empty, layout as s, Top, useColors } from "./ui"
 
 /** A list that is as tall as its screen, so a short one still pulls down. */
 export const listStyle = { flexGrow: 1, paddingBottom: 32 }
+
+/** Let the last item scroll clear of Android's floating Create action. */
+export const createListStyle =
+  Platform.OS === "android" ? { ...listStyle, paddingBottom: 88 } : listStyle
 
 export function Failure({
   title = "Couldn’t load this",

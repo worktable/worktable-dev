@@ -704,7 +704,7 @@ function EditorInner({
     [links]
   )
 
-  const scrollFadeRef = useScrollFade<HTMLDivElement>(8, { top: false })
+  const scrollFadeRef = useScrollFade<HTMLDivElement>()
   const editorScrollRef = useRef<HTMLDivElement>(null)
   const editorContainerRef = useRef<HTMLDivElement>(null)
   const paneWidthRef = usePaneWidth<HTMLDivElement>()
@@ -767,7 +767,7 @@ function EditorInner({
   return (
     <div
       ref={setEditorScrollRef}
-      className="scroll-fade worktable-editor-scroll-root h-full w-full overflow-auto"
+      className="scroll-fade-bottom worktable-reading-scroll worktable-editor-scroll-root h-full w-full overflow-auto"
       onPointerDownCapture={markGesture}
       onPointerUpCapture={markGesture}
       onKeyDownCapture={(event) => {

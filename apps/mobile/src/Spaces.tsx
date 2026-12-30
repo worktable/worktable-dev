@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react"
 import { SectionList, Text, View } from "react-native"
+import { renderPageScroll } from "./PageScroll"
 import Archive from "lucide-react-native/icons/archive"
 import Ellipsis from "lucide-react-native/icons/ellipsis"
 import Layers from "lucide-react-native/icons/layers"
@@ -9,7 +10,7 @@ import { arranged, spaceRows, type Row } from "./model"
 import type { Nav } from "./navigation"
 import { homeFeed, usePull, useRead, useSpaces } from "./session"
 import { GroupSheet, SpaceSheet } from "./SpaceSheet"
-import { Busy, Failure, listStyle, Refresh } from "./states"
+import { Busy, Failure, createListStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   Action,
@@ -107,8 +108,9 @@ export function Spaces({ nav }: { nav: Nav }) {
   return (
     <>
       <SectionList
+        renderScrollComponent={renderPageScroll}
         ref={list}
-        contentContainerStyle={listStyle}
+        contentContainerStyle={createListStyle}
         sections={sections}
         stickySectionHeadersEnabled={false}
         keyExtractor={(row) => row.path}

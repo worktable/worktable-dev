@@ -185,6 +185,18 @@ test("mentions, response requests and live messages preserve the reader’s inte
   await expect(composer).toBeEnabled()
   consoleErrors.length = 0
 
+  const viewportSize = page.viewportSize()!
+  await composer.fill("Unsent reply")
+  for (const width of [767, 768]) {
+    await page.setViewportSize({ width, height: viewportSize.height })
+    await expect(
+      page.getByRole("button", { name: "Send message" })
+    ).toBeInViewport({ ratio: 1 })
+    await expect(composer).toHaveValue("Unsent reply")
+  }
+  await page.setViewportSize(viewportSize)
+  await expect(composer).toHaveValue("Unsent reply")
+
   await composer.fill("Please ask @Fi")
   await page.getByRole("option", { name: "Finn", exact: true }).click()
   await composer.fill(`${await composer.inputValue()} for a passive review.`)

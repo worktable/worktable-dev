@@ -20,7 +20,7 @@ export function AllSpaces() {
     })
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8">
-      <h1 className="mb-3 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground">
+      <h1 className="mb-3 font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground">
         Spaces
       </h1>
       <ul className="divide-y divide-border/60">

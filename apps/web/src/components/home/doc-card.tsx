@@ -442,7 +442,7 @@ export function DocCard({
                 {place}
               </span>
             )}
-            <span className="pointer-events-none line-clamp-3 font-display text-[1.0625rem] leading-6 font-semibold text-foreground">
+            <span className="pointer-events-none line-clamp-3 font-sans text-[1.0625rem] leading-6 font-semibold text-foreground">
               {doc.title}
             </span>
           </>

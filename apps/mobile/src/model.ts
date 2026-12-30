@@ -501,6 +501,12 @@ export function webMessage(raw: string, nonce: string): WebMessage | undefined {
   }
 }
 
+/** A link can open screens above a private note. Only the editor may discard it. */
+export function tabPopCount(routes: readonly { name: string }[]) {
+  const note = routes.findLastIndex((route) => route.name === "Capture")
+  return routes.length - 1 - Math.max(0, note)
+}
+
 // Parse the canonical global and Space-scoped routes. Keep the message anchor
 // when a conversation is opened through a search result, link or notification.
 export function destination(path: string) {
@@ -522,8 +528,11 @@ export function destination(path: string) {
     }
   if (route === "/threads")
     return { kind: "tab" as const, page: "Threads" as const }
-  if (!route && !url.hash && !url.search)
-    return { kind: "tab" as const, page: "Home" as const }
+  if (!url.hash && !url.search) {
+    if (!route) return { kind: "tab" as const, page: "Home" as const }
+    if (route === "/inbox") return { kind: "tab" as const, page: "Inbox" as const }
+    if (route === "/spaces") return { kind: "tab" as const, page: "Spaces" as const }
+  }
   if (route === "/activity")
     return {
       kind: "activity" as const,

@@ -10,17 +10,18 @@ import type { ColumnPrefs } from "@/lib/records"
 /** Visibility + manual order for the grid's columns (localStorage-backed). */
 export function ColumnConfig({
   columns,
+  hiddenCount,
   prefs,
   onChange,
 }: {
   /** In display order (order prefs already applied). */
   columns: RecordFieldColumn[]
+  hiddenCount: number
   prefs: ColumnPrefs
   onChange: (prefs: ColumnPrefs) => void
 }) {
   const scrollRef = useScrollFade<HTMLDivElement>()
   const hidden = new Set(prefs.hidden)
-  const hiddenCount = columns.filter((column) => hidden.has(column.key)).length
 
   const toggle = (key: string) => {
     onChange({

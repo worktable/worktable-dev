@@ -260,7 +260,7 @@ export function LibraryColumn({
           {mark}
           <h1
             data-page-title
-            className="min-w-0 truncate font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]"
+            className="min-w-0 truncate font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]"
           >
             {title}
           </h1>

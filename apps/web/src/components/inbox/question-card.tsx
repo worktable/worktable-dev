@@ -70,7 +70,7 @@ export function QuestionCard({
         event.altKey ||
         !/^[1-4]$/.test(event.key) ||
         at?.closest("input, textarea, select, [contenteditable=true]") ||
-        [...document.querySelectorAll("[role=dialog], [role=menu]")].some(
+        [...document.querySelectorAll("[role=dialog]:not([inert]), [role=menu]")].some(
           (open) => !open.contains(card.current)
         )
       )
@@ -126,7 +126,7 @@ export function QuestionCard({
           compact
             ? "text-base leading-[1.375rem] font-semibold"
             : cn(
-                "font-display text-[1.625rem] leading-[1.2] font-semibold tracking-tight text-balance",
+                "font-sans text-[1.625rem] leading-[1.2] font-semibold tracking-tight text-balance",
                 set.questions.length > 1 ? "mt-2.5" : "mt-5"
               )
         )}

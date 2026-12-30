@@ -5,6 +5,7 @@ import type { PointerEvent, RefObject } from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 
 import { cn } from "@worktable/ui/lib/utils"
+import "../styles/header-sheet.css"
 
 const PopupRefContext = createContext<RefObject<HTMLDivElement | null> | null>(
   null
@@ -65,8 +66,6 @@ function HeaderSheetContent({
         anchor={anchor}
         side="bottom"
         align="start"
-        // Cover the header's bottom border with the sheet's own edge.
-        sideOffset={-1}
         collisionPadding={0}
         className="header-sheet-positioner z-40 outline-none"
       >

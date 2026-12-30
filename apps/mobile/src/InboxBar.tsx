@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
-import { useIsFocused } from "@react-navigation/native"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import { itemVerb } from "../../web/src/lib/inbox-words"
 import { carrying, Opened, type ItemNav } from "./Item"
 import { ItemPlace } from "./ItemFrame"
 import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
-import { useFoot } from "./Notice"
 import { useClosed, useQuestions } from "./questions"
 import { usePending } from "./session"
 import { Action, layout as s, radius, useColors } from "./ui"
@@ -63,8 +61,6 @@ export function InboxBar({
   )
   // Out of the way of someone writing in the Doc.
   const away = !row || (typing && !open)
-  const here = useIsFocused()
-  useFoot(here && !away && c.card)
   if (away) return null
   const choices = questions?.question.choices
   const only =

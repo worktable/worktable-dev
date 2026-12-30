@@ -140,7 +140,7 @@ export function PanelShell() {
   useEffect(() => {
     if (theme !== hostTheme) setTheme(hostTheme)
   }, [theme, hostTheme, setTheme])
-  const mainRef = useScrollFade<HTMLElement>(8, { top: false })
+  const mainRef = useScrollFade<HTMLElement>()
   useEffect(() => {
     loader.ready()
     const timer = setTimeout(() => void loadCommentBox(), 2_000)
@@ -173,7 +173,7 @@ export function PanelShell() {
     >
       <header
         data-worktable-app-header
-        className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 px-2 select-none print:hidden"
+        className="flex h-12 shrink-0 items-center gap-1 px-2 select-none print:hidden"
       >
         {canGoBack ? (
           <HeaderButton

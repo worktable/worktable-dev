@@ -59,7 +59,7 @@ export function DisplayTitle({
     <h1
       id={id}
       className={cn(
-        "font-display text-[clamp(36px,4.2vw,48px)] leading-[1.08] font-medium tracking-[-0.005em] text-balance",
+        "font-sans text-[clamp(36px,4.2vw,48px)] leading-[1.08] font-medium tracking-[-0.005em] text-balance",
         className
       )}
     >

@@ -86,7 +86,7 @@ export default function MediaFileView({
   const canEdit = capabilities.edit !== false && !archived
   const canComment =
     capabilities.annotations && (capabilities.comment ?? canEdit) && !archived
-  const fade = useScrollFade<HTMLDivElement>(8, { top: false })
+  const fade = useScrollFade<HTMLDivElement>()
   const client = useQueryClient()
   const navigate = useNavigate()
   const search = useLocation({ select: (loc) => loc.searchStr })

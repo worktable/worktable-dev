@@ -67,7 +67,7 @@ export function NewThreadPanel({
         </Button>
         <div>
           <p className="text-xs text-muted-foreground">Threads</p>
-          <h2 className="font-display text-lg font-semibold">New thread</h2>
+          <h2 className="font-sans text-lg font-semibold">New thread</h2>
         </div>
       </header>
 

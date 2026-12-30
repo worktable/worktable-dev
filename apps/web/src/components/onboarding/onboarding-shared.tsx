@@ -7,7 +7,7 @@ export function StepHeading({
 }) {
   return (
     <div>
-      <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
+      <h1 className="font-sans text-3xl font-semibold tracking-tight text-foreground">
         {title}
       </h1>
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">

@@ -5,6 +5,7 @@ import Archive from "lucide-react-native/icons/archive"
 import ArchiveRestore from "lucide-react-native/icons/archive-restore"
 import Clock from "lucide-react-native/icons/clock-3"
 import Copy from "lucide-react-native/icons/copy"
+import FolderOpen from "lucide-react-native/icons/folder-open"
 import FolderInput from "lucide-react-native/icons/folder-input"
 import House from "lucide-react-native/icons/house"
 import Infinite from "lucide-react-native/icons/infinity"
@@ -12,6 +13,7 @@ import LinkIcon from "lucide-react-native/icons/link"
 import Pencil from "lucide-react-native/icons/pencil"
 import Pin from "lucide-react-native/icons/pin"
 import PinOff from "lucide-react-native/icons/pin-off"
+import SearchIcon from "lucide-react-native/icons/search"
 import Trash from "lucide-react-native/icons/trash-2"
 import type {
   DocumentListItem,
@@ -152,6 +154,8 @@ function DeleteForm({
  * it is listed.
  */
 export function DocSheet({
+  parent,
+  searchSpace,
   row,
   archived = false,
   close,
@@ -160,6 +164,8 @@ export function DocSheet({
 }: {
   row: Row
   archived?: boolean
+  parent?: { name: string; open: () => void }
+  searchSpace?: () => void
   close: () => void
   /** It has another path now, for a screen that is open on it. */
   moved?: (to: Exclude<Moved, { problem: string }>) => void
@@ -256,6 +262,12 @@ export function DocSheet({
       <Actions
         close={close}
         of={acts(
+          parent && { icon: FolderOpen, label: parent.name, run: parent.open },
+          searchSpace && {
+            icon: SearchIcon,
+            label: "Search This Space",
+            run: searchSpace,
+          },
           {
             icon: LinkIcon,
             label: "Copy Link",

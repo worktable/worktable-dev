@@ -478,7 +478,13 @@ export function FilePreviews({
     <FullScreen dark={photo} close={saving ? back : close}>
       {saving ? (
         <>
-          <Top title="Save to Space" sub={name} back={back} />
+          <Top title="Save to Space" back={back} />
+          <Text
+            style={[s.inset, s.detail, { color: c.muted, paddingVertical: 8 }]}
+            numberOfLines={2}
+          >
+            {name}
+          </Text>
           <SaveToSpace path={path} done={back} />
         </>
       ) : (

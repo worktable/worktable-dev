@@ -471,7 +471,7 @@ export function GettingStartedHome() {
     <PageWithActivity className="xl:h-auto xl:min-h-0 xl:flex-1">
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
+          <h1 className="font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
             Getting Started
           </h1>
           <p className="mt-1.5 text-[0.95rem] leading-6 text-muted-foreground">

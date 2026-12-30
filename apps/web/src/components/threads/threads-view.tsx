@@ -65,6 +65,8 @@ import {
   TooltipTrigger,
 } from "@worktable/ui/components/tooltip"
 import { ResizeHandle } from "@worktable/ui/components/resize-handle"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { threadListSize, conversationMin } from "@/hooks/use-overlay-sidebar"
 import { useResizable } from "@worktable/ui/hooks/use-resizable"
 import { toast } from "@worktable/ui/components/sonner"
 
@@ -179,7 +181,9 @@ type ThreadDraftIntent = Pick<
 export function ThreadsView({ ...props }: ThreadsViewProps) {
   const workspaceQuery = useWorkspace()
   // A link that asks for a new thread opens on it, not on the list.
-  const asksForNew = useLocation({ select: (at) => at.state.newThread === true })
+  const asksForNew = useLocation({
+    select: (at) => at.state.newThread === true,
+  })
   const [mobileNewOpen, setMobileNewOpen] = useState(asksForNew)
 
   if (!workspaceQuery.data) {
@@ -274,11 +278,22 @@ function ThreadsLayout({
   const onNavigateNewRef = useRef(onNavigateNew)
   const threadListResize = useResizable({
     edge: "right",
-    defaultSize: 360,
-    minSize: 280,
-    maxSize: 480,
-    storageKey: "worktable-thread-list-width",
+    ...threadListSize,
   })
+  const phone = useIsMobile()
+  const panes = useRef<HTMLElement>(null)
+  const [split, setSplit] = useState(false)
+  useLayoutEffect(() => {
+    const node = panes.current!
+    const update = () =>
+      setSplit(
+        !phone && node.clientWidth >= threadListResize.size + conversationMin
+      )
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [phone, threadListResize.size])
 
   useEffect(() => {
     onNavigateNewRef.current = onNavigateNew
@@ -294,10 +309,10 @@ function ThreadsLayout({
   const showMobileDetail = Boolean(threadId) || mobileNewOpen
 
   return (
-    <main className="flex h-full min-h-0 bg-background">
+    <main ref={panes} className="flex h-full min-h-0 bg-background">
       <aside
-        className={`relative min-h-0 w-full shrink-0 bg-background md:w-[var(--thread-list-width)] md:border-r md:border-border/60 ${
-          showMobileDetail ? "hidden md:flex" : "flex"
+        className={`relative min-h-0 shrink-0 bg-background ${split ? "w-[var(--thread-list-width)] border-r border-border/60" : "w-full"} ${
+          showMobileDetail && !split ? "hidden" : "flex"
         } flex-col`}
         style={
           {
@@ -335,16 +350,25 @@ function ThreadsLayout({
         <ResizeHandle
           {...threadListResize.handleProps}
           aria-label="Resize thread list"
-          className="-right-1 hidden md:block"
+          className={split ? "-right-1" : "hidden"}
         />
       </aside>
 
       <section
         data-surface="conversation"
         className={`min-h-0 min-w-0 flex-1 bg-background ${
-          showMobileDetail ? "flex" : "hidden md:flex"
+          showMobileDetail || split ? "flex" : "hidden"
         } flex-col`}
       >
+        {!phone && !split && showMobileDetail && (
+          <Button
+            variant="ghost"
+            className="h-11 shrink-0 self-start"
+            onClick={() => navigateNew(false)}
+          >
+            Back to threads
+          </Button>
+        )}
         <ThreadDetail
           key={`${threadLocationKey(selectedLocation)}:${threadId}`}
           threadId={threadId}
@@ -358,6 +382,7 @@ function ThreadsLayout({
           drafts={drafts}
           commitDrafts={commitDrafts}
           navigateNew={navigateNew}
+          showBack={phone && showMobileDetail}
         />
       </section>
     </main>
@@ -376,6 +401,7 @@ function ThreadDetail({
   drafts,
   commitDrafts,
   navigateNew,
+  showBack,
 }: Pick<
   ThreadsViewProps,
   | "threadId"
@@ -391,6 +417,7 @@ function ThreadDetail({
   commitDrafts: (
     update: (current: ThreadDraftCollection) => ThreadDraftCollection
   ) => void
+  showBack: boolean
   navigateNew: (showComposer: boolean) => void
 }) {
   const threadQuery = useThread(selectedLocation, threadId)
@@ -1040,6 +1067,12 @@ function ThreadDetail({
       })
     }
     setPageMeta({
+      ...(showBack && {
+        backToList: {
+          label: "Back to threads",
+          onClick: () => navigateNew(false),
+        },
+      }),
       titleOverride: pageTitle,
       parentTitleOverride: selectedLocationLabel,
       overflowActions:
@@ -1072,6 +1105,7 @@ function ThreadDetail({
     openInfo,
     chooseLifetime,
     navigateNew,
+    showBack,
     pageTitle,
     selectedLocationLabel,
     setPageMeta,
@@ -1354,7 +1388,10 @@ function ThreadDetail({
         ) : null}
 
         <div className="shrink-0 px-4 sm:px-6">
-          <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
+          <TipCard
+            tip="threadsMeet"
+            className="mx-auto mb-3 max-h-[30dvh] max-w-3xl overflow-y-auto"
+          />
         </div>
         {guests.privateComposer ?? (
           <>

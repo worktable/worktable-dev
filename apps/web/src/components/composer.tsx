@@ -25,6 +25,7 @@ import {
   CornerUpLeftIcon,
   LockKeyholeIcon,
   RotateCwIcon,
+  UsersIcon,
   XIcon,
 } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
@@ -59,6 +60,8 @@ import {
 interface ComposerProps {
   tools?: ReturnType<typeof useThreadComposerTools>
   privateAgent?: { name: string; select: () => void }
+  /** Guests who will see the message, said for as long as it is written. */
+  audience?: { names: string; open: () => void }
   ref: Ref<HTMLTextAreaElement>
   value: string
   onChange: (value: string) => void
@@ -121,6 +124,7 @@ const SIZES = {
 export function Composer({
   tools,
   privateAgent,
+  audience,
   ref,
   value,
   onChange,
@@ -594,6 +598,21 @@ export function Composer({
           )}
           data-disabled={disabled || undefined}
         >
+          {audience && (
+            <InputGroupAddon
+              align="block-start"
+              className="px-4 pt-3 pb-0 text-xs font-normal"
+            >
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 text-muted-foreground hover:text-foreground"
+                onClick={audience.open}
+              >
+                <UsersIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Shared with {audience.names}</span>
+              </button>
+            </InputGroupAddon>
+          )}
           {tools?.tray && <DraftTray {...tools.tray} />}
           {replyContext ? (
             <InputGroupAddon

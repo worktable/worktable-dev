@@ -2,9 +2,8 @@ import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
 import {
-  ThreadFileId,
-  THREAD_FILE_LIMIT,
   type GuestPanel,
+  type GuestQuestion,
   type ThreadLocation,
 } from "@worktable/types"
 import {
@@ -19,6 +18,7 @@ import { getDocumentSharingConfig } from "../linked-sharing.ts"
 import { getThreadActivities } from "../thread-delivery-store.ts"
 import { readThread } from "../thread-store.ts"
 import { currentSharingPolicy } from "../share-policy.ts"
+import { isWorkspaceDraining } from "../workspace-request-lifecycle.ts"
 import { guestDatabase } from "../visitor-comment-store.ts"
 import {
   visitorCommentNamespace,
@@ -47,7 +47,6 @@ import {
   canInvite,
   configure,
   deliver,
-  sendOwnerMessage,
   download,
   eligibleAgents,
   ended,
@@ -59,6 +58,9 @@ import {
   validateAccess,
   visit,
 } from "../thread-guests.ts"
+
+/** How long a guest's page waits for news before it asks again. */
+const WAIT_MS = 18_000
 
 const operation = z.object({
   op: z.enum([
@@ -76,21 +78,11 @@ const operation = z.object({
     "release",
     "private",
     "reply",
-    "message",
     "file",
     "view",
     "choices",
     "publish",
   ]),
-  message: z
-    .object({
-      key: z.string().min(1).max(200),
-      body: z.string().trim().min(1).max(100000),
-      agent: z.string().min(1).max(100).optional(),
-      attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).default([]),
-      inReplyTo: z.string().max(100).optional(),
-    })
-    .optional(),
   settings: settings.optional(),
   password: passwordInput.nullable().optional(),
   note: z.string().max(12000).default(""),
@@ -272,17 +264,6 @@ export async function manageGuests(
               inv.waiting = false
             }
             if (input.op === "view") panel.preview = view
-            if (input.op === "message") {
-              check(input.message)
-              thread = await sendOwnerMessage(
-                ns,
-                inv,
-                identity,
-                thread,
-                view,
-                input.message
-              )
-            }
             if (input.op === "reply") {
               check(
                 input.body &&
@@ -333,15 +314,16 @@ export async function manageGuests(
               input.op === "private" ||
               (reviewing && !questionReview)
             ) {
-              const question = current.posts.find(
-                (p) => p.reply?.id === (reviewing ?? input.ids[0])
-              )
-              if (input.op === "release")
+              const target = reviewing ?? input.ids[0]
+              const question = current.posts.find((p) => p.reply?.id === target)
+              if (question && input.op === "release")
                 check(
-                  agents.some((a) => a.id === question?.request),
+                  agents.some((a) => a.id === question.request),
                   "You can no longer share replies from this agent."
                 )
-              const reply = question?.reply
+              // An answer to the inviter's own message is theirs to share.
+              const reply: GuestQuestion["reply"] =
+                question?.reply ?? current.held.find((m) => m.id === target)
               check(
                 reply &&
                   (!reply.decision ||
@@ -358,10 +340,10 @@ export async function manageGuests(
             }
           }
         }
-        if (!["view", "file", "send", "choices", "message"].includes(input.op))
+        if (!["view", "file", "send", "choices"].includes(input.op))
           await saveInvite(ns, inv)
       }
-      const activity = mine.some((i) => i.posts.some((p) => p.forwarded))
+      const activity = mine.length
         ? await getThreadActivities(thread.location, thread.id)
         : []
       panel.invitations = mine.map(
@@ -456,20 +438,35 @@ export function publicThreadRouter(
           view ? { cursor: result.cursor, view } : { data: result.data }
         )
       }
-      const result = await request()
-      if (
-        input.op === "wait" &&
-        input.cursor &&
-        result.cursor === input.cursor
-      ) {
-        const pending = waitForGuestChange(first, c.req.raw.signal)
-        if (byCapability(ns, token).version === first.version) await pending
-        const fresh = await request()
-        return fresh.cursor === input.cursor
-          ? c.json({ unchanged: true })
-          : await response(fresh)
+      if (input.op !== "wait") return await response(await request())
+      // Much of what happens in a thread changes nothing the guest sees, such
+      // as each step of an agent's progress. Answer only for what does: every
+      // answer is another request, and the gateway counts them.
+      const until = Date.now() + WAIT_MS
+      const done = new AbortController()
+      const signal = AbortSignal.any([c.req.raw.signal, done.signal])
+      try {
+        for (;;) {
+          // Listen before reading, so a change in between isn't missed.
+          const change = waitForGuestChange(
+            byCapability(ns, token),
+            signal,
+            until - Date.now()
+          )
+          const result = await request()
+          if (!input.cursor || result.cursor !== input.cursor)
+            return await response(result)
+          await change
+          if (
+            Date.now() >= until ||
+            c.req.raw.signal.aborted ||
+            isWorkspaceDraining()
+          )
+            return c.json({ unchanged: true })
+        }
+      } finally {
+        done.abort()
       }
-      return await response(result)
     } catch (error) {
       if (error instanceof SharePasswordLimited)
         return c.json({ error: "Too many attempts. Try again later." }, 429)

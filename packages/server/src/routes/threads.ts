@@ -79,7 +79,8 @@ import { writtenInAppByPerson } from "../written-in-app.ts"
 import { answerThreadQuestions } from "../thread-questions.ts"
 
 const PostThreadSchema = z.object({
-  privateToAgent: z.literal(true).optional(),
+  /** In a thread shared with guests: hidden from them, or written for them too. */
+  privateToAgent: z.boolean().optional(),
   attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).optional(),
   title: ThreadTitleSchema.optional(),
   to: z.string().trim().min(1).optional(),
@@ -795,6 +796,7 @@ threadsRouter.post("/:threadId/messages", async (c) => {
       location: routeLocation(c),
       threadId: c.req.param("threadId"),
       guestAudience: parsed.data.privateToAgent ? "private" : undefined,
+      ...(parsed.data.privateToAgent === false ? { forGuests: true } : {}),
     })
     return c.json({ ...posted.result, message: posted.message })
   } catch (error) {

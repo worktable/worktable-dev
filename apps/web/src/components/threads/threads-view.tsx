@@ -421,22 +421,10 @@ function ThreadDetail({
 
   const jumpToMessage = useJumpToMessage()
 
-  const defaultGuest = guests.recipient
-  const [changeRecipient, setChangeRecipient] = useState(false)
-  const guestId = defaultGuest?.id
-  const guestAgentId = defaultGuest?.directAgentId
-  const defaultAudience = useMemo(
-    () => (guestId ? { id: guestId, agent: guestAgentId } : undefined),
-    [guestId, guestAgentId]
-  )
+  const [leavePrivate, setLeavePrivate] = useState(false)
   const emptyActiveDraft = useMemo<ThreadDraftState>(
-    () => ({
-      key: activeDraftKey,
-      value: "",
-      updatedAt: 0,
-      audience: defaultAudience,
-    }),
-    [activeDraftKey, defaultAudience]
+    () => ({ key: activeDraftKey, value: "", updatedAt: 0 }),
+    [activeDraftKey]
   )
   const activeDraft = drafts[activeDraftKey] ?? emptyActiveDraft
   const draft = activeDraft.value
@@ -465,6 +453,7 @@ function ThreadDetail({
     questions: asked,
     messages: messagesAbove,
     undocked,
+    askedIn,
   } = useDockedQuestion(selectedLocation, threadQuery.data)
   const viewerMemberId = threadQuery.data?.viewerMemberId
   // The chat look (preview): mentions decide who's asked, and the thread
@@ -627,31 +616,23 @@ function ThreadDetail({
   }
   const directAgentResponse = directAgentResponseFor(participants)
   const directAgent = directAgentResponse.identity
-  // Never reinterpret a saved, unaddressed draft as a message to a newly
-  // admitted guest. The private action also pins the agent's identity.
+  // A message is for the thread and the guests it is shared with, or private
+  // to its one agent, whose identity the draft pins.
   const privateAudience = directAgent
     ? { id: "private", agent: directAgent.id }
     : undefined
-  const audience =
-    activeDraft.audience ??
-    (defaultGuest && drafts[activeDraftKey] ? privateAudience : undefined)
-  const isPrivate = audience?.id === "private"
-  const guest =
-    audience && !isPrivate
-      ? guests.participants.find((i) => i.id === audience.id)
-      : undefined
-  // A message to a guest, or one the guest won't see, doesn't answer it.
-  const docked = guest || isPrivate ? undefined : asked
+  const isPrivate = activeDraft.audience?.id === "private"
+  const audience = activeDraft.audience
+  // A message the guest won't see doesn't answer what they did.
+  const docked = isPrivate ? undefined : asked
+  // A question asked in private is answered in private.
+  const answersPrivately =
+    !!docked && !!askedIn && thread?.guestAudience?.[askedIn] === "private"
   const shownMessages = docked ? messagesAbove : undocked
+  // A draft an earlier version kept for one guest is confirmed before it goes
+  // to the thread.
   const audienceChanged =
-    !!audience &&
-    (isPrivate
-      ? !directAgent || audience.agent !== directAgent.id
-      : !guest || guest.directAgentId !== audience.agent)
-  const defaultRecipient = defaultGuest
-    ? defaultGuest.name +
-      (guestAgentId && directAgent ? " and " + directAgent.name : "")
-    : (directAgent?.name ?? "the thread")
+    !!audience && (!isPrivate || audience.agent !== directAgent?.id)
   const directAgentResponseIsImplicit = directAgentResponse.implicit
   const effectiveResponseIdentityId = threadId
     ? directAgentResponse.responseIdentityId
@@ -752,13 +733,13 @@ function ThreadDetail({
 
   const resetAudience = () => {
     updateDraftIntent({
-      audience: defaultAudience,
+      audience: undefined,
       replyTo: undefined,
       responseTo: undefined,
       responseIdentityId: undefined,
       notifyIdentityIds: undefined,
     })
-    setChangeRecipient(false)
+    setLeavePrivate(false)
     requestAnimationFrame(() => composerRef.current?.focus())
   }
   // Words alone answer the question above the box. A message that carries
@@ -787,7 +768,6 @@ function ThreadDetail({
     if (
       !body ||
       tools.busy ||
-      guests.sending ||
       guests.loading ||
       audienceChanged
     )
@@ -865,22 +845,18 @@ function ThreadDetail({
           : current
       )
 
-      if (guest) {
-        const sent = await guests.send(guest, {
-          key: submission.idempotencyKey,
-          body,
-          agent: audience?.agent,
-          attachmentIds,
-          inReplyTo: replyTo,
-        })
-        if (!sent) return
-      } else if (threadId) {
+      if (threadId) {
         if (isPrivate && submissionResponseIdentityId !== audience?.agent)
           throw new Error(
             "The agent changed. Check your message before sending."
           )
         await replyMutations.reply.mutateAsync({
-          privateToAgent: isPrivate ? true : undefined,
+          privateToAgent:
+            isPrivate || answersPrivately
+              ? true
+              : guests.audience
+                ? false
+                : undefined,
           threadId,
           body,
           attachmentIds,
@@ -968,7 +944,6 @@ function ThreadDetail({
   }
 
   const pending =
-    guests.sending ||
     createMutations.create.isPending ||
     replyMutations.reply.isPending
   const selectedLocationLabel = locationLabel(selectedLocation)
@@ -1407,16 +1382,22 @@ function ThreadDetail({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setChangeRecipient(true)}
+                  onClick={() => setLeavePrivate(true)}
                 >
                   Change recipient
                 </Button>
               </div>
             )}
             <ConfirmDialog
-              open={changeRecipient}
-              onOpenChange={setChangeRecipient}
-              title={"Move this draft to " + defaultRecipient + "?"}
+              open={leavePrivate}
+              onOpenChange={setLeavePrivate}
+              title={
+                "Move this draft to " +
+                [directAgent?.name ?? "the thread", guests.audience]
+                  .filter(Boolean)
+                  .join(" and ") +
+                "?"
+              }
               description="The text and attachments will stay in the composer until you send."
               confirmLabel="Move draft"
               onConfirm={resetAudience}
@@ -1437,7 +1418,7 @@ function ThreadDetail({
               onSubmit={() => void submit()}
               pending={pending}
               privateAgent={
-                directAgent && (guests.shared || audienceChanged) && !isPrivate
+                directAgent && guests.audience && !isPrivate
                   ? {
                       name: directAgent.name,
                       select: () => {
@@ -1453,25 +1434,20 @@ function ThreadDetail({
                     }
                   : undefined
               }
+              audience={
+                guests.audience && !isPrivate && !answersPrivately
+                  ? { names: guests.audience, open: () => guests.show() }
+                  : undefined
+              }
               disabled={guests.loading}
               canSubmit={
                 !audienceChanged && !(threadId && participantsQuery.isFetching)
               }
               error={activeSendError}
               placeholder={
-                guest
-                  ? "Message " +
-                    guest.name +
-                    (audience?.agent && directAgent
-                      ? " and " + directAgent.name
-                      : "") +
-                    "…"
-                  : docked
-                    ? answerPlaceholder(docked.question)
-                    : threadPlaceholder(
-                        threadMembers.length,
-                        directAgent?.name
-                      )
+                docked
+                  ? answerPlaceholder(docked.question)
+                  : threadPlaceholder(threadMembers.length, directAgent?.name)
               }
               sendLabel={
                 isPrivate
@@ -1479,7 +1455,7 @@ function ThreadDetail({
                   : "Send message"
               }
               replyContext={
-                isPrivate
+                isPrivate || answersPrivately
                   ? {
                       authorName: directAgent?.name ?? "agent",
                       private: true,
@@ -1489,22 +1465,21 @@ function ThreadDetail({
                   : composerReplyContext
               }
               onClearReply={
-                isPrivate
+                answersPrivately
+                  ? undefined
+                  : isPrivate
                   ? () => {
                       if (
                         draft ||
                         activeDraft.uploads?.length ||
                         activeDraft.comments?.length
                       )
-                        setChangeRecipient(true)
+                        setLeavePrivate(true)
                       else resetAudience()
                     }
                   : clearReplyTarget
               }
-              mentionTargets={(guest
-                ? otherIdentities.filter((i) => i.id === audience?.agent)
-                : otherIdentities
-              ).map((identity) => ({
+              mentionTargets={otherIdentities.map((identity) => ({
                 id: identity.id,
                 name: identity.name,
                 participant: identityParticipant(identity, targetMembers),
@@ -1532,7 +1507,7 @@ function ThreadDetail({
                 }
               }}
               toolbarActions={
-                chat || audience ? undefined : (
+                chat || isPrivate ? undefined : (
                   <ThreadIntentToolbar
                     identities={targetIdentities.filter(
                       (identity) =>

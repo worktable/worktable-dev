@@ -17,7 +17,7 @@ export interface ThreadDraftState {
   docs?: DraftDoc[]
   uploads?: DraftUpload[]
   recipientId?: string
-  /** Pin the audience while the draft can outlive the invitation or roster. */
+  /** "private" keeps the message from guests, pinned to the agent it is for. */
   audience?: { id: string; agent?: string }
   notifyIdentityIds?: string[]
   responseIdentityId?: string | null

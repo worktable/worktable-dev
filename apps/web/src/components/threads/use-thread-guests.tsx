@@ -7,6 +7,7 @@ import { toast } from "@worktable/ui/components/sonner"
 import type {
   GuestInvitation,
   GuestPanel,
+  GuestQuestion,
   ThreadLocation,
   ThreadReadResult,
 } from "@worktable/types"
@@ -43,6 +44,15 @@ export interface GuestAnswer {
   onReply?: () => void
 }
 
+/** "Ana", "Ana and Pat", "Ana and 2 guests"; nothing with no guests. */
+function guestNames(invitations: GuestInvitation[]): string | undefined {
+  const names = invitations.flatMap((inv) => inv.name ?? [])
+  const unnamed = invitations.length - names.length
+  if (unnamed) names.push(unnamed === 1 ? "a guest" : unnamed + " guests")
+  const last = names.pop()
+  return names.length ? names.join(", ") + " and " + last : last
+}
+
 export function useThreadGuests(
   location: ThreadLocation,
   threadId: string | undefined,
@@ -51,7 +61,6 @@ export function useThreadGuests(
   const [reply, setReply] = useState<GuestReply>()
   const [selection, setSelection] = useState<string>()
   const [open, setOpen] = useState(false)
-  const [sending, setSending] = useState(false)
   const [created, setCreated] = useState(false)
   const queryClient = useQueryClient()
   const key = ["thread-guests", threadId]
@@ -113,11 +122,6 @@ export function useThreadGuests(
   })
   const invitations = panel.data?.invitations ?? []
   const active = invitations.filter((i) => !i.ended && !i.paused)
-  const participants = active.filter(
-    (inv) => inv.joined && inv.name && inv.access !== "view"
-  )
-  // Invitations are independent. Never fan out to other guests.
-  const recipient = participants.length === 1 ? participants[0] : undefined
   for (const message of read?.thread.messages ?? []) {
     if (read?.thread.guestAudience?.[message.id] !== "private") continue
     footers.set(message.id, {
@@ -149,19 +153,24 @@ export function useThreadGuests(
       ),
     })
     const privatePosts = new Map(inv.posts.map((post) => [post.id, post]))
+    const activity = (post: GuestQuestion) =>
+      post.forwarded && !post.reply
+        ? read?.activities.find(
+            (a) =>
+              a.messageId === post.forwarded && a.identityId === post.request
+          )
+        : undefined
+    // Said once, on the newest message that waits for it.
+    const waits = [...inv.posts]
+      .reverse()
+      .find((post) => activity(post)?.error?.code === "GUEST_MESSAGE_WAITS")
     for (const post of inv.posts) {
       const target = post.inReplyTo
         ? privatePosts.get(post.inReplyTo)
         : undefined
       const waiting = live && post.request && !post.decision
       if (waiting) pending.push("guest_" + post.id)
-      const state =
-        post.forwarded && !post.reply
-          ? read?.activities.find(
-              (a) =>
-                a.messageId === post.forwarded && a.identityId === post.request
-            )?.state
-          : undefined
+      const state = activity(post)?.state
       const status = state === "failed" ? "Couldn’t get a reply" : post.status
       // An owner's shared question already has an ordinary thread row.
       if (post.kind !== "person" || !post.forwarded)
@@ -188,7 +197,11 @@ export function useThreadGuests(
               <guestUI.Row
                 inv={inv}
                 act={act}
-                defaultRecipient={inv === recipient && !inv.directAgentId}
+                blocked={
+                  post === waits
+                    ? `Update ${post.agent}’s Worktable plugin so it can read messages from guests.`
+                    : undefined
+                }
                 delivery={delivery}
                 quote={quote}
                 {...replyProps(inv, post.id, waiting ? post.id : undefined)}
@@ -208,7 +221,7 @@ export function useThreadGuests(
             <guestUI.Answer
               inv={inv}
               act={act}
-              post={post}
+              answer={answer}
               replying={replying}
             />
           </Suspense>
@@ -218,29 +231,42 @@ export function useThreadGuests(
       })
     }
   }
+  // Messages in the thread that some guests haven't been shown.
+  const unseen = new Map<string, GuestInvitation[]>()
+  for (const inv of active)
+    for (const { id } of inv.held)
+      if (!footers.has(id)) unseen.set(id, [...(unseen.get(id) ?? []), inv])
+  for (const [id, by] of unseen)
+    footers.set(id, {
+      replyTo: "",
+      footer: (
+        <Suspense>
+          <div className="flex flex-wrap justify-end">
+            {by.map((inv) => (
+              <guestUI.Answer
+                key={inv.id}
+                inv={inv}
+                act={act}
+                answer={inv.held.find((m) => m.id === id)!}
+              />
+            ))}
+          </div>
+        </Suspense>
+      ),
+    })
   rows.sort((a, b) => a.at - b.at)
   return {
     show,
     rows,
     footers,
     nextReview: pending[0],
-    recipient,
-    participants,
-    sending,
-    shared: active.length > 0,
+    /** Who sees what is said here from now on, besides the thread. */
+    audience: guestNames(active),
     loading: !!read?.hasGuests && !panel.data,
     retry:
       read?.hasGuests && !panel.data && panel.isError
         ? () => void panel.refetch()
         : undefined,
-    send: async (inv: GuestInvitation, message: object) => {
-      setSending(true)
-      try {
-        return !!(await act("message", inv, { message }))
-      } finally {
-        setSending(false)
-      }
-    },
     privateComposer: reply && (
       <PrivateComposer
         reply={reply}

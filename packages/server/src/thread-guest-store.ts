@@ -120,11 +120,15 @@ export function guestBytes(invite: string, id: string) {
 }
 
 const listeners = new Map<string, Set<(updated: Invite) => void>>()
-export async function waitForGuestChange(invite: Invite, signal: AbortSignal) {
+export function waitForGuestChange(
+  invite: Invite,
+  signal: AbortSignal,
+  ms: number
+): Promise<void> {
   const callbacks = listeners.get(invite.thread) ?? new Set()
   check(callbacks.size < 24)
   listeners.set(invite.thread, callbacks)
-  await new Promise<void>((resolve) => {
+  return new Promise((resolve) => {
     // While paused, activity in the thread must not wake this browser.
     const changed = (updated: Invite) => {
       if (!invite.paused || updated.id === invite.id) finish()
@@ -140,7 +144,7 @@ export async function waitForGuestChange(invite: Invite, signal: AbortSignal) {
     const removeDrain = onWorkspaceDrain(finish)
     const timer = setTimeout(
       finish,
-      Math.min(18000, invite.expiresAt - Date.now())
+      Math.max(0, Math.min(ms, invite.expiresAt - Date.now()))
     )
     function finish() {
       clearTimeout(timer)

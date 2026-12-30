@@ -4,6 +4,7 @@ import {
   FileText,
   LockKeyhole,
   Send,
+  TriangleAlert,
   UserRound,
   Users,
 } from "lucide-react"
@@ -36,7 +37,8 @@ interface Props {
   act: GuestAction
   inv: GuestInvitation
   post?: GuestQuestion
-  defaultRecipient?: boolean
+  /** Its agent can't take a guest's message yet, and why. */
+  blocked?: string
   delivery?: ReactNode
   quote?: ReactNode
   onReply?: () => void
@@ -47,7 +49,7 @@ export default function GuestRow({
   act,
   inv,
   post,
-  defaultRecipient,
+  blocked,
   delivery,
   quote,
   onReply,
@@ -228,10 +230,15 @@ export default function GuestRow({
             </>
           }
           footer={
-            own && !defaultRecipient ? (
+            own ? (
               <span className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
                 <LockKeyhole className="size-3" />
                 Only {name}
+              </span>
+            ) : blocked ? (
+              <span className="mt-1 flex gap-1.5 text-xs text-muted-foreground">
+                <TriangleAlert className="mt-px size-3.5 shrink-0" />
+                {blocked}
               </span>
             ) : (
               approval
@@ -313,10 +320,20 @@ export default function GuestRow({
     </section>
   )
 }
-export function ShareAnswer({ act, inv, post, replying }: Props) {
+/** A message in the thread a guest hasn't been shown, and the way to share it. */
+export function ShareAnswer({
+  act,
+  inv,
+  answer,
+  replying,
+}: {
+  act: GuestAction
+  inv: GuestInvitation
+  answer: NonNullable<GuestQuestion["reply"]>
+  replying?: boolean
+}) {
   const [busy, setBusy] = useState(false)
-  const answer = post?.reply
-  if (!answer || replying) return null
+  if (replying) return null
   if (answer.decision === "released")
     return (
       <div className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
@@ -343,7 +360,7 @@ export function ShareAnswer({ act, inv, post, replying }: Props) {
         }}
       >
         <Send />
-        <span className="truncate">Share with {inv.name}</span>
+        <span className="truncate">Share with {inv.name ?? "guest"}</span>
       </Button>
     </div>
   )

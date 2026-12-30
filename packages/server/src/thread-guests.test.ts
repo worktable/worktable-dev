@@ -276,24 +276,19 @@ it("keeps two invitations independent through join, file review, agent delivery,
       const current = await pat()
       return manage({ op, id: current.id, version: current.version, ...extra })
     }
-    await postThreadMessage(owner, {
-      location,
-      threadId,
-      body: "new update",
-      idempotencyKey: "more",
-      expectsReply: false,
-    })
-    expect(JSON.stringify(await b())).not.toContain("new update")
-    const { candidates } = await change("choices")
-    expect(candidates.map((m: { body: string }) => m.body)).toEqual([
-      "new update",
-    ])
-    await change("publish", {
-      ids: [candidates[0].id],
-      fingerprint: candidates[0].version,
-    })
+    const say = (body: string, extra: object = { expectsReply: false }) =>
+      postThreadMessage(owner, {
+        location,
+        threadId,
+        body,
+        idempotencyKey: body,
+        ...extra,
+      })
+    const seen = async () =>
+      (await b()).view.posts.map((p: { body: string }) => p.body)
+    await say("new update")
     const active = await b()
-    expect(JSON.stringify(active)).toContain("new update")
+    expect(await seen()).toEqual(["new update"])
     await change("pause")
     const paused = await b({ op: "wait", cursor: active.cursor })
     expect(paused).toEqual({
@@ -304,9 +299,21 @@ it("keeps two invitations independent through join, file review, agent delivery,
     expect(await b()).toEqual(paused)
     await b({ device: secret() }, 400)
     await b({ ...post, id: crypto.randomUUID() }, 400)
+    await say("said while paused")
     const resumed = b({ op: "wait", cursor: paused.cursor })
     await change("resume")
     expect((await resumed).view).toEqual(active.view)
+    // What a guest hasn't been shown stays the inviter's to share.
+    const { candidates } = await change("choices")
+    expect(candidates.map((m: { body: string }) => m.body)).toEqual([
+      "said while paused",
+      "private background",
+    ])
+    await change("publish", {
+      ids: [candidates[0].id],
+      fingerprint: candidates[0].version,
+    })
+    expect(await seen()).toEqual(["new update", "said while paused"])
     const waiting = {
       ...post,
       files: [],
@@ -380,33 +387,13 @@ it("keeps two invitations independent through join, file review, agent delivery,
       ).toBeUndefined()
       expect(await pendingGuestReviews(owner)).toHaveLength(0)
     }
-    // The owner can send normally to the guest, or explicitly keep both
-    // halves of a turn out of current and future guest views.
+    // What the owner writes and what agents answer them reaches the guest.
+    // Either can be kept private, and then so is what follows from it.
     await change("update", {
       settings: { ...settings, access: "participate", agents: [] },
     })
-    const greeting = { key: "greeting", body: "Hi Pat!" }
-    await change("message", { message: greeting })
-    await change("message", { message: greeting })
-    expect(
-      (await b()).view.posts.filter(
-        (p: { body: string }) => p.body === greeting.body
-      )
-    ).toHaveLength(1)
-    expect(
-      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
-    ).not.toContain(greeting.body)
-    await change("update", { settings: { ...settings, review: "off" } })
-    const stale = await pat()
-    await manage(
-      {
-        op: "message",
-        id: stale.id,
-        version: stale.version,
-        message: { key: "wrong-mode", body: "Do not wake Atlas" },
-      },
-      409
-    )
+    await say("Hi Pat!")
+    expect((await seen()).at(-1)).toBe("Hi Pat!")
     const exchange = async (key: string, body: string) => {
       const turn = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
       expect(
@@ -421,13 +408,32 @@ it("keeps two invitations independent through join, file review, agent delivery,
         deliveryLeaseId: turn!.leaseId,
       })
     }
-    await change("message", {
-      message: { key: "public", body: "Shared question", agent: id },
-    })
+    const followUp = (body: string) =>
+      postThreadMessage(agent, {
+        location,
+        threadId,
+        idempotencyKey: body,
+        body,
+        expectsReply: false,
+      })
+    await say("Shared question", { responseIdentityId: id })
     await exchange("shared-answer", "Shared answer")
-    expect(
-      (await b()).view.posts.slice(-2).map((p: { body: string }) => p.body)
-    ).toEqual(["Shared question", "Shared answer"])
+    await followUp("One more thing")
+    expect((await seen()).slice(-3)).toEqual([
+      "Shared question",
+      "Shared answer",
+      "One more thing",
+    ])
+    expect((await pat()).held).toEqual([])
+    // Reviewing replies holds the agents' half until the owner shares it.
+    await change("update", { settings })
+    await say("Reviewed question", { responseIdentityId: id })
+    await exchange("reviewed-answer", "Reviewed answer")
+    expect((await seen()).at(-1)).toBe("Reviewed question")
+    const [held] = (await pat()).held
+    await change("release", { ids: [held.id], fingerprint: held.version })
+    expect((await seen()).at(-1)).toBe("Reviewed answer")
+    await change("update", { settings: { ...settings, review: "off" } })
     const privateMessage = {
       body: "Hidden question",
       responseIdentityId: id,
@@ -438,7 +444,22 @@ it("keeps two invitations independent through join, file review, agent delivery,
     const route = "/api/threads/" + threadId + "/messages"
     await call(route, privateMessage)
     await exchange("hidden-answer", "Hidden answer")
-    expect(JSON.stringify(await b())).not.toContain("Hidden")
+    await followUp("Private afterthought")
+    // An answer to a private message stays private, whatever it is sent from.
+    const hidden = (
+      await readThreadMessages(owner, threadId, { location })
+    ).messages.find((m) => m.body === "Hidden answer")!
+    await say("Hidden thanks", { inReplyTo: hidden.id, expectsReply: false })
+    expect(JSON.stringify(await b())).not.toMatch(/Hidden|afterthought/)
+    // Unless the composer named the guests: then it is for them too.
+    await call(route, {
+      body: "Back to everyone",
+      idempotencyKey: "back",
+      inReplyTo: hidden.id,
+      responseIdentityId: null,
+      privateToAgent: false,
+    })
+    expect((await seen()).at(-1)).toBe("Back to everyone")
     expect(JSON.stringify(await change("choices"))).not.toContain("Hidden")
     expect(
       JSON.stringify(
@@ -450,6 +471,7 @@ it("keeps two invitations independent through join, file review, agent delivery,
     ).toContain("Hidden answer")
     await change("update", { settings, password: "example-correct-secret" })
     expect(await b()).toMatchObject({ join: true, password: true })
+    await say("Said before Pat joined")
     await b({ ...joinGuest, password: "incorrect" }, 400)
     expect(
       await b({ ...joinGuest, password: "example-correct-secret" })
@@ -458,6 +480,7 @@ it("keeps two invitations independent through join, file review, agent delivery,
     expect(
       (await b()).view.posts.some((p: { name: string }) => p.name === "Pat")
     ).toBe(true)
+    expect((await seen()).at(-1)).toBe("Said before Pat joined")
     const offline = {
       ...waiting,
       id: crypto.randomUUID(),

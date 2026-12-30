@@ -78,21 +78,32 @@ Archiving the thread ends sharing.
 **Pause** hides the conversation. If the guest leaves the tab open, **Resume**
 reopens the thread automatically and restores their unsent draft.
 
-Once one guest joins with permission to participate, **Send** reaches that
-guest. In a one-on-one thread, if the guest can ask the agent, your message
-also goes to the agent. The invitation’s review setting controls whether the
-guest sees the answer automatically.
+### What a guest sees
 
-For a private exchange with the agent, choose **+ → Message [agent] privately**.
-Guests cannot see that message or its answer, even in a later invitation’s
-history. After you send, the composer returns to the shared conversation.
+From the moment you create an invitation, the guest sees what you write in
+the thread and what agents answer you, whatever they are allowed to do
+themselves. It is there when they join, so you can keep going while you wait
+for them. The composer shows who the thread is shared with.
 
-If several guests can participate, use the reply arrow on a guest’s message
-to write to that person. Ordinary sends stay in the original thread in this
-case and when all guests can only view. Use **Share a message** in a guest’s
-menu to publish a specific post and its files to that guest. Guests can
-attach up to five files totalling 4 MB per message. A Doc reference gives
-no extra access to the Doc.
+These stay out of the guest's view:
+
+- **Private messages.** Choose **+ → Message [agent] privately** in a
+  one-on-one thread. The message, its answer and your reply to that answer
+  stay between you and the agent, even in a later invitation's history. After
+  you send, the composer returns to the shared conversation.
+- **What other members write**, and what agents answer them.
+- **Other guests.** Each guest sees their own questions and answers, never
+  another guest's.
+- **Answers you review.** **With review** holds what agents answer until you
+  choose **Share with [guest]** under the answer. An answer that follows a
+  private message also waits for you.
+- **What was said while you paused the invitation.** **Share with [guest]**
+  appears under those messages when you resume.
+
+To write to one guest, use the reply arrow on their message. For something
+older, use **Share a message** in the guest's menu to publish a post and its
+files. Guests can attach up to five files totalling 4 MB per message. A Doc
+reference gives no extra access to the Doc.
 
 ### Review questions and answers
 
@@ -109,8 +120,8 @@ the reply arrow. Only you and that guest see the reply.
   answer stays private until you share it. You can reply yourself and still
   share the agent’s answer later. It appears at the end of the guest’s conversation
   when you share it.
-- **Direct** delivers matched replies and their files automatically.
-  Ambiguous answers stay private unless you share them.
+- **Direct** sends questions straight to the agent and shows its answers and
+  their files to the guest.
 - Existing invitations set to **Questions only** still require approval
   for questions and deliver matched replies automatically.
 
@@ -124,7 +135,11 @@ agent received.
 A connected agent keeps its existing tools, memory and accounts. Even when
 you review replies, it can act as soon as it receives a question. Keeping
 a reply private cannot undo a booking or an email. Check your agent's own
-permissions and update its connector before enabling guest questions.
+permissions first.
+
+An agent needs a current Worktable connector to be asked by guests: OpenClaw's
+0.0.31 or Hermes's 0.1.11 and later. Share says when one is older. Until it is
+updated, guests' messages to that agent wait, and everything else reaches it.
 
 ## Find a message or file
 

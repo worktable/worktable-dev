@@ -158,7 +158,7 @@ export async function writeVisitorCommentCapture(
         db.query(
           `INSERT INTO guest_invites
           SELECT ?,id,'closed:'||id,thread,version,
-            json_set(json_remove(payload,'$.device','$.passwordHash','$.awaiting'),
+            json_set(json_remove(payload,'$.device','$.browsers','$.asking','$.passwordHash','$.awaiting'),
               '$.closed',json('true'),'$.waiting',json('false'))
           FROM source.guest_invites WHERE json_extract(payload,'$.worktableId')=?`
         ).run("history:" + worktableId, worktableId)

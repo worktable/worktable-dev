@@ -177,6 +177,15 @@ export function canInvite(
         canAccessWorktableThreads("edit", identity) &&
         authorizeShareAction(identity, "oversee", null, { policy }).allowed
 }
+/** Whether this browser joined with the link, or was let in later. */
+export function joinedWith(inv: Invite, device: string) {
+  return inv.device === device || !!inv.browsers?.includes(device)
+}
+export function forgetBrowsers(inv: Invite) {
+  delete inv.device
+  delete inv.browsers
+  delete inv.asking
+}
 export function ended(inv: Invite) {
   return (
     !!inv.closed ||
@@ -296,7 +305,7 @@ export async function configure(
   if (password !== undefined) {
     inv.passwordHash = password ? await hashSharePassword(password) : undefined
     inv.passwordRevision++
-    if (inv.device) inv.device = undefined
+    forgetBrowsers(inv)
   }
   check(!policy.requirePassword || inv.passwordHash, "A password is required.")
   for (const post of inv.posts) {
@@ -592,6 +601,7 @@ export function project(
     note,
     name,
     waiting,
+    asking: inv.asking?.name,
     access,
     review,
     expiresAt,
@@ -843,20 +853,18 @@ export async function visit(
   input: z.infer<typeof guestInput>
 ) {
   const device = digest(input.device)
-  check(
-    !inv.device || inv.device === device,
-    "This link has already been claimed. Ask the inviter to approve a different browser."
-  )
+  const joined = joinedWith(inv, device)
   let thread = await readThread(inv.location, inv.thread)
   if (inv.paused) {
     // Only a browser that already claimed the link can wait for a resume.
     // Older guest pages also clear their content on a waiting response.
-    check(inv.device === device && (input.op === "read" || input.op === "wait"))
+    check(joined && (input.op === "read" || input.op === "wait"))
     validateInvitation(inv, identity, thread)
     return { waiting: true, paused: true, cursor: digest([inv.id, "paused"]) }
   }
   validateAccess(inv, identity, thread)
-  if (!inv.device) {
+  const asking = inv.asking?.device === device
+  if (!joined && !asking) {
     if (input.op !== "join")
       return {
         join: true,
@@ -877,13 +885,19 @@ export async function visit(
           )),
         "Check the password and try again."
       )
-    inv.waiting = inv.approveJoin || !!inv.name
-    inv.name ??= input.name
-    inv.device = device
+    if (inv.device) {
+      // The guest on another device, or in a chat app's own browser. Or
+      // someone else with the link, so the inviter always decides.
+      inv.asking = { device, name: input.name }
+    } else {
+      inv.waiting = inv.approveJoin || !!inv.name
+      inv.name ??= input.name
+      inv.device = device
+    }
     validateAccess(inv, identity, thread)
     await saveInvite(ns, inv)
   }
-  if (inv.waiting)
+  if (inv.waiting || inv.asking?.device === device)
     return { waiting: true, cursor: digest([inv.id, inv.version]) }
   const agents =
     inv.access === "ask" ? await eligibleAgents(identity, thread) : []
@@ -999,7 +1013,7 @@ export async function endThreadInvitations(thread: Thread) {
     for (const inv of invites(ns, thread.id))
       if (!inv.closed) {
         inv.closed = true
-        delete inv.device
+        forgetBrowsers(inv)
         await saveInvite(ns, inv)
       }
   })
@@ -1144,7 +1158,7 @@ export async function pendingGuestReviews(
     // so those entries disappear even before the next invitation update.
     const targets = reviewTargets(i)
     if (!targets.length) continue
-    const asked = i.waiting
+    const asked = targets[0] === i.id
       ? undefined
       : i.posts.find((p) => p.id === targets[0])
     const previous = grouped.get(i.thread)
@@ -1169,7 +1183,9 @@ export async function pendingGuestReviews(
       excerpt: asked
         ? asked.body.replace(/\s+/g, " ").trim().slice(0, 200) ||
           asked.files.map((f) => f.name).join(", ")
-        : "Wants to join",
+        : i.asking && !i.waiting
+          ? "Wants to join from another browser"
+          : "Wants to join",
     })
   }
   return [...grouped.values()]

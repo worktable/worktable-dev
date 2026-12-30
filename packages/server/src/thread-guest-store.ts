@@ -52,7 +52,12 @@ export interface Invite extends GuestSettings {
   deliveries?: Record<string, string>
   passwordHash?: string
   passwordRevision: number
+  /** The browser that joined with the link, by the digest of its key. */
   device?: string
+  /** Others the inviter let in with the same link. */
+  browsers?: string[]
+  /** One waiting to be let in, and the name given there. */
+  asking?: { device: string; name: string }
   name?: string
   waiting?: boolean
   paused: boolean
@@ -87,7 +92,7 @@ export function hasInvite(ns: Namespace, thread: string, person: string) {
 export function reviewTargets(inv: Invite) {
   if (inv.closed || inv.paused) return []
   return [
-    ...(inv.waiting ? [inv.id] : []),
+    ...(inv.waiting || inv.asking ? [inv.id] : []),
     ...inv.posts.filter((p) => p.request && !p.decision).map((p) => p.id),
   ]
 }

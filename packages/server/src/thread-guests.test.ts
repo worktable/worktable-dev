@@ -121,7 +121,31 @@ it("keeps two invitations independent through join, file review, agent delivery,
     expect(JSON.stringify(await a(joinGuest))).not.toContain(
       "private background"
     )
-    await a({ ...joinGuest, device: secret() }, 400)
+    // The link in another browser: it sees nothing, and changes nothing for
+    // the one that joined, until the inviter lets it in.
+    const second = { device: secret() }
+    expect(await a(second)).toMatchObject({ join: true, approval: true })
+    expect((await a({ ...second, ...joinGuest })).waiting).toBe(true)
+    await a({ ...second, op: "post", id: crypto.randomUUID(), body: "x" })
+    expect((await a(second)).view).toBeUndefined()
+    expect((await a()).view.posts).toHaveLength(0)
+    const [reviewed] = await pendingGuestReviews(owner)
+    expect(reviewed?.excerpt).toBe("Wants to join from another browser")
+    const asked = async () =>
+      (await manage({ op: "list" })).invitations.find(
+        (i: { asking?: string }) => i.asking
+      )
+    const answer = async (op: string) => {
+      const { id, version } = await asked()
+      await manage({ op, id, version })
+    }
+    await answer("refuse")
+    expect(await a(second)).toMatchObject({ join: true })
+    await a({ ...second, ...joinGuest })
+    await answer("approve")
+    expect((await a(second)).view.posts).toHaveLength(0)
+    expect((await a()).view).toBeDefined()
+    expect(await asked()).toBeUndefined()
     await b({ ...joinGuest, name: "Pat" })
     const post = {
       op: "post",
@@ -563,6 +587,7 @@ it("keeps two invitations independent through join, file review, agent delivery,
         const saved = JSON.parse(row.payload)
         expect(saved.closed).toBe(true)
         expect(saved.device).toBeUndefined()
+        expect(saved.browsers).toBeUndefined()
         expect(saved.passwordHash).toBeUndefined()
       }
       // Only what no agent was sent: the thread keeps the rest.

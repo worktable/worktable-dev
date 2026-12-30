@@ -58,6 +58,8 @@ export interface GuestInvitation extends GuestSettings {
   version: number
   name?: string
   waiting?: boolean
+  /** The name given in another browser that asks to use the link. */
+  asking?: string
   joined?: boolean
   password: boolean
   paused: boolean

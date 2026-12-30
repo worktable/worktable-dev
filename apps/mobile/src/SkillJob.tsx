@@ -56,8 +56,10 @@ export function SkillJob({
   const { origin, workspace } = useSession()
   // What joins while this is open waits its turn: nobody has read it here.
   const all = skillChanges(item)
-  const [opened] = useState(() => new Set(all.map(keyOf)))
+  const [opened, open] = useState(() => new Set(all.map(keyOf)))
   const read = all.filter((change) => opened.has(keyOf(change)))
+  // Those are decided, so it is the turn of the rest.
+  if (!read.length) open(new Set(all.map(keyOf)))
   const changes = read.length ? read : all
   const job = { ...item, changes }
   const only = changes.length === 1 ? changes[0]! : undefined

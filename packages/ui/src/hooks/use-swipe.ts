@@ -172,14 +172,16 @@ export function useSwipe({
             if (Math.abs(down) > SLOP) touch.current = null
             return
           }
-          // From here on, so that nothing jumps.
-          state.x = event.clientX
-          state.y = event.clientY
-          state.at = state.since = event.timeStamp
-          return
+          // From where it was clear, so that nothing jumps. A busy phone tells
+          // of it only once the finger is well on its way.
+          state.x += Math.sign(across) * SLOP
+          state.y += SLOP
         }
         if (state.way === "across" && movingAt !== at) setMovingAt(at)
-        const by = state.way === "across" ? across : down
+        const by =
+          state.way === "across"
+            ? event.clientX - state.x
+            : event.clientY - state.y
         if (event.timeStamp > state.at)
           state.speed = (by - state.last) / (event.timeStamp - state.at)
         state.last = by

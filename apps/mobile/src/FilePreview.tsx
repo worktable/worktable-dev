@@ -50,13 +50,19 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTyping } from "./KeyboardRoom"
 import { notice } from "./Notice"
-import { Swipe } from "./Swipe"
+import { Swipe, takesTouch } from "./Swipe"
 import { Failure } from "./states"
 import { SpaceChoices } from "./SpaceChoices"
 import { lengthOf, wordOf } from "./letters"
 import { refreshWork, useSession, useSpaces } from "./session"
 import { device, request } from "./device"
 import { font } from "./theme"
+
+const Opening = () => (
+  <View {...takesTouch} style={s.fill}>
+    <ActivityIndicator style={s.fill} />
+  </View>
+)
 
 const maxPreview = 128 * 1024
 function TextFile({ name, uri }: { name: string; uri: string }) {
@@ -79,9 +85,13 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
       set(null)
     }
   }, [uri])
-  if (text === undefined) return <ActivityIndicator />
+  if (text === undefined) return <Opening />
   if (text === null)
-    return <Empty title="Couldn’t read this file" icon={FileText} />
+    return (
+      <View {...takesTouch} style={s.fill}>
+        <Empty title="Couldn’t read this file" icon={FileText} />
+      </View>
+    )
   if (/\.(csv|tsv)$/i.test(name) && text) {
     const { header, rows, rowCount } = parseDelimitedText(
       text,
@@ -98,41 +108,42 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
       word: Math.max(1, ...visible.map((r) => wordOf(r[i] ?? ""))),
     }))
     return (
-      <ScrollView
-        style={s.fill}
-        contentContainerStyle={{ padding: 16, gap: 14 }}
-      >
-        <MessageTable
-          widths={widths}
-          rows={visible.map((row, index) =>
-            widths.map((_, i) => (
-              <Text
-                selectable
-                key={i}
-                style={[
-                  s.detail,
-                  !index && { fontFamily: font.strong },
-                  { color: c.reading },
-                ]}
-              >
-                {row[i]}
-              </Text>
-            ))
+      <ScrollView style={s.fill} contentContainerStyle={{ flexGrow: 1 }}>
+        <View {...takesTouch} style={{ flexGrow: 1, padding: 16, gap: 14 }}>
+          <MessageTable
+            widths={widths}
+            rows={visible.map((row, index) =>
+              widths.map((_, i) => (
+                <Text
+                  selectable
+                  key={i}
+                  style={[
+                    s.detail,
+                    !index && { fontFamily: font.strong },
+                    { color: c.reading },
+                  ]}
+                >
+                  {row[i]}
+                </Text>
+              ))
+            )}
+          />
+          {(columns < count || visible.length <= rowCount) && (
+            <Text style={[s.detail, { color: c.muted }]}>
+              Showing the first {visible.length - 1} rows and {columns} columns
+            </Text>
           )}
-        />
-        {(columns < count || visible.length <= rowCount) && (
-          <Text style={[s.detail, { color: c.muted }]}>
-            Showing the first {visible.length - 1} rows and {columns} columns
-          </Text>
-        )}
+        </View>
       </ScrollView>
     )
   }
   return (
-    <ScrollView style={s.fill} contentContainerStyle={{ padding: 18 }}>
-      <Text selectable style={[s.body, { color: c.reading }]}>
-        {text || "Empty file"}
-      </Text>
+    <ScrollView style={s.fill} contentContainerStyle={{ flexGrow: 1 }}>
+      <View {...takesTouch} style={{ flexGrow: 1, padding: 18 }}>
+        <Text selectable style={[s.body, { color: c.reading }]}>
+          {text || "Empty file"}
+        </Text>
+      </View>
     </ScrollView>
   )
 }
@@ -169,7 +180,6 @@ function PdfPage({
     <Pressable
       accessibilityRole="imagebutton"
       accessibilityLabel={`Page ${index + 1}`}
-      disabled={!page}
       {...tap}
       style={{
         width,
@@ -200,7 +210,7 @@ function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
       current = false
     }
   }, [uri])
-  if (pages === undefined) return <ActivityIndicator style={s.fill} />
+  if (pages === undefined) return <Opening />
   if (pages === null) return fallback
   return (
     <>
@@ -208,10 +218,16 @@ function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
         data={pages}
         keyExtractor={(_, index) => String(index)}
         contentContainerStyle={{
+          flexGrow: 1,
           padding: 12,
-          paddingBottom: 40,
           gap: 12,
           alignItems: "center",
+        }}
+        ListFooterComponent={<View {...takesTouch} style={s.fill} />}
+        ListFooterComponentStyle={{
+          flexGrow: 1,
+          minHeight: 16,
+          alignSelf: "stretch",
         }}
         initialNumToRender={2}
         windowSize={5}
@@ -413,7 +429,7 @@ export function FilePreviews({
         </View>
       )
     const other = (
-      <View style={[s.fill, s.center]}>
+      <View {...takesTouch} style={[s.fill, s.center]}>
         <FileText size={28} strokeWidth={1.6} color={c.muted} />
         <Text style={[s.title, { color: c.ink, textAlign: "center" }]}>
           {name}
@@ -436,9 +452,11 @@ export function FilePreviews({
         pointerEvents={sharing ? "none" : "auto"}
       >
         {loading ? (
-          <ActivityIndicator style={s.fill} />
+          <Opening />
         ) : retry ? (
-          <Failure title="Couldn’t open this file" retry={retry} />
+          <View {...takesTouch} style={s.fill}>
+            <Failure title="Couldn’t open this file" retry={retry} />
+          </View>
         ) : uri &&
           /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
             name

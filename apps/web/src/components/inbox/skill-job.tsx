@@ -43,9 +43,11 @@ export function SkillJob({
   const queryClient = useQueryClient()
   // What joins while this is open waits its turn: nobody has read it here.
   const all = skillChanges(item)
-  const [opened] = useState(() => new Set(all.map(skillChangeKey)))
+  const [opened, open] = useState(() => new Set(all.map(skillChangeKey)))
   const read = all.filter((change) => opened.has(skillChangeKey(change)))
-  const changes = read.length > 0 ? read : all
+  // Those are decided, so it is the turn of the rest.
+  if (!read.length) open(new Set(all.map(skillChangeKey)))
+  const changes = read.length ? read : all
   const job = { ...item, changes }
   const only = changes.length === 1 ? changes[0]! : undefined
   const [, redraw] = useState(0)
@@ -77,7 +79,10 @@ export function SkillJob({
     const closes = changes.map(skillChangeKey)
     holdSend({
       closes,
-      undone: onUndone,
+      undone: () => {
+        open(opened)
+        onUndone()
+      },
       said: decidedText(yes.length, no.length),
       send: async () => {
         try {

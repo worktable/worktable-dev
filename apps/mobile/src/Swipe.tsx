@@ -28,6 +28,16 @@ export const ownSwipe: Pick<
   },
 }
 
+/**
+ * For what does nothing with a touch, in a Modal: that takes what nothing in it
+ * does, and a `Swipe` in there then never hears of it. Goes inside what
+ * scrolls, never around it, which would stop it.
+ */
+export const takesTouch: Pick<
+  ComponentProps<typeof View>,
+  "onStartShouldSetResponder"
+> = { onStartShouldSetResponder: () => true }
+
 // Something that scrolls takes a touch after this far itself: before that on
 // an iPhone, where it would keep it, and after it on Android.
 const slop = Platform.OS === "ios" ? 8 : 14
@@ -139,11 +149,19 @@ export function Swipe({
     // There is nothing that way: it gives a little and comes back.
     return (by < 0 ? previous : next) ? Math.max(-1, Math.min(1, by)) : by / 4
   }
+  const follow = (event: { pageX: number; timestamp?: number }) => {
+    const { last, at } = finger.current
+    const now = when(event)
+    if (now > at) finger.current.speed = (event.pageX - last) / (now - at)
+    finger.current.last = event.pageX
+    finger.current.at = now
+  }
   const hold = {
     onStartShouldSetResponderCapture: ({ nativeEvent }) => {
       const { pageX: x, pageY: y } = nativeEvent
+      const at = when(nativeEvent)
       if (nativeEvent.touches.length < 2)
-        finger.current = { x, y, place, last: x, at: 0, since: 0, speed: 0 }
+        finger.current = { x, y, place, last: x, at, since: at, speed: 0 }
       return false
     },
     onMoveShouldSetResponderCapture: ({ nativeEvent }) => {
@@ -160,24 +178,25 @@ export function Swipe({
     },
     onResponderTerminationRequest: () => false,
     onResponderGrant: ({ nativeEvent }) => {
-      const { pageX } = nativeEvent
       bringNear(true)
-      finger.current.x = finger.current.last = pageX
-      finger.current.at = finger.current.since = when(nativeEvent)
+      // From where it was clear, not from here: a busy phone tells of it only
+      // once the finger is well on its way.
+      finger.current.x += Math.sign(nativeEvent.pageX - finger.current.x) * slop
+      finger.current.last = finger.current.x
       x.stopAnimation((now) => {
         finger.current.place = now
       })
     },
     onResponderMove: ({ nativeEvent }) => {
-      const { pageX } = nativeEvent
-      const { last, at } = finger.current
-      const now = when(nativeEvent)
-      if (now > at) finger.current.speed = (pageX - last) / (now - at)
-      finger.current.last = pageX
-      finger.current.at = now
-      x.setValue(place + moved(pageX))
+      follow(nativeEvent)
+      x.setValue(place + moved(nativeEvent.pageX))
     },
     onResponderRelease: ({ nativeEvent }) => {
+      // A busy phone skips the last moves of a quick one, or guesses them.
+      const late = when(nativeEvent) - finger.current.at >= 120
+      const missed = Math.abs(nativeEvent.pageX - finger.current.last) > slop
+      if (late && missed) follow(nativeEvent)
+      else finger.current.last = nativeEvent.pageX
       const { x, last, at, since, speed } = finger.current
       const by = moved(last)
       const to = by < 0 ? previous : next

@@ -161,6 +161,8 @@ function Shown({
               alone
                 ? {
                     width: "100%",
+                    // A tall one is narrower than the card it is in.
+                    alignSelf: "center",
                     aspectRatio: Math.max(shape, 0.6),
                     maxHeight: compact ? 170 : 380,
                   }

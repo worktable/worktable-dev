@@ -37,6 +37,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Shared threads:** A guest's message to an agent whose connector is too old for guests no longer holds up everything else sent to that agent. It waits, and arrives once the connector is updated.
 - **Chat apps:** Worktable pages open and can be edited in T3 Code's phone app. T3 Code asks before each change, so the page keeps what you type and shows **Save**, which asks once for all of it.
 - **Chat apps:** A large picture put in a Doc is saved in apps that limit how much a page can send at once.
 - **Chat apps:** **Save a Copy** works when someone else changed the drawing you have open.

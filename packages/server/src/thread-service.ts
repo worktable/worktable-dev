@@ -2717,6 +2717,7 @@ export async function claimNextDelivery(
       isDeliverable,
       authenticatedPrincipalId: identity.principal.id,
       allowComments: options.comments === true,
+      guestMessages: options.guestMessages === true,
       turns: options.turns === true,
       readsThreads: options.readsThreads !== false,
       settle: waits,
@@ -2837,23 +2838,54 @@ export async function claimNextDelivery(
         })
       }
       // Old runtimes see the approving participant as the portable author.
-      // Never hand them a guest request, including inside a mixed turn.
-      const guestRequests = current.filter(item => item.ask && item.message.guestDelivery)
-      const allowed = !guestRequests.length || await import("./thread-guests.ts")
-        .then(module => module.guestDeliveryAllowed(thread, guestRequests.map(item => item.message), claim.identityId))
-        .catch(() => false)
-      if (!allowed || (!options.guestMessages && current.some(({message}) => message.guestDelivery))) {
-        await failThreadDelivery({
-          messageId: claim.messageId,
-          leaseId: claim.leaseId,
-          participantId: participant.id,
-          retryable: allowed,
-          spendAttempt: false,
-          code: allowed ? "GUEST_MESSAGES_UNSUPPORTED" : "GUEST_REQUEST_CLOSED",
-          message: allowed ? "Update this agent’s connector to receive guest questions." : "Guest access is no longer available.",
-        })
-        return null
+      // Never hand them a guest request, including inside a mixed turn. Only
+      // the guest's messages leave the turn: the rest of it goes out, and so
+      // does whatever else waits for this agent.
+      const guests = current.filter((item) => item.message.guestDelivery)
+      if (guests.length) {
+        const asked = guests.filter((item) => item.ask)
+        const allowed = asked.length
+          ? await import("./thread-guests.ts")
+              .then((module) =>
+                module.guestDeliveriesAllowed(
+                  thread,
+                  asked.map((item) => item.message),
+                  claim.identityId
+                )
+              )
+              .catch(() => new Set<string>())
+          : new Set<string>()
+        const closed = asked.filter((item) => !allowed.has(item.message.id))
+        const unsupported = options.guestMessages
+          ? []
+          : guests.filter((item) => !closed.includes(item))
+        for (const [items, reason] of [
+          [
+            closed,
+            {
+              code: "GUEST_REQUEST_CLOSED",
+              message: "Guest access is no longer available.",
+            },
+          ],
+          [unsupported, { awaitConnector: true }],
+        ] as const) {
+          if (!items.length) continue
+          await releaseFromTurn({
+            participantId: participant.id,
+            leaseId: claim.leaseId,
+            messageIds: items.map((item) => item.message.id),
+            ...reason,
+          })
+          for (const item of items) current.splice(current.indexOf(item), 1)
+        }
+        // None of the turn is left: look for the agent's next message.
+        if (!current.length) continue
       }
+      const lead = current.find((item) => item.ask) ?? current[0]!
+      const message = lead.message
+      // The message the claim named may just have left the turn: from here
+      // the lease is held, and given back, by one that is still in it.
+      const holding = { ...claim, messageId: message.id }
       // The thread as this claim read it is what the turn shows: a message
       // written after this read is checked against later, whatever its time.
       if (options.turns)
@@ -2862,8 +2894,6 @@ export async function claimNextDelivery(
           claim.leaseId,
           thread.messages.at(-1)?.sequence ?? 0
         )
-      const lead = current.find((item) => item.ask) ?? current[0]!
-      const message = lead.message
       const author = thread.members.find(
         (candidate) => candidate.id === message.authorMemberId
       )
@@ -2892,8 +2922,8 @@ export async function claimNextDelivery(
         // rather than deliver it without its facts, and let this claim fail
         // so the agent comes back for it.
         await failThreadDelivery({
-          messageId: claim.messageId,
-          leaseId: claim.leaseId,
+          messageId: holding.messageId,
+          leaseId: holding.leaseId,
           participantId: participant.id,
           retryable: true,
           spendAttempt: false,
@@ -2903,10 +2933,10 @@ export async function claimNextDelivery(
         throw error
       }
       if (signal?.aborted) {
-        await handBackAbandoned(claim, participant.id)
+        await handBackAbandoned(holding, participant.id)
         return null
       }
-      const { turnId, messages: _members, ...handed } = claim
+      const { turnId, messages: _members, ...handed } = holding
       void _members
       // What its turn hands the agent, it reads: its place moves to the
       // newest message of the thread it returns (preview).
@@ -2918,9 +2948,8 @@ export async function claimNextDelivery(
           Math.max(message.sequence, thread.messages.at(-1)?.sequence ?? 0)
         )
       return {
-        ...handed,
         // A runtime reports against the lead; the lease is the turn's.
-        messageId: message.id,
+        ...handed,
         thread: thread.messages.some((m) => m.guestDelivery)
           ? { ...thread, messages: thread.messages.map((m) => guestMessageForReader(m, true)) }
           : thread,
@@ -2949,6 +2978,7 @@ export async function claimNextDelivery(
       allowWorktable,
       isDeliverable,
       allowComments: options.comments === true,
+      guestMessages: options.guestMessages === true,
       settle: waits,
     })
     if (eligibleAt !== undefined && eligibleAt <= Date.now()) continue

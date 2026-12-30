@@ -4,6 +4,7 @@ import { requireScope } from "../auth.ts"
 import { cachedParticipantForKey, participantKey } from "../participant-store.ts"
 import { onPendingChange } from "../pending-list.ts"
 import { listInboxHistory, listPending, markPendingDone } from "../pending.ts"
+import { onLibraryChange } from "../skill-libraries.ts"
 import { visitorCommentReader } from "../visitor-comment-access.ts"
 import { wsManager } from "../ws.ts"
 
@@ -55,6 +56,16 @@ onPendingChange(({ entry }) =>
     { type: "pending_changed" }
   )
 )
+
+// An agent proposes one skill after another, so they are heard as one. Any
+// person may have the Library open; what they may see is decided on reading.
+let libraryChanged: ReturnType<typeof setTimeout> | undefined
+onLibraryChange(() => {
+  libraryChanged ??= setTimeout(() => {
+    libraryChanged = undefined
+    wsManager.sendToPeople(() => true, { type: "pending_changed", data: { library: true } })
+  }, 200)
+})
 
 export const pendingRouter = new Hono()
 

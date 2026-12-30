@@ -101,6 +101,8 @@ describe("private visitor comments", () => {
     expect(visitorReplies([made.id]).map((reply) => reply.body)).toEqual([
       "Reply",
     ])
+    // An answered comment waits on nobody any more.
+    expect(readVisitorComment("worktableId", made.id)?.status).toBe("done")
     for (let index = 0; index < 21; index++)
       appendVisitorReply(
         "worktableId",

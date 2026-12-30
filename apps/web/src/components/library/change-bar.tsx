@@ -11,7 +11,7 @@ import {
   useSkillChange,
   type LibraryAction,
 } from "@/lib/library-actions"
-import { changeOf } from "@/lib/library-view"
+import { changeOf } from "@/lib/skill-text"
 
 /** Whose change waits: the agent that proposed it, or a person's draft. */
 function WaitingFace({ entry }: { entry: LibraryEntry }) {

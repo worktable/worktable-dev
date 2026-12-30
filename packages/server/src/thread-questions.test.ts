@@ -237,3 +237,40 @@ it("shows a review however long its Doc's title is, and only this Worktable's Do
   }
   expect(links).toEqual([path, path, `https://elsewhere.example${path}`])
 })
+
+it("sends a question's files along, wherever the agent put them", async () => {
+  const upload = async (name: string) => {
+    const { markdown } = (await agent("worktable_thread_file_upload", {
+      name,
+      source: name,
+      encoding: "utf8",
+    })) as unknown as { markdown: string }
+    return markdown
+  }
+  const { threadId } = await agent("worktable_ask", {
+    to: person,
+    questions: [
+      {
+        kind: "review",
+        question: "Which one goes on the poster?",
+        context: `Both are from Tuesday.\n\n${await upload("mug.png")}`,
+        files: [await upload("bowl [2].png")],
+      },
+    ],
+    idempotencyKey: "files",
+  })
+  const [item] = await waiting()
+  const asked = item?.kind === "threadRequest" && item.question?.questions[0]
+  if (!asked) throw new Error("Nothing was asked")
+  expect(asked.context).toBe("Both are from Tuesday.")
+  expect(asked.files?.map(({ title }) => title)).toEqual([
+    "bowl [2].png",
+    "mug.png",
+  ])
+  for (const { href } of asked.files!) {
+    const file = await app.request(
+      `/api/threads/${threadId}/files/${href.split("/")[3]}`
+    )
+    expect(file.status).toBe(200)
+  }
+})

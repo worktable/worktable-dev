@@ -10,9 +10,10 @@ export type Routes = {
   Start: { page?: Page } | undefined
   /** No id yet: a thread whose first message, `job`, is on its way. */
   /** One thing in the Inbox, and from there the ones after it. */
-  Item: { id: string }
+  Item: { id: string; jump?: number }
   Conversation: Conversation & { note?: Note; job?: string; jump?: number }
-  Web: { path: string; title?: string }
+  /** `inbox` is the Inbox item it was opened from, finished from here too. */
+  Web: { path: string; title?: string; inbox?: string }
   Capture: { item: Note | null }
   Notes: undefined
   Activity: { space?: string } | undefined

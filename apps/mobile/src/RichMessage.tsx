@@ -90,22 +90,23 @@ export function QuoteSource({ name }: { name: string }) {
     </View>
   )
 }
-/** A thread's file, copied to this phone once. */
-export function useFile(
-  path: string,
-  file: ThreadFile | undefined,
-  wanted: boolean
-) {
+/** A file of the server's, copied to this phone once. */
+export function useCopy(route: string, name: string, wanted: boolean) {
   const { origin } = useSession()
-  const route = path + "/files/" + (file?.id ?? "")
   return useQuery({
     queryKey: [route, "file"],
-    queryFn: () => download(origin, route, file!.name),
+    queryFn: () => download(origin, route, name),
     enabled: wanted,
     staleTime: Infinity,
   })
 }
-function OpenFile({
+/** A thread's file. */
+export const useFile = (
+  path: string,
+  file: ThreadFile | undefined,
+  wanted: boolean
+) => useCopy(path + "/files/" + (file?.id ?? ""), file?.name ?? "", wanted)
+export function OpenFile({
   file,
   path,
   close,

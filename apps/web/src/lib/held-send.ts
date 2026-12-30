@@ -60,7 +60,8 @@ function flush() {
       toast.error(
         error instanceof Error && error.message
           ? error.message
-          : "Couldn’t send. Try again."
+          : "Couldn’t send. Try again.",
+        { position: "top-center" }
       )
     }
   )

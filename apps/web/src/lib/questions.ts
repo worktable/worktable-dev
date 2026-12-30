@@ -130,11 +130,7 @@ export function useQuestions(asked: AskedQuestions | undefined) {
             throw error
         }
         setDraft(messageId, undefined)
-        await dropPending(
-          queryClient,
-          (item) =>
-            item.kind === "threadRequest" && item.messageId === messageId
-        )
+        await dropPending(queryClient, [messageId])
       },
       ...(back ? { back } : {}),
       ...(asked.onUndone ? { undone: asked.onUndone } : {}),

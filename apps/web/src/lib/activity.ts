@@ -113,19 +113,53 @@ export function pendingKey(item: PendingItem): string {
   return `${item.id}@${item.at}`
 }
 
+/** The next question in a thread opens fresh, not with the last one's text. */
+export const detailKey = (item: PendingItem) =>
+  item.kind === "threadRequest"
+    ? item.messageId
+    : // One more change joining the others leaves the reader where they are.
+      item.kind === "skillProposal"
+      ? item.id
+      : pendingKey(item)
+
+/** One proposed skill change, which can be decided apart from its others. */
+export const skillChangeKey = (change: {
+  entryId: string
+  revision: number
+}): string => `skill:${change.entryId}:${change.revision}`
+
+/** The list without what was closed, by the keys it was closed under. */
+function without(
+  result: PendingResult,
+  closed: ReadonlySet<string>
+): PendingResult {
+  if (closed.size === 0) return result
+  const items = result.items.flatMap((item) => {
+    if (closed.has(pendingKey(item))) return []
+    if (item.kind === "threadRequest" && closed.has(item.messageId)) return []
+    if (item.kind !== "skillProposal" || !item.changes) return [item]
+    const changes = item.changes.filter(
+      (change) => !closed.has(skillChangeKey(change))
+    )
+    return changes.length === item.changes.length
+      ? [item]
+      : changes.length > 0
+        ? [{ ...item, changes }]
+        : []
+  })
+  return { items, total: items.length }
+}
+
 /** Takes what was just closed out of every list that already has it. */
-export async function dropPending(
-  queryClient: QueryClient,
-  gone: (item: PendingItem) => boolean
-) {
+export async function dropPending(queryClient: QueryClient, closes: string[]) {
   const { pending: queryKey } = activityQueryKeys
   // A read that began before would bring it back.
   await queryClient.cancelQueries({ queryKey })
-  queryClient.setQueriesData<PendingResult>({ queryKey }, (current) => {
-    if (!current?.items.some(gone)) return current
-    const items = current.items.filter((item) => !gone(item))
-    return { items, total: items.length }
-  })
+  const closed = new Set(closes)
+  queryClient.setQueriesData<PendingResult>(
+    { queryKey },
+    (current) => current && without(current, closed)
+  )
   void queryClient.invalidateQueries({ queryKey })
 }
 
@@ -133,15 +167,7 @@ export async function dropPending(
 function useStillWaiting() {
   const closed = useSyncExternalStore(closedHere.subscribe, closedHere.get)
   return useCallback(
-    (result: PendingResult): PendingResult => {
-      if (closed.size === 0) return result
-      const items = result.items.filter(
-        (item) =>
-          !closed.has(pendingKey(item)) &&
-          !(item.kind === "threadRequest" && closed.has(item.messageId))
-      )
-      return { items, total: items.length }
-    },
+    (result: PendingResult): PendingResult => without(result, closed),
     [closed]
   )
 }
@@ -157,15 +183,17 @@ export function usePending(spaceId?: string) {
 // The sidebar observes the same query, which the server says to read again
 // whenever something starts or stops waiting. Only the visible list polls.
 export function useInboxCount() {
-  return useQuery({ ...pendingOptions(), select: useStillWaiting() }).data?.total
+  return useQuery({ ...pendingOptions(), select: useStillWaiting() }).data
+    ?.total
 }
 
 export function useInboxHistory(spaceId?: string) {
   return useQuery({
     queryKey: [...activityQueryKeys.pendingIn(spaceId), "history"],
-    queryFn: () => fetchJSON<PendingResult>(
-      `/api/pending/history${spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ""}`
-    ),
+    queryFn: () =>
+      fetchJSON<PendingResult>(
+        `/api/pending/history${spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ""}`
+      ),
     staleTime: 10_000,
   })
 }

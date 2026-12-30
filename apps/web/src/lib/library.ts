@@ -57,19 +57,6 @@ export { libraryKey } from "@worktable/types"
 
 export const libraryQueryKey = ["library"] as const
 
-/** The texts a person reads of one skill. */
-export interface SkillTexts {
-  /** What agents get now; null when nothing is live or it can't be read. */
-  live: string | null
-  /**
-   * What waits: an agent's proposed text, or the Doc as last saved. Absent
-   * when nothing waits or the proposal is to remove; null when unreadable.
-   */
-  next?: string | null
-  /** The description an agent proposes, when it differs. */
-  nextDescription?: string
-}
-
 /** Every skill a person may see, in one request. */
 export interface Library {
   revision: number

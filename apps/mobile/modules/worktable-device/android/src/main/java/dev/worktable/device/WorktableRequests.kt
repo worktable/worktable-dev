@@ -54,11 +54,11 @@ internal object Routes {
   private val attachment = Regex("$THREAD/files/$ATTACHMENT")
   private val document = Regex("$SPACE/documents/file")
   private val allowed = mapOf(
-    "GET" to "workspace|spaces|home|pending(?:/history)?|search|recent|activity(?:/agents)?|$SPACE(?:/(?:documents(?:/(?:reference|uses))?|records))?|$DOC|$THREADS(?:/participants)?|$THREAD(?:/shared)?|$MESSAGE",
-    "POST" to "spaces|$THREADS|$THREAD/messages|$MESSAGE/(?:answer|reactions|retry|withdraw)|$THREAD/files/$ATTACHMENT/save|pending/done|$SPACE/(?:docs|archive|restore|widgets|records|documents(?:/(?:reference|lifetime|(?:move|archive|restore|delete)(?:-folder)?))?|annotations/[a-zA-Z0-9_-]+/replies)|$DOC/title|$COLLECTION/query",
+    "GET" to "workspace|spaces|home|pending(?:/history)?|search|recent|activity(?:/agents)?|library/proposals/ptc_[a-zA-Z0-9_-]+|$SPACE(?:/(?:documents(?:/(?:reference|uses))?|records|visitor-comments))?|$DOC|$THREADS(?:/participants)?|$THREAD(?:/shared)?|$MESSAGE",
+    "POST" to "spaces|$THREADS|$THREAD/messages|$MESSAGE/(?:answer|reactions|retry|withdraw)|$THREAD/files/$ATTACHMENT/save|pending/done|library/proposals|agent-connections/agt_[a-zA-Z0-9_-]+/approve|$SPACE/visitor-comments/vc_[a-zA-Z0-9_-]+/(?:done|replies)|$SPACE/(?:docs|archive|restore|widgets|records|documents(?:/(?:reference|lifetime|(?:move|archive|restore|delete)(?:-folder)?))?|annotations/[a-zA-Z0-9_-]+/replies)|$DOC/title|$COLLECTION/query",
     "PUT" to "$THREAD/(?:place|lifetime)|$MESSAGE/assignment|home/pins|profile/navigation|$SPACE(?:/(?:pins|doc-order))?",
-    "PATCH" to THREAD,
-    "DELETE" to "$THREADS/uploads/$ATTACHMENT|$SPACE",
+    "PATCH" to "$THREAD|shares/links/lnk_[a-zA-Z0-9_-]+",
+    "DELETE" to "$THREADS/uploads/$ATTACHMENT|$SPACE|agent-connections/agt_[a-zA-Z0-9_-]+",
   ).mapValues { Regex(it.value) }
   private val uploads = Regex("$THREADS/uploads|$SPACE/documents/file")
 

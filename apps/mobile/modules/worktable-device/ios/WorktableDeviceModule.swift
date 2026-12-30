@@ -56,12 +56,12 @@ public class WorktableDeviceModule: Module {
       try notes.setResourceValues(values)
     }
 
-    AsyncFunction("listen") { (origin: String, id: String) in
+    AsyncFunction("listen") { (origin: String, id: String, member: String) in
       self.stream?.cancel()
       guard !origin.isEmpty else { return }
       self.stream = Task { [weak self] in
         do {
-          let socket = try await WorktableRequests.socket(origin)
+          let socket = try await WorktableRequests.socket(origin, member)
           socket.resume()
           // A connection lost without a word shows up as an unanswered ping.
           let beat = Task {

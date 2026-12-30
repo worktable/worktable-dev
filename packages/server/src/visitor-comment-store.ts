@@ -715,6 +715,10 @@ export function appendVisitorReply(
       body,
       Date.now()
     )
+    // Answered: it waits on nobody any more.
+    db.query(
+      "UPDATE visitor_comments SET status='done' WHERE id=? AND status='new'"
+    ).run(id)
   }).immediate()
   notifyStoreChange()
 }

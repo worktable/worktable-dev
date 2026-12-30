@@ -124,6 +124,29 @@ export interface ActivityPage {
 // Pending: things waiting on the person using Worktable
 // ============================================================
 
+/** One change in an agent's proposals for the skill libraries. */
+export interface PendingSkillChange {
+  entryId: string
+  /** The entry's revision; approving or discarding names it. */
+  revision: number
+  /** A skill proposed in one library and for removal from another moves. */
+  change: "add" | "update" | "remove" | "move"
+  skillName: string
+  /** The Doc's title; absent when the Doc no longer opens. */
+  skillTitle?: string
+  /** When agents use it, as it would be. */
+  description?: string
+  libraryLabel: string
+  /** Where a skill that moves is now; the same decision takes it out. */
+  from?: { entryId: string; revision: number; libraryLabel: string }
+  /** A move that changes what agents read, too. */
+  edited?: true
+  /** Why, in the agent's words. */
+  reason?: string
+  /** Only in Inbox history. */
+  approved?: boolean
+}
+
 export type PendingItem =
   | {
       kind: "visitorComments" | "visitorCommentsPaused"
@@ -195,14 +218,28 @@ export type PendingItem =
       threadId: string
       threadTitle: string
       messageId?: string
+      /** Whom it was for; sending it again or withdrawing it names them. */
+      identityId?: string
+      /** How the message begins. */
+      excerpt?: string
       agentName: string
       /** The agent took it and went quiet: whether it ran is unknown. */
       unconfirmed?: true
     }
   | {
-      /** An agent's proposed change to a skill library, for a person who may approve it. */
+      /**
+       * Everything one agent proposes for the skill libraries, for a person
+       * who may approve it. The fields of a single change describe the first
+       * of `changes`, for apps from before they came together.
+       */
       kind: "skillProposal"
       id: string
+      /** Absent from a server that lists each change by itself. */
+      changes?: PendingSkillChange[]
+      /** The agent's participant. */
+      agentId?: string
+      /** Only on a request returned by Inbox history. */
+      outcome?: "answered" | "closed"
       at: string
       /** Which library: the Worktable's, a Space's or an agent's own. */
       library: "worktable" | "space" | "agent"

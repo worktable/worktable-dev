@@ -72,7 +72,8 @@ declare class Device extends NativeModule<{
   /** A picture of one page. */
   pdfPage(uri: string, index: number, width: number): Promise<string>
   linkedDestination(origin: string): Promise<string>
-  listen(origin: string, id: string): Promise<void>
+  /** `member` is who the app has open, which a team's server asks. */
+  listen(origin: string, id: string, member: string): Promise<void>
   forget(): Promise<void>
   prepareLocalNotes(): Promise<void>
 }

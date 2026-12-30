@@ -31,8 +31,8 @@ const itemClass =
 const PENDING_ROWS = 3
 
 /**
- * One thing waiting on the reader: what is asked, by whom and where. What can
- * be answered opens in the Inbox; the rest opens where it is acted on.
+ * One thing waiting on the reader: what is asked, by whom and where. It opens
+ * in the Inbox, where it is finished.
  */
 function PendingRow({
   item,
@@ -50,21 +50,19 @@ function PendingRow({
   const className =
     "flex min-w-0 flex-1 press-row items-start gap-3 rounded-[inherit] p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   const children = <ItemSummary item={item} nameOf={nameOf} />
-  const place = (
+  const row = inPlace ? (
     <ItemLink item={item} className={className}>
       {children}
     </ItemLink>
+  ) : (
+    <Link to="/inbox" search={{ item: item.id }} className={className}>
+      {children}
+    </Link>
   )
-  if (!answeredHere(item)) return place
+  if (!answeredHere(item)) return row
   return (
     <>
-      {inPlace ? (
-        place
-      ) : (
-        <Link to="/inbox" search={{ item: item.id }} className={className}>
-          {children}
-        </Link>
-      )}
+      {row}
       {/* Beside the row where nothing hovers; over its end, on hover, where
           a pointer can. */}
       <span className="mr-3.5 flex shrink-0 transition-opacity [@media(hover:hover)]:absolute [@media(hover:hover)]:right-3 [@media(hover:hover)]:bottom-3 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100 [@media(hover:hover)]:has-[:focus-visible]:opacity-100">

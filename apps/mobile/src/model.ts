@@ -6,7 +6,11 @@ import {
   type ThreadQuestionSet,
 } from "../../../packages/types/src/thread-questions.ts"
 import { sortedGroups } from "../../web/src/lib/navigation-changes.ts"
-import { itemWords, type ItemWords } from "../../web/src/lib/inbox-words.ts"
+import {
+  itemWords,
+  skillTally,
+  type ItemWords,
+} from "../../web/src/lib/inbox-words.ts"
 
 export type Page = "Home" | "Inbox" | "Threads" | "Spaces" | "Notes"
 export type Kind =
@@ -225,8 +229,12 @@ export type Waiting = Row & {
   asks: string
   /** What opening it opens. */
   opens: string
-  /** Someone wrote to this person, who can answer or let it go here. */
+  /** It can be finished in the Inbox. */
   here: boolean
+  /** The rest of it, for the kinds that aren't someone writing. */
+  item?: Finished
+  /** What several changes come to. */
+  tally?: string
   /** An agent wrote it, and goes on with the reply. */
   fromAgent?: boolean
   question?: ThreadQuestionSet
@@ -237,6 +245,37 @@ export type Waiting = Row & {
   failed?: boolean
   /** In History, how it ended. */
   answered?: boolean
+}
+
+type Finished = Extract<
+  PendingItem,
+  {
+    kind:
+      | "skillProposal"
+      | "deliveryFailed"
+      | "agentJoinRequest"
+      | "visitorComments"
+      | "visitorCommentsPaused"
+  }
+>
+export type ItemOf<K extends Finished["kind"], I = Finished> = I extends {
+  kind: Finished["kind"]
+}
+  ? K extends I["kind"]
+    ? I
+    : never
+  : never
+/** Whether the server says enough for it to be finished here. */
+function finished(p: Listed): Finished | undefined {
+  const known =
+    p.kind === "skillProposal"
+      ? Array.isArray(p.changes) && !!p.agentId
+      : p.kind === "deliveryFailed"
+        ? !!p.identityId && !!p.messageId
+        : p.kind === "agentJoinRequest" ||
+          p.kind === "visitorComments" ||
+          p.kind === "visitorCommentsPaused"
+  return known ? (p as unknown as Finished) : undefined
 }
 
 export function pending(value: unknown): Waiting[] {
@@ -256,6 +295,8 @@ function waiting(p: Listed): Waiting {
     { ...p, from, excerpt: detail } as unknown as PendingItem,
     (actor) => string(actor.name)
   ) as ItemWords | undefined
+  const actor = words?.actor
+  const item = finished(p)
   const base = {
     id: string(p.id),
     at: Date.parse(string(p.at)),
@@ -263,10 +304,12 @@ function waiting(p: Listed): Waiting {
     place: string(words?.place) || undefined,
     asks: string(words?.title),
     opens: words?.opens ?? "Open",
-    here: false,
+    here: !!item,
+    item,
+    tally: item && skillTally(item),
     detail,
-    actor: string(from.name),
-    actorId: string(from.id),
+    actor: string(actor?.name),
+    actorId: string(actor?.id),
     spaceId: string(p.spaceId) || undefined,
     answered: p.outcome === "answered",
   }
@@ -282,7 +325,7 @@ function waiting(p: Listed): Waiting {
         threadId: string(p.threadId),
         messageId: string(p.messageId),
         doneId: asked ? base.id : undefined,
-        here: asked,
+        here: asked || !!item,
         fromAgent: from.kind === "agent",
         wordsId: string(p.excerptMessageId) || undefined,
         question: question.success ? question.data : undefined,
@@ -299,7 +342,7 @@ function waiting(p: Listed): Waiting {
         title: string(p.docTitle) || string(p.docPath),
         kind: "comment",
         doneId: asked ? base.id : undefined,
-        here: asked,
+        here: asked || !!item,
         annotationId: string(p.annotationId),
         path:
           documentPath(p.spaceId, p.docPath) +
@@ -311,7 +354,13 @@ function waiting(p: Listed): Waiting {
         ...base,
         title: string(p.skillTitle) || string(p.skillName),
         kind: "request",
-        path: "/library/" + string(p.entryId).split("/").map(segment).join("/"),
+        path:
+          "/library/" +
+          (list(p.changes).length > 1
+            ? p.outcome
+              ? ""
+              : "pending"
+            : string(p.entryId).split("/").map(segment).join("/")),
       }
     case "agentJoinRequest":
       return {

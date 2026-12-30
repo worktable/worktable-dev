@@ -265,7 +265,11 @@ const deleteRecord = fieldsOf("worktable_delete", "record")
 const mermaidPreview = fieldsOf("worktable_mermaid", "preview")
 const htmlGuide = fieldsOf("worktable_html_read", "guide")
 const skillsRead = fieldsOf("worktable_skills", "read")
-const skillsPropose = fieldsOf("worktable_skills", "propose")
+// So is a proposal's reason.
+const { reason: skillsReason, ...skillsPropose } = fieldsOf(
+  "worktable_skills",
+  "propose"
+)
 
 const TOOLS: CatalogTool[] = [
   {
@@ -1478,9 +1482,10 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_skills_write: (tool) => ({
     ...tool,
     description:
-      "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, the live version stays as it is. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it.",
+      "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, the live version stays as it is. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it. To move a skill, propose adding it to the new library and removing it from the old one, under the same name. Everything you propose reaches the person as one request, so propose all of a job before you finish.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
+      reason: skillsReason!,
       library: (tool.inputSchema.shape.library as z.ZodType).describe(
         "To add: space for work in the Doc's Space, worktable only for work that spans Spaces, or agent for only you. To update or remove, picks between skills that share a name."
       ),

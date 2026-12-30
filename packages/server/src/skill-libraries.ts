@@ -31,6 +31,7 @@ import {
   skillNameFrom,
   type DocLastSave,
   type PendingItem,
+  type PendingSkillChange,
   type FoundResult,
 } from "@worktable/types"
 import { listAgentConnections } from "./agent-connection-store.ts"
@@ -123,6 +124,8 @@ const LibraryEntrySchema = z.looseObject({
       generationId: DocumentGenerationIdSchema.optional(),
       contentHash: z.string().optional(),
       description: z.string().optional(),
+      /** Why, in the agent's words. */
+      reason: z.string().optional(),
       by: z.object({ participantId: z.string(), displayName: z.string() }),
       at: z.string(),
     })
@@ -131,11 +134,32 @@ const LibraryEntrySchema = z.looseObject({
   revision: z.number().int().nonnegative(),
 })
 
+/** What a person decided about one agent's proposals, for their Inbox history. */
+const LibraryDecisionSchema = z.looseObject({
+  id: z.string(),
+  at: z.string(),
+  /** The person, as savedBy names them. */
+  by: z.string(),
+  agent: z.object({ participantId: z.string(), displayName: z.string() }),
+  changes: z.array(
+    z.object({
+      change: z.enum(["add", "update", "remove", "move"]),
+      approved: z.boolean(),
+      entryId: z.string(),
+      name: z.string(),
+      library: LibraryRefSchema,
+      from: LibraryRefSchema.optional(),
+      doc: z.object({ spaceId: z.string(), documentId: DocumentIdSchema }),
+    })
+  ),
+})
+
 const LibraryFileSchema = z.looseObject({
   type: z.literal("worktable.library"),
   version: z.literal(1),
   revision: z.number().int().nonnegative(),
   entries: z.array(LibraryEntrySchema),
+  decisions: z.array(LibraryDecisionSchema).optional().catch(undefined),
 })
 
 export type LibraryRef = z.infer<typeof LibraryRefSchema>
@@ -223,6 +247,12 @@ export function readLibrary(): LibraryFile {
 
 let queue: Promise<unknown> = Promise.resolve()
 
+const changeListeners = new Set<() => void>()
+/** Called after each change to a library made by this server. */
+export function onLibraryChange(listener: () => void): void {
+  changeListeners.add(listener)
+}
+
 /**
  * Change the library under its lock, from what is on disk now. A change that
  * throws writes nothing. A file that can't be read is never overwritten.
@@ -245,9 +275,12 @@ function changeLibrary<T>(change: (file: LibraryFile, now: string) => T): Promis
       file.entries = file.entries.filter(
         (entry) => !entry.removed || Date.parse(entry.removed.at) >= cutoff
       )
+      if (file.decisions)
+        file.decisions = file.decisions.filter(({ at }) => Date.parse(at) >= cutoff)
       file.revision += 1
       await atomicWriteText(path, `${JSON.stringify(file, null, 2)}\n`)
       cache = { path, signature: signatureOf(path), checkedAt: Date.now(), file }
+      for (const listener of changeListeners) listener()
       return result
     })
   const next = queue.then(run, run)
@@ -733,7 +766,7 @@ interface PersonLabels {
   name: (library: LibraryRef) => string | undefined
 }
 
-async function personLabels(entries: LibraryEntry[]): Promise<PersonLabels> {
+async function personLabels(entries: Array<Pick<LibraryEntry, "library">>): Promise<PersonLabels> {
   const spaces = await spaceNames(
     entries.flatMap((entry) => (entry.library.kind === "space" ? [entry.library.spaceId] : []))
   )
@@ -1161,7 +1194,6 @@ export async function saveLibrarySkill(
   return (await viewOf([entry], identity))[0]!
 }
 
-/** Approve an agent's proposal: it goes live, or the skill is removed. */
 /** The proposal a person reviewed is still the one waiting. */
 function assertReviewed(entry: LibraryEntry, revision: number): void {
   if (entry.revision !== revision) {
@@ -1169,37 +1201,142 @@ function assertReviewed(entry: LibraryEntry, revision: number): void {
   }
 }
 
+/** An entry as the person reviewed it. */
+export interface Reviewed {
+  id: string
+  revision: number
+}
+
+/** One agent's proposal, with the removal elsewhere that makes it a move. */
+interface ProposedChange {
+  entry: LibraryEntry
+  proposal: LibraryProposal
+  from?: LibraryEntry
+}
+
+/**
+ * One agent's proposals as the changes a person decides on. A skill added
+ * to one library and removed by the same name from another moves: apart, a
+ * person could take it away and leave agents without it.
+ */
+function changesOf(entries: LibraryEntry[]): ProposedChange[] {
+  const taken = new Set<LibraryEntry>()
+  const removals = entries.filter((entry) => entry.proposal?.kind === "remove")
+  const changes = entries.flatMap((entry): ProposedChange[] => {
+    const proposal = entry.proposal
+    if (!proposal || proposal.kind === "remove") return []
+    const from =
+      proposal.kind === "add"
+        ? removals.find(
+            (other) =>
+              !taken.has(other) &&
+              other.name === entry.name &&
+              other.proposal!.by.participantId === proposal.by.participantId
+          )
+        : undefined
+    if (from) taken.add(from)
+    return [{ entry, proposal, ...(from ? { from } : {}) }]
+  })
+  return [
+    ...changes,
+    ...removals.flatMap((entry) => (taken.has(entry) ? [] : [{ entry, proposal: entry.proposal! }])),
+  ]
+}
+
+function groupByAgent(entries: LibraryEntry[]): Map<string, LibraryEntry[]> {
+  const byAgent = new Map<string, LibraryEntry[]>()
+  for (const entry of entries) {
+    const { participantId } = entry.proposal!.by
+    const proposed = byAgent.get(participantId)
+    if (proposed) proposed.push(entry)
+    else byAgent.set(participantId, [entry])
+  }
+  return byAgent
+}
+
+/** Makes a proposal live, or takes the skill out. */
+function applyProposal(file: LibraryFile, entry: LibraryEntry, now: string, identity: TokenIdentity): void {
+  const proposal = entry.proposal!
+  if (proposal.kind === "remove") {
+    entry.removed = { at: now, by: identity.principal.id }
+  } else {
+    if (!proposal.generationId) throw new LibraryError("conflict", "This proposal has no version to make live.")
+    assertNameFree(file, entry.library, entry.name, entry.id)
+    if (proposal.description) entry.description = proposal.description
+    entry.live = {
+      generationId: proposal.generationId,
+      ...(proposal.contentHash ? { contentHash: proposal.contentHash } : {}),
+      savedAt: now,
+      savedBy: skillAuthorId(identity),
+    }
+  }
+  entry.proposal = null
+  touched(entry)
+}
+
+/**
+ * Decide agents' proposals together, all of them or none: what is approved
+ * goes live, what is discarded is dropped, and a skill only proposed goes
+ * with its proposal. Returns the entries left, in the order asked.
+ */
+export async function decideLibraryProposals(
+  identity: TokenIdentity,
+  decision: { approve: Reviewed[]; discard: Reviewed[] }
+): Promise<Array<LibraryEntry | null>> {
+  const reviewed = [...decision.approve, ...decision.discard]
+  if (new Set(reviewed.map(({ id }) => id)).size !== reviewed.length) {
+    throw new LibraryError("invalid", "Decide each skill once.")
+  }
+  for (const { id } of reviewed) await entryPersonMayChange(id, identity)
+  const approved = new Set(decision.approve.map(({ id }) => id))
+  return changeLibrary((file, now) => {
+    const entries = reviewed.map(({ id, revision }) => {
+      const entry = file.entries.find((candidate) => candidate.id === id)
+      if (!entry?.proposal || entry.removed) {
+        throw new LibraryError("conflict", "Nothing waits on approval for this skill.")
+      }
+      assertReviewed(entry, revision)
+      return entry
+    })
+    const byAgent = groupByAgent(entries)
+    const decisions = [...byAgent.values()].map((proposed) => ({
+      id: `dec_${randomBytes(12).toString("base64url")}`,
+      at: now,
+      by: skillAuthorId(identity),
+      agent: proposed[0]!.proposal!.by,
+      changes: changesOf(proposed).map(({ entry, proposal, from }) => ({
+        change: from ? ("move" as const) : proposal.kind,
+        approved: approved.has(entry.id),
+        entryId: entry.id,
+        name: entry.name,
+        library: entry.library,
+        ...(from ? { from: from.library } : {}),
+        doc: entry.doc,
+      })),
+    }))
+    file.decisions = [...(file.decisions ?? []), ...decisions]
+    const gone = new Set<LibraryEntry>()
+    for (const entry of entries) {
+      if (approved.has(entry.id)) applyProposal(file, entry, now, identity)
+      else if (!entry.live) gone.add(entry)
+      else {
+        entry.proposal = null
+        touched(entry)
+      }
+    }
+    file.entries = file.entries.filter((entry) => !gone.has(entry))
+    return entries.map((entry) => (gone.has(entry) ? null : entry))
+  })
+}
+
+/** Approve an agent's proposal: it goes live, or the skill is removed. */
 export async function approveLibraryProposal(
   identity: TokenIdentity,
   id: string,
   revision: number
 ): Promise<LibraryEntryView> {
-  await entryPersonMayChange(id, identity)
-  const entry = await changeLibrary((file, now) => {
-    const entry = entryById(file, id)
-    const proposal = entry.proposal
-    if (!proposal || entry.removed) {
-      throw new LibraryError("conflict", "Nothing waits on approval for this skill.")
-    }
-    assertReviewed(entry, revision)
-    if (proposal.kind === "remove") {
-      entry.removed = { at: now, by: identity.principal.id }
-    } else {
-      if (!proposal.generationId) throw new LibraryError("conflict", "This proposal has no version to make live.")
-      assertNameFree(file, entry.library, entry.name, entry.id)
-      if (proposal.description) entry.description = proposal.description
-      entry.live = {
-        generationId: proposal.generationId,
-        ...(proposal.contentHash ? { contentHash: proposal.contentHash } : {}),
-        savedAt: now,
-        savedBy: skillAuthorId(identity),
-      }
-    }
-    entry.proposal = null
-    touched(entry)
-    return entry
-  })
-  return (await viewOf([entry], identity))[0]!
+  const [entry] = await decideLibraryProposals(identity, { approve: [{ id, revision }], discard: [] })
+  return (await viewOf([entry!], identity))[0]!
 }
 
 /** Discard an agent's proposal. A skill only proposed is gone with it. */
@@ -1208,19 +1345,7 @@ export async function discardLibraryProposal(
   id: string,
   revision: number
 ): Promise<{ entry: LibraryEntryView | null }> {
-  await entryPersonMayChange(id, identity)
-  const entry = await changeLibrary((file) => {
-    const entry = entryById(file, id)
-    if (!entry.proposal) throw new LibraryError("conflict", "Nothing waits on approval for this skill.")
-    assertReviewed(entry, revision)
-    if (!entry.live && !entry.removed) {
-      file.entries = file.entries.filter((other) => other.id !== id)
-      return null
-    }
-    entry.proposal = null
-    touched(entry)
-    return entry
-  })
+  const [entry] = await decideLibraryProposals(identity, { approve: [], discard: [{ id, revision }] })
   return { entry: entry ? (await viewOf([entry], identity))[0]! : null }
 }
 
@@ -1333,42 +1458,191 @@ export async function librarySkillChange(
   return { revision: entry.revision, live, next, ...proposedDescription(entry) }
 }
 
-/** Agents' proposals waiting on this person, for Pending. */
-export async function pendingSkillProposals(
-  identity: TokenIdentity,
-  spaceId?: string
-): Promise<PendingItem[]> {
+/** The proposals this person may decide, by the agent that made them. */
+async function proposalsFor(identity: TokenIdentity): Promise<LibraryEntry[][]> {
   if (!isPerson(identity)) return []
   const mayChange = changeRights(identity)
   const waiting: LibraryEntry[] = []
   for (const entry of readLibrary().entries) {
     if (!entry.proposal || entry.removed) continue
-    if (spaceId && (entry.library.kind !== "space" || entry.library.spaceId !== spaceId)) continue
     if (!canAccessSpace(entry.doc.spaceId, "read", identity)) continue
     if (await mayChange(entry.library)) waiting.push(entry)
   }
-  if (waiting.length === 0) return []
-  const { label } = await personLabels(waiting)
+  return [...groupByAgent(waiting).values()]
+}
+
+/** The name a person knows a library by, without saying what kind it is. */
+function placeName({ label, name }: PersonLabels, library: LibraryRef): string {
+  return library.kind === "space"
+    ? name(library)!
+    : library.kind === "agent"
+      ? `${name(library)}’s library`
+      : label(library)
+}
+
+/**
+ * Agents' proposals waiting on this person, for Pending: one item for each
+ * agent, whatever it proposes. In one Space, the agents with a change there.
+ */
+export async function pendingSkillProposals(
+  identity: TokenIdentity,
+  spaceId?: string
+): Promise<PendingItem[]> {
+  const jobs = (await proposalsFor(identity)).filter(
+    (entries) =>
+      !spaceId || entries.some(({ library }) => library.kind === "space" && library.spaceId === spaceId)
+  )
+  if (jobs.length === 0) return []
+  const labels = await personLabels(jobs.flat())
   const locate = docLocator()
-  const titles = await Promise.all(waiting.map(async (entry) => (await locate(entry.doc))?.title))
-  return waiting.map((entry, index) => {
-    const proposal = entry.proposal!
-    const skillTitle = titles[index]
+  return Promise.all(
+    jobs.map(async (entries): Promise<PendingItem> => {
+      const changes = await Promise.all(
+        changesOf(entries).map(async ({ entry, proposal, from }): Promise<PendingSkillChange> => {
+          const title = (await locate(entry.doc))?.title
+          const description = proposal.description ?? entry.description
+          const same =
+            from?.live?.contentHash !== undefined &&
+            from.live.contentHash === proposal.contentHash &&
+            from.description === description
+          const reason = proposal.reason ?? from?.proposal?.reason
+          return {
+            entryId: entry.id,
+            revision: entry.revision,
+            change: from ? "move" : proposal.kind,
+            skillName: entry.name,
+            ...(title ? { skillTitle: title } : {}),
+            description,
+            libraryLabel: placeName(labels, entry.library),
+            ...(from
+              ? {
+                  from: {
+                    entryId: from.id,
+                    revision: from.revision,
+                    libraryLabel: placeName(labels, from.library),
+                  },
+                  ...(same ? {} : { edited: true as const }),
+                }
+              : {}),
+            ...(reason ? { reason } : {}),
+          }
+        })
+      )
+      const first = entries.find(({ id }) => id === changes[0]!.entryId)!
+      const { by, kind } = first.proposal!
+      return {
+        kind: "skillProposal",
+        id: `skills:${by.participantId}`,
+        at: entries.map((entry) => entry.proposal!.at).sort().at(-1)!,
+        library: first.library.kind,
+        spaceId: first.library.kind === "space" ? first.library.spaceId : null,
+        entryId: first.id,
+        revision: first.revision,
+        skillName: first.name,
+        ...(changes[0]!.skillTitle ? { skillTitle: changes[0]!.skillTitle } : {}),
+        libraryLabel: labels.label(first.library),
+        agentId: by.participantId,
+        agentName: by.displayName,
+        change: kind,
+        changes,
+      }
+    })
+  )
+}
+
+/** What agents read now and would read, for each of one agent's proposals. */
+export async function proposedSkillTexts(
+  identity: TokenIdentity,
+  participantId: string
+): Promise<{ texts: SkillChangeText[] }> {
+  const entries =
+    (await proposalsFor(identity)).find(
+      ([entry]) => entry!.proposal!.by.participantId === participantId
+    ) ?? []
+  const texts = changesOf(entries).map(async ({ entry, proposal, from }) => {
+    const before = from ?? entry
+    const [live, next] = await Promise.all([
+      textAt(before, before.live?.generationId),
+      proposal.kind === "remove" ? undefined : textAt(entry, proposal.generationId),
+    ])
     return {
-      kind: "skillProposal",
-      id: `skill:${entry.id}:${entry.revision}`,
-      at: proposal.at,
-      library: entry.library.kind,
-      spaceId: entry.library.kind === "space" ? entry.library.spaceId : null,
       entryId: entry.id,
       revision: entry.revision,
-      skillName: entry.name,
-      ...(skillTitle ? { skillTitle } : {}),
-      libraryLabel: label(entry.library),
-      agentName: proposal.by.displayName,
-      change: proposal.kind,
+      live,
+      ...(next === undefined ? {} : { next }),
+      ...(before.live ? { description: before.description } : {}),
     }
   })
+  return { texts: await Promise.all(texts) }
+}
+
+export interface SkillChangeText {
+  entryId: string
+  revision: number
+  /** Null for a skill no agent has yet, or a text that can't be read. */
+  live: string | null
+  /** Absent for a removal. */
+  next?: string | null
+  /** When agents use it now; absent for a new skill. */
+  description?: string
+}
+
+/** What this person decided about agents' proposals lately, newest first. */
+export async function decidedSkillProposals(identity: TokenIdentity): Promise<PendingItem[]> {
+  if (!isPerson(identity)) return []
+  const person = skillAuthorId(identity)
+  const cutoff = Date.now() - REMOVED_VISIBLE_MS
+  const mine = (readLibrary().decisions ?? [])
+    .filter(({ by, at }) => by === person && Date.parse(at) >= cutoff)
+    .map((decision) => ({
+      ...decision,
+      changes: decision.changes.filter(({ doc }) => canAccessSpace(doc.spaceId, "read", identity)),
+    }))
+    .filter(({ changes }) => changes.length > 0)
+  if (mine.length === 0) return []
+  const labels = await personLabels(
+    mine.flatMap(({ changes }) =>
+      changes.flatMap(({ library, from }) => (from ? [library, from] : [library])).map((library) => ({ library }))
+    )
+  )
+  const locate = docLocator()
+  return Promise.all(
+    mine.reverse().map(async ({ id, at, agent, changes }): Promise<PendingItem> => {
+      const shown = await Promise.all(
+        changes.map(async ({ entryId, change, approved, name, library, from, doc }) => {
+          const title = (await locate(doc))?.title
+          return {
+            entryId,
+            revision: 0,
+            change,
+            approved,
+            skillName: name,
+            ...(title ? { skillTitle: title } : {}),
+            libraryLabel: placeName(labels, library),
+            ...(from ? { from: { entryId, revision: 0, libraryLabel: placeName(labels, from) } } : {}),
+          }
+        })
+      )
+      const first = changes[0]!
+      return {
+        kind: "skillProposal",
+        id: `history:skills:${id}`,
+        at,
+        outcome: changes.some(({ approved }) => approved) ? "answered" : "closed",
+        library: first.library.kind,
+        spaceId: first.library.kind === "space" ? first.library.spaceId : null,
+        entryId: first.entryId,
+        revision: 0,
+        skillName: first.name,
+        ...(shown[0]!.skillTitle ? { skillTitle: shown[0]!.skillTitle } : {}),
+        libraryLabel: labels.label(first.library),
+        agentId: agent.participantId,
+        agentName: agent.displayName,
+        change: first.change === "move" ? "add" : first.change,
+        changes: shown,
+      }
+    })
+  )
 }
 
 // ---- Agents ----
@@ -1620,6 +1894,8 @@ export interface ProposalInput {
   library?: "worktable" | "space" | "agent"
   description?: string
   remove?: boolean
+  /** Why, for the person who decides. */
+  reason?: string
 }
 
 const PROPOSED =
@@ -1711,6 +1987,7 @@ export async function proposeSkillChange(reader: SkillReader, input: ProposalInp
       kind: input.remove ? "remove" : entry.live ? "update" : "add",
       ...version,
       ...(description ? { description } : {}),
+      ...(input.reason ? { reason: input.reason } : {}),
       by,
       at: now,
     }
@@ -1758,7 +2035,13 @@ async function proposeAdd(
       library,
       doc: { spaceId, documentId: saved.documentId },
       live: null,
-      proposal: { kind: "add", ...versionFields(saved), by, at: now },
+      proposal: {
+        kind: "add",
+        ...versionFields(saved),
+        ...(input.reason ? { reason: input.reason } : {}),
+        by,
+        at: now,
+      },
       removed: null,
       revision: 1,
     }

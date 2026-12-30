@@ -17,11 +17,11 @@ private enum Routes {
   static let collection = "\(space)/records/[a-zA-Z0-9_-]+"
   static let doc = "\(space)/docs/[a-zA-Z0-9_%.~!*'()-]+(?:/[a-zA-Z0-9_%.~!*'()-]+)*"
   static let allowed = [
-    "GET": "workspace|spaces|home|pending(?:/history)?|search|recent|activity(?:/agents)?|\(space)(?:/(?:documents(?:/(?:reference|uses))?|records))?|\(doc)|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
-    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:answer|reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|\(space)/(?:docs|archive|restore|widgets|records|documents(?:/(?:reference|lifetime|(?:move|archive|restore|delete)(?:-folder)?))?|annotations/[a-zA-Z0-9_-]+/replies)|\(doc)/title|\(collection)/query",
+    "GET": "workspace|spaces|home|pending(?:/history)?|search|recent|activity(?:/agents)?|library/proposals/ptc_[a-zA-Z0-9_-]+|\(space)(?:/(?:documents(?:/(?:reference|uses))?|records|visitor-comments))?|\(doc)|\(threads)(?:/participants)?|\(thread)(?:/shared)?|\(message)",
+    "POST": "spaces|\(threads)|\(thread)/messages|\(message)/(?:answer|reactions|retry|withdraw)|\(thread)/files/\(attachment)/save|pending/done|library/proposals|agent-connections/agt_[a-zA-Z0-9_-]+/approve|\(space)/visitor-comments/vc_[a-zA-Z0-9_-]+/(?:done|replies)|\(space)/(?:docs|archive|restore|widgets|records|documents(?:/(?:reference|lifetime|(?:move|archive|restore|delete)(?:-folder)?))?|annotations/[a-zA-Z0-9_-]+/replies)|\(doc)/title|\(collection)/query",
     "PUT": "\(thread)/(?:place|lifetime)|\(message)/assignment|home/pins|profile/navigation|\(space)(?:/(?:pins|doc-order))?",
-    "PATCH": thread,
-    "DELETE": "\(threads)/uploads/\(attachment)|\(space)",
+    "PATCH": "\(thread)|shares/links/lnk_[a-zA-Z0-9_-]+",
+    "DELETE": "\(threads)/uploads/\(attachment)|\(space)|agent-connections/agt_[a-zA-Z0-9_-]+",
   ]
   static let uploads = "\(threads)/uploads|\(space)/documents/file"
 
@@ -76,8 +76,10 @@ enum WorktableRequests {
     return request
   }
 
-  static func socket(_ origin: String) async throws -> URLSessionWebSocketTask {
-    session.webSocketTask(with: try await request(origin, "/ws?scope=threads", scheme: "wss"))
+  static func socket(_ origin: String, _ member: String) async throws -> URLSessionWebSocketTask {
+    let name = member.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    let path = "/ws?scope=threads" + (name.isEmpty ? "" : "&memberId=" + name)
+    return session.webSocketTask(with: try await request(origin, path, scheme: "wss"))
   }
 
   static func call(_ origin: String, _ route: String, _ method: String,

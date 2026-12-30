@@ -9,7 +9,7 @@ export const HOLD = 5000
 
 type Held = {
   /** What it closes: gone from every list while it waits. */
-  id: string
+  closes: string[]
   /** What is said until it goes. */
   said: string
   send: () => Promise<unknown>
@@ -22,10 +22,11 @@ type Held = {
 let waiting: { held: Held; timer: ReturnType<typeof setTimeout> } | undefined
 let closed: ReadonlySet<string> = new Set()
 const listeners = new Set<() => void>()
-function change(id: string, on: boolean) {
+function change(ids: string[], on: boolean) {
   const next = new Set(closed)
-  if (on) next.add(id)
-  else next.delete(id)
+  for (const id of ids)
+    if (on) next.add(id)
+    else next.delete(id)
   closed = next
   listeners.forEach((listener) => listener())
 }
@@ -37,9 +38,9 @@ export function flushHeld() {
   waiting = undefined
   clearTimeout(timer)
   void held.send().then(
-    () => change(held.id, false),
+    () => change(held.closes, false),
     (error: unknown) => {
-      change(held.id, false)
+      change(held.closes, false)
       held.back?.()
       Alert.alert(held.problem, why(error, "") || undefined)
     }
@@ -55,7 +56,7 @@ AppState.addEventListener("change", (state) => {
  */
 export function holdSend(held: Held, top = false) {
   flushHeld()
-  change(held.id, true)
+  change(held.closes, true)
   waiting = { held, timer: setTimeout(flushHeld, HOLD) }
   notice(
     held.said,
@@ -63,7 +64,7 @@ export function holdSend(held: Held, top = false) {
       if (waiting?.held !== held) return
       clearTimeout(waiting.timer)
       waiting = undefined
-      change(held.id, false)
+      change(held.closes, false)
       held.back?.()
       held.undone?.()
     },

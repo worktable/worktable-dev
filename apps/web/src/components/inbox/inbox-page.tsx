@@ -1,56 +1,33 @@
 import { getRouteApi } from "@tanstack/react-router"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronLeft,
-  CornerUpLeft,
-} from "lucide-react"
+import { Check, ChevronLeft, CornerUpLeft } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   answerText,
-  markdownPlainText,
   type ActivityActor,
   type PendingItem,
   type PendingResult,
-  type ThreadLocation,
 } from "@worktable/types"
-import { Button, buttonVariants } from "@worktable/ui/components/button"
+import { Button } from "@worktable/ui/components/button"
 import { Skeleton } from "@worktable/ui/components/skeleton"
 import { SwipeTabs } from "@worktable/ui/components/swipe-tabs"
 import { cn } from "@worktable/ui/lib/utils"
-import { Composer } from "@/components/composer"
 import {
   ItemAvatar,
   ItemLink,
   ItemSummary,
 } from "@/components/inbox/inbox-item"
-import { NoteHint, QuestionCard } from "@/components/inbox/question-card"
+import { ItemDetail } from "@/components/inbox/item-detail"
+import { Pane } from "@/components/inbox/item-frame"
+import { ItemPlace } from "@/components/inbox/item-place"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { useScrollFade } from "@/hooks/use-scroll-fade"
-import {
-  dropPending,
-  finishPending,
-  pendingKey,
-  useInboxHistory,
-  usePending,
-} from "@/lib/activity"
+import { detailKey, useInboxHistory, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
-import { HttpError } from "@/lib/http"
-import { prepareReply } from "@/lib/annotations-api"
-import { createClientId } from "@/lib/client-id"
-import { holdSend } from "@/lib/held-send"
-import { answeredHere, itemWords } from "@/lib/inbox-words"
-import { answerPlaceholder } from "@/lib/question-words"
+import { useCarryItem } from "@/lib/inbox-carry"
+import { itemWords, skillChanges } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
-import { useQuestions } from "@/lib/questions"
-import { postThreadReply, readThreadMessage } from "@/lib/threads-api"
-import { useShowPosted } from "@/lib/use-thread-mutations"
+import { decidedText } from "@/lib/skill-review"
 
 const route = getRouteApi("/inbox")
-
-type Asked = Extract<PendingItem, { kind: "threadRequest" | "commentRequest" }>
 
 const rowClass =
   "flex w-full cursor-pointer items-start gap-3 border-b border-border/70 px-4 py-3.5 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
@@ -85,6 +62,41 @@ export function InboxPage() {
       search: id ? { item: id } : {},
       replace,
     })
+  const step = (to: number) => {
+    const item = items?.[to]
+    return item && (() => open(item.id, true))
+  }
+  // Up and Down go through the list, unless the person is writing or
+  // something is open on top.
+  useEffect(() => {
+    if (narrow || history) return
+    const onKey = (event: KeyboardEvent) => {
+      const go =
+        event.key === "ArrowDown"
+          ? step(at + 1)
+          : event.key === "ArrowUp"
+            ? step(at - 1)
+            : undefined
+      if (
+        !go ||
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        (event.target as HTMLElement | null)?.closest(
+          "input, textarea, select, [contenteditable=true], [role=tablist]"
+        ) ||
+        document.querySelector("[role=dialog], [role=menu]")
+      )
+        return
+      event.preventDefault()
+      go()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+  const carry = useCarryItem(current?.id)
   // The address follows the item that took over, or the list when none is
   // left, so Back and a reload show what is on screen.
   const gone = Boolean(items && itemId && found < 0)
@@ -137,6 +149,7 @@ export function InboxPage() {
       </aside>
       <section
         aria-label="Open item"
+        onClickCapture={carry}
         className={cn(
           "min-h-0 min-w-0 flex-1 flex-col md:flex",
           detail ? "flex" : "hidden"
@@ -148,60 +161,36 @@ export function InboxPage() {
               <Button
                 variant="ghost"
                 size="icon"
+                className="size-11"
                 aria-label="Back to Inbox"
                 onClick={() => open(undefined, true)}
               >
                 <ChevronLeft />
               </Button>
-              <span className="flex-1 text-center text-[0.8125rem] text-muted-foreground tabular-nums">
+              <span className="mr-11 flex-1 text-center text-[0.8125rem] text-muted-foreground tabular-nums">
                 {items.length > 1 && `${at + 1} of ${items.length}`}
               </span>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Previous"
-                disabled={at < 1}
-                onClick={() => open(items[at - 1]!.id, true)}
-              >
-                <ArrowUp />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Next"
-                disabled={at >= items.length - 1}
-                onClick={() => open(items[at + 1]!.id, true)}
-              >
-                <ArrowDown />
-              </Button>
             </div>
-            <Detail
-              key={detailKey(current)}
-              item={current}
-              onUndone={() => open(current.id, true)}
-            />
+            <ItemPlace
+              value={{
+                steps:
+                  items.length > 1
+                    ? { previous: step(at - 1), next: step(at + 1) }
+                    : undefined,
+              }}
+            >
+              <ItemDetail
+                key={detailKey(current)}
+                item={current}
+                onUndone={() => open(current.id, true)}
+              />
+            </ItemPlace>
           </>
         ) : (
           items && <CaughtUp />
         )}
       </section>
     </main>
-  )
-}
-
-/** The next question in a thread opens fresh, not with the last one's text. */
-const detailKey = (item: PendingItem) =>
-  item.kind === "threadRequest" ? item.messageId : pendingKey(item)
-
-function Pane({ children }: { children: ReactNode }) {
-  const fade = useScrollFade<HTMLDivElement>()
-  return (
-    <div
-      ref={fade}
-      className="scroll-fade min-h-0 flex-1 overflow-y-auto overscroll-contain"
-    >
-      {children}
-    </div>
   )
 }
 
@@ -272,6 +261,14 @@ function Waiting({
   onOpen: (id: string) => void
 }) {
   const nameOf = useActorName()
+  const at = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    // Newer browsers answer with a promise, which is no way to clean up.
+    void at.current?.scrollIntoView({ block: "nearest" })
+    // The keys move through the list, so the ring goes along.
+    if (at.current?.closest("ul")?.contains(document.activeElement))
+      at.current.focus({ preventScroll: true })
+  }, [currentId])
   return (
     <Rows
       query={query}
@@ -284,6 +281,7 @@ function Waiting({
       row={(item) => (
         <li key={item.id}>
           <button
+            ref={item.id === currentId ? at : undefined}
             type="button"
             aria-current={item.id === currentId}
             onClick={() => onOpen(item.id)}
@@ -329,14 +327,20 @@ function HistoryRow({
   item: PendingItem
   nameOf: (actor: ActivityActor) => string
 }) {
-  const { actor, who, place } = itemWords(item, nameOf)
+  const { actor, who, place, title } = itemWords(item, nameOf)
   const set = item.kind === "threadRequest" ? item.question : undefined
   const outcome =
     "outcome" in item && item.outcome === "answered" ? "Answered" : "Closed"
+  const skills = item.kind === "skillProposal" ? skillChanges(item) : undefined
+  const approved = skills?.filter((change) => change.approved).length ?? 0
   const lines = set?.questions.map((question, index) => ({
     title: question.question,
     answer: answerText(question, set.answers?.[index]),
-  })) ?? [{ title: place ?? "", answer: "" }]
+  })) ?? [
+    skills
+      ? { title, answer: decidedText(approved, skills.length - approved) }
+      : { title: place ?? "", answer: "" },
+  ]
   return (
     <>
       <ItemAvatar item={item} actor={actor} />
@@ -345,7 +349,9 @@ function HistoryRow({
           <span className="max-w-[60%] shrink-0 truncate font-semibold text-foreground">
             {who}
           </span>
-          <span className="min-w-0 flex-1 truncate">{set && place}</span>
+          <span className="min-w-0 flex-1 truncate">
+            {(set || skills) && place}
+          </span>
           <span className="shrink-0">{shortWhen(item.at)}</span>
         </span>
         {lines.map(({ title, answer }, index) => (
@@ -365,227 +371,5 @@ function HistoryRow({
         ))}
       </span>
     </>
-  )
-}
-
-function Detail({
-  item,
-  onUndone,
-}: {
-  item: PendingItem
-  /** Shows it again when what closed it is undone. */
-  onUndone: () => void
-}) {
-  return (
-    <Pane>
-      <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-5 pt-2 pb-6 md:min-h-0 md:px-7 md:pt-8 md:pb-10">
-        {answeredHere(item) ? (
-          <Asked item={item} onUndone={onUndone} />
-        ) : (
-          <Notice item={item} />
-        )}
-      </div>
-    </Pane>
-  )
-}
-
-function From({ item, children }: { item: PendingItem; children?: ReactNode }) {
-  const nameOf = useActorName()
-  const { actor, who, place } = itemWords(item, nameOf)
-  return (
-    <div className="flex items-center gap-2.5">
-      <ItemAvatar item={item} actor={actor} />
-      <div className="min-w-0 flex-1 text-sm leading-[1.125rem]">
-        <p className="truncate font-semibold text-foreground">{who}</p>
-        {place && (
-          <ItemLink
-            item={item}
-            className="block max-w-full truncate text-[0.8125rem] text-muted-foreground outline-none hover:text-primary-text focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {place}
-          </ItemLink>
-        )}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-/** Something that ends where it is acted on, such as an agent to approve. */
-function Notice({ item }: { item: PendingItem }) {
-  const nameOf = useActorName()
-  const { title, opens } = itemWords(item, nameOf)
-  return (
-    <>
-      <From item={item} />
-      <h2 className="mt-5 font-display text-[1.625rem] leading-[1.2] font-semibold tracking-tight text-balance">
-        {title}
-      </h2>
-      <div className="mt-5">
-        <ItemLink item={item} className={buttonVariants()}>
-          {opens}
-        </ItemLink>
-      </div>
-    </>
-  )
-}
-
-const locationOf = (item: { spaceId: string | null }): ThreadLocation =>
-  item.spaceId
-    ? { kind: "space", spaceId: item.spaceId }
-    : { kind: "worktable" }
-
-/** Unsent replies, kept while the app is open: Undo and Back find them. */
-const replies = new Map<string, string>()
-
-/** Someone's question or message, answered or let go in place. */
-function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
-  const nameOf = useActorName()
-  const queryClient = useQueryClient()
-  const showPosted = useShowPosted()
-  const box = useRef<HTMLTextAreaElement>(null)
-  const key = pendingKey(item)
-  const draftKey = detailKey(item)
-  const [reply, writeReply] = useState(() => replies.get(draftKey) ?? "")
-  const setReply = (text: string) => {
-    replies.set(draftKey, text)
-    writeReply(text)
-  }
-  const who = nameOf(item.from)
-  const questions = useQuestions(
-    item.kind === "threadRequest" && item.question
-      ? {
-          location: locationOf(item),
-          threadId: item.threadId,
-          messageId: item.messageId,
-          asker: who,
-          set: item.question,
-          onUndone,
-        }
-      : undefined
-  )
-  const drop = () =>
-    dropPending(queryClient, (other) => pendingKey(other) === key)
-
-  const letGo = () =>
-    holdSend({
-      closes: [key],
-      undone: onUndone,
-      said: questions ? "Dismissed" : "Done",
-      send: async () => {
-        try {
-          await finishPending(item.id, undefined, item.at)
-        } catch (error) {
-          // Answered or taken back since: it is closed all the same.
-          if (!(error instanceof HttpError && error.status === 404)) throw error
-        }
-        await drop()
-      },
-    })
-
-  const sendReply = () => {
-    const body = reply.trim()
-    if (!body) return
-    const idempotencyKey = createClientId("inbox-reply")
-    const sendComment =
-      item.kind === "commentRequest" &&
-      prepareReply(item.spaceId, item.annotationId, body, idempotencyKey)
-    holdSend({
-      closes: [key],
-      undone: onUndone,
-      said: `Sent to ${who}`,
-      send: async () => {
-        if (item.kind === "threadRequest") {
-          await showPosted(
-            await postThreadReply(locationOf(item), item.threadId, {
-              body,
-              idempotencyKey,
-              // What they read, whatever has come since.
-              inReplyTo: item.excerptMessageId ?? item.messageId,
-              // A reply asks an agent to go on, and asks a person nothing.
-              ...(item.from.kind === "agent"
-                ? { to: item.from.id }
-                : { responseIdentityId: null }),
-            })
-          )
-        } else if (sendComment) await sendComment()
-        replies.delete(draftKey)
-        await drop()
-      },
-    })
-  }
-
-  return (
-    <div className="flex flex-1 flex-col">
-      <From item={item}>
-        <Button variant="ghost" size="sm" onClick={letGo}>
-          {questions ? "Dismiss" : "Done"}
-        </Button>
-      </From>
-      {questions ? (
-        <div
-          key={questions.step}
-          className="flex flex-1 animate-in flex-col duration-200 fade-in-0 slide-in-from-right-6 motion-reduce:animate-none md:flex-none"
-        >
-          <QuestionCard questions={questions} note={questions.text} />
-          <div className="mt-2.5">
-            <Composer
-              ref={box}
-              layout="chat"
-              placement="inline"
-              value={questions.text}
-              onChange={questions.setText}
-              onSubmit={() => questions.answer({ text: questions.text.trim() })}
-              pending={false}
-              maxLength={10_000}
-              placeholder={answerPlaceholder(questions.question)}
-              label="Write your answer"
-              sendLabel="Send answer"
-            />
-            {questions.text.trim() && <NoteHint questions={questions} />}
-          </div>
-        </div>
-      ) : (
-        <>
-          <Words item={item} />
-          <div className="min-h-5 flex-1 md:flex-none" />
-          <Composer
-            ref={box}
-            layout="chat"
-            placement="inline"
-            value={reply}
-            onChange={setReply}
-            onSubmit={sendReply}
-            pending={false}
-            placeholder={`Reply to ${who}`}
-            label="Write a reply"
-            sendLabel="Send reply"
-          />
-        </>
-      )}
-    </div>
-  )
-}
-
-/** What they wrote. A long message is read whole once it is open. */
-function Words({ item }: { item: Asked }) {
-  const cut = item.kind === "threadRequest" && item.excerpt.endsWith("…")
-  const messageId =
-    item.kind === "threadRequest"
-      ? (item.excerptMessageId ?? item.messageId)
-      : undefined
-  const { data } = useQuery({
-    queryKey: ["thread-message", messageId],
-    queryFn: () =>
-      item.kind === "threadRequest" && messageId
-        ? readThreadMessage(locationOf(item), item.threadId, messageId)
-        : null,
-    enabled: cut,
-    staleTime: Infinity,
-  })
-  return (
-    <p className="mt-5 text-[1.0625rem] leading-[1.65rem] break-words whitespace-pre-line text-foreground">
-      {data ? markdownPlainText(data.message.body) : item.excerpt}
-    </p>
   )
 }

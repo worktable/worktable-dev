@@ -1,18 +1,28 @@
 import { useEffect, useRef, useState } from "react"
-import { Pressable, ScrollView, Text, View } from "react-native"
+import { Text, View } from "react-native"
 import { useQueryClient } from "@tanstack/react-query"
 import { randomUUID } from "expo-crypto"
-import ArrowDown from "lucide-react-native/icons/arrow-down"
-import ArrowUp from "lucide-react-native/icons/arrow-up"
 import Check from "lucide-react-native/icons/check"
 import type { ThreadMessage } from "../../../packages/types/src/threads"
 import { answerPlaceholder, noteHint } from "../../web/src/lib/question-words"
 import { request, RequestError } from "./device"
 import { holdSend } from "./held"
-import { ItemFace } from "./Inbox"
+import { Asks, ItemFrame, ItemPlace } from "./ItemFrame"
 import type { Waiting } from "./model"
 import { FadeIn } from "./motion"
-import { open, useFollow, type Screen } from "./navigation"
+import {
+  open,
+  useFollow,
+  type Nav,
+  type Routes,
+  type Screen,
+} from "./navigation"
+import {
+  JoinRequest,
+  PausedComments,
+  Undelivered,
+  VisitorComments,
+} from "./OtherItems"
 import { AnswerBox, QuestionCard } from "./Question"
 import { useDraft } from "./drafts"
 import { useAnswer, useClosed, useQuestions } from "./questions"
@@ -27,18 +37,11 @@ import {
   useRead,
   useSession,
 } from "./session"
+import { SkillJob } from "./SkillJob"
 import { Busy, Failure } from "./states"
-import {
-  Action,
-  Empty,
-  layout as s,
-  Top,
-  useColors,
-  useFit,
-  useLarge,
-} from "./ui"
+import { Action, Empty, layout as s, Top, useColors } from "./ui"
 
-type Nav = Screen<"Item">["navigation"]
+export type ItemNav = Pick<Nav, "push" | "popTo" | "getState" | "isFocused">
 
 /** Lets something go without answering it. */
 export function useLetGo() {
@@ -47,7 +50,7 @@ export function useLetGo() {
   return (row: Waiting, undone?: () => void) =>
     holdSend(
       {
-        id: row.id,
+        closes: [row.id],
         said: row.question ? "Dismissed" : "Done",
         problem: "Couldn’t mark this done",
         undone,
@@ -76,11 +79,26 @@ export function useLetGo() {
     )
 }
 
+/** What an item leads to can be read and answered in one go. */
+export function carrying(nav: ItemNav, id: string): ItemNav {
+  return {
+    ...nav,
+    push: (...args: Parameters<Nav["push"]>) => {
+      const [name, params] = args
+      if (name === "Web")
+        nav.push("Web", { ...(params as Routes["Web"]), inbox: id })
+      else nav.push(...args)
+    },
+  }
+}
+
 /** The Inbox one thing at a time: what is answered makes way for the next. */
-export function ItemScreen({ route, navigation: nav }: Screen<"Item">) {
+export function ItemScreen({ route, navigation }: Screen<"Item">) {
   const pending = usePending()
   const { rows } = pending
   const [id, show] = useState(route.params.id)
+  // Back from a Doc, which says what comes next.
+  useEffect(() => show(route.params.id), [route.params.id, route.params.jump])
   // Where the open one sits, so that once it is closed the next takes over.
   const [place, setPlace] = useState(0)
   const found = rows.findIndex((row) => row.id === id)
@@ -102,44 +120,41 @@ export function ItemScreen({ route, navigation: nav }: Screen<"Item">) {
   last.current = row
   if (found >= 0 && found !== place) setPlace(found)
   if (found < 0 && row && !stays) show(row.id)
+  const nav = row ? carrying(navigation, row.id) : navigation
   return (
     <>
       <Top
         title="Inbox"
         sub={rows.length > 1 ? `${at + 1} of ${rows.length}` : undefined}
-        back={() => nav.goBack()}
-        right={
-          rows.length > 1 && (
-            <>
-              <Action
-                compact
-                icon={ArrowUp}
-                label="Previous"
-                disabled={at < 1}
-                onPress={() => show(rows[at - 1]!.id)}
-              />
-              <Action
-                compact
-                icon={ArrowDown}
-                label="Next"
-                disabled={at >= rows.length - 1}
-                onPress={() => show(rows[at + 1]!.id)}
-              />
-            </>
-          )
-        }
+        back={() => navigation.goBack()}
       />
       {row ? (
-        // The next question in a thread opens fresh.
-        <Opened
-          key={row.messageId || row.id}
-          row={row}
-          nav={nav}
-          undone={() => show(row.id)}
-          writing={(on) => {
-            writing.current = on
+        <ItemPlace
+          value={{
+            steps:
+              rows.length > 1
+                ? {
+                    previous: at > 0 ? () => show(rows[at - 1]!.id) : undefined,
+                    next:
+                      at < rows.length - 1
+                        ? () => show(rows[at + 1]!.id)
+                        : undefined,
+                  }
+                : undefined,
           }}
-        />
+        >
+          <Opened
+            // The next question in a thread opens fresh.
+            key={row.messageId || row.id}
+            row={row}
+            visit={() => open(nav, fromRow(row))}
+            undone={() => show(row.id)}
+            nav={nav}
+            writing={(on) => {
+              writing.current = on
+            }}
+          />
+        </ItemPlace>
       ) : pending.data ? (
         <Empty icon={Check} title="You’re all caught up" />
       ) : pending.isError ? (
@@ -151,15 +166,53 @@ export function ItemScreen({ route, navigation: nav }: Screen<"Item">) {
   )
 }
 
-function Opened({
+type Shown = {
+  row: Waiting
+  /** Opens where it lives. */
+  visit: () => void
+  undone: () => void
+}
+
+/** Every kind is finished here, and the next one takes its place. */
+export function Opened({
+  nav,
+  writing,
+  ...shown
+}: Shown & { nav: ItemNav; writing: (on: boolean) => void }) {
+  const { row, visit } = shown
+  const { item } = row
+  switch (item?.kind) {
+    case "skillProposal":
+      return <SkillJob {...shown} item={item} />
+    case "deliveryFailed":
+      return <Undelivered {...shown} item={item} />
+    case "agentJoinRequest":
+      return <JoinRequest {...shown} item={item} />
+    case "visitorComments":
+      return <VisitorComments {...shown} item={item} />
+    case "visitorCommentsPaused":
+      return <PausedComments {...shown} item={item} />
+  }
+  if (row.here) return <Asked {...shown} nav={nav} writing={writing} />
+  return (
+    <ItemFrame row={row} visit={visit}>
+      <Asks title={row.asks} />
+      <View style={{ marginTop: 20 }}>
+        <Action outline label={row.opens} onPress={visit} />
+      </View>
+    </ItemFrame>
+  )
+}
+
+/** Someone's question or message, answered or let go. */
+function Asked({
   row,
   nav,
+  visit,
   undone,
   writing,
-}: {
-  row: Waiting
-  nav: Nav
-  undone: () => void
+}: Shown & {
+  nav: ItemNav
   /** Told whether something is written here that hasn't gone. */
   writing: (on: boolean) => void
 }) {
@@ -192,7 +245,6 @@ function Opened({
     writing(written)
     return () => writing(false)
   }, [written])
-  const visit = () => open(nav, fromRow(row))
   function sendReply() {
     const body = reply.trim()
     const back = () => write(body)
@@ -213,7 +265,7 @@ function Opened({
     const idempotencyKey = randomUUID()
     holdSend(
       {
-        id: row.id,
+        closes: [row.id],
         said: "Sent to " + row.who,
         problem: "Couldn’t send your reply",
         undone,
@@ -241,76 +293,17 @@ function Opened({
       true
     )
   }
-  const large = useLarge()
-  const fit = useFit()
-  const away = row.here && (
-    <Action
-      label={questions ? "Dismiss" : "Done"}
-      tone={c.muted}
-      onPress={() => letGo(row, undone)}
-    />
-  )
   const hint = questions?.text.trim() && noteHint(questions.question)
   return (
-    <View style={s.fill}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{
-          flexGrow: 1,
-          paddingHorizontal: 20,
-          paddingTop: 16,
-          paddingBottom: 12,
-        }}
-      >
-        <View style={[s.row, { gap: 12, marginBottom: 20 }]}>
-          <ItemFace row={row} />
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={row.opens}
-            hitSlop={8}
-            onPress={visit}
-            style={({ pressed }) => [s.fill, { opacity: pressed ? 0.6 : 1 }]}
-          >
-            <Text numberOfLines={1} style={[s.title, { color: c.ink }]}>
-              {row.who}
-            </Text>
-            {!!row.place && (
-              <Text numberOfLines={1} style={[s.detail, { color: c.muted }]}>
-                {row.place}
-              </Text>
-            )}
-          </Pressable>
-          {!large && away}
-        </View>
-        {questions ? (
-          <FadeIn grow key={questions.step}>
-            <QuestionCard
-              questions={questions}
-              note={questions.text}
-              follow={follow}
-            />
-          </FadeIn>
-        ) : row.here ? (
-          <Words row={row} follow={follow} visit={visit} />
-        ) : (
-          <>
-            <Text
-              maxFontSizeMultiplier={fit(row.asks, 26, 40)}
-              style={[s.display, { color: c.ink, marginBottom: 20 }]}
-            >
-              {row.asks}
-            </Text>
-            <Action outline label={row.opens} onPress={visit} />
-          </>
-        )}
-        {large && (
-          <View style={{ alignItems: "flex-start", marginTop: 12 }}>
-            {away}
-          </View>
-        )}
-      </ScrollView>
-      {row.here && (
-        <View style={{ paddingHorizontal: 12, paddingBottom: 9 }}>
+    <ItemFrame
+      row={row}
+      visit={visit}
+      aside={{
+        label: questions ? "Dismiss" : "Done",
+        run: () => letGo(row, undone),
+      }}
+      footer={
+        <>
           {!!hint && (
             <Text
               style={[
@@ -336,9 +329,21 @@ function Opened({
               placeholder={"Reply to " + row.who}
             />
           )}
-        </View>
+        </>
+      }
+    >
+      {questions ? (
+        <FadeIn grow key={questions.step}>
+          <QuestionCard
+            questions={questions}
+            note={questions.text}
+            follow={follow}
+          />
+        </FadeIn>
+      ) : (
+        <Words row={row} follow={follow} visit={visit} />
       )}
-    </View>
+    </ItemFrame>
   )
 }
 

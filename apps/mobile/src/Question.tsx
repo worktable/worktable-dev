@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useContext, useState } from "react"
 import {
   Keyboard,
   Pressable,
@@ -10,7 +10,10 @@ import ChevronRight from "lucide-react-native/icons/chevron-right"
 import ExternalLink from "lucide-react-native/icons/external-link"
 import FileText from "lucide-react-native/icons/file-text"
 import type { ThreadQuestionLink } from "../../../packages/types/src/thread-questions"
+import { AnswerTile, ItemPlace } from "./ItemFrame"
+import { QuestionFiles } from "./QuestionFiles"
 import type { Questions } from "./questions"
+import { base } from "./routes"
 import {
   Action,
   layout as s,
@@ -18,11 +21,9 @@ import {
   radius,
   SendKey,
   TextField,
-  Under,
   useColors,
   useFit,
   useGrown,
-  useLarge,
 } from "./ui"
 
 /** How long a chosen answer shows as chosen before the next thing comes. */
@@ -48,9 +49,9 @@ export function QuestionCard({
   compact?: boolean
 }) {
   const c = useColors()
-  const large = useLarge()
   const fit = useFit()
   const { set, step, question, given } = questions
+  const { over } = useContext(ItemPlace)
   const choices = question.choices ?? []
   const [chosen, choose] = useState<number>()
   const tap = (choice: number) => {
@@ -74,7 +75,7 @@ export function QuestionCard({
         <View
           style={[
             s.row,
-            { gap: 6, marginBottom: 6 },
+            { gap: 6, marginTop: compact ? 0 : -12 },
             // Clear of the button that folds it.
             compact && { marginRight: 36 },
           ]}
@@ -85,9 +86,11 @@ export function QuestionCard({
               accessibilityRole="button"
               accessibilityLabel={"Question " + (index + 1)}
               accessibilityState={{ selected: index === step }}
-              hitSlop={{ top: 10, bottom: 10 }}
               onPress={() => questions.goTo(index)}
-              style={[s.fill, { height: 24, justifyContent: "center" }]}
+              style={[
+                s.fill,
+                { height: compact ? 32 : 44, justifyContent: "center" },
+              ]}
             >
               <View
                 style={{
@@ -131,13 +134,19 @@ export function QuestionCard({
           {question.context}
         </Text>
       )}
-      {question.link && (
+      {question.link && question.link.href !== over && (
         <QuestionLink
           link={question.link}
           prominent={question.kind === "review"}
           follow={follow}
         />
       )}
+      <QuestionFiles
+        question={question}
+        path={base(questions.space) + "/" + questions.thread}
+        follow={follow}
+        compact={compact}
+      />
       {/* The choices sit at the bottom, by the thumb. */}
       {!compact && <View style={{ flexGrow: 1, minHeight: 20 }} />}
       {only ? (
@@ -147,63 +156,21 @@ export function QuestionCard({
       ) : (
         !!choices.length && (
           <View style={{ gap: compact ? 6 : 8, marginTop: compact ? 12 : 0 }}>
-            {choices.map((choice, index) => {
-              const on = (chosen ?? given?.choice) === index
-              const pick = question.recommended === index && (
-                <View
-                  style={{
-                    maxWidth: large ? "100%" : "40%",
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 11,
-                    backgroundColor: c.press,
-                  }}
-                >
-                  <Text style={[s.small, { color: c.muted }]}>
-                    {questions.asker}’s pick
-                  </Text>
-                </View>
-              )
-              return (
-                <PressTile
-                  key={index}
-                  accessibilityState={{ selected: on }}
-                  onPress={() => tap(index)}
-                  style={[
-                    s.row,
-                    {
-                      gap: 12,
-                      minHeight: compact ? 48 : 56,
-                      paddingHorizontal: 14,
-                      paddingVertical: compact ? 9 : 11,
-                      borderRadius: compact ? radius.control : radius.card,
-                      borderWidth: 1,
-                      borderColor: on ? c.focus : c.panelEdge,
-                      backgroundColor: on ? c.focus + "18" : c.panel,
-                    },
-                  ]}
-                >
-                  <View style={s.fill}>
-                    <Text
-                      maxFontSizeMultiplier={fit(choice.label, 16, 86)}
-                      style={[s.label, { color: c.ink }]}
-                    >
-                      {choice.label}
-                    </Text>
-                    {!!choice.note && (
-                      <Text
-                        maxFontSizeMultiplier={fit(choice.note, 14, 86)}
-                        style={[s.detail, { color: c.muted }]}
-                      >
-                        {choice.note}
-                      </Text>
-                    )}
-                    {large && pick && <Under>{pick}</Under>}
-                  </View>
-                  {!large && pick}
-                </PressTile>
-              )
-            })}
+            {choices.map((choice, index) => (
+              <AnswerTile
+                key={index}
+                compact={compact}
+                label={choice.label}
+                note={choice.note}
+                badge={
+                  question.recommended === index
+                    ? `${questions.asker}’s pick`
+                    : undefined
+                }
+                on={(chosen ?? given?.choice) === index}
+                onPress={() => tap(index)}
+              />
+            ))}
           </View>
         )
       )}
@@ -253,15 +220,15 @@ function QuestionLink({
   return (
     <Pressable
       accessibilityRole="link"
-      hitSlop={6}
       onPress={open}
       style={({ pressed }) => [
         s.row,
         {
           alignSelf: "flex-start",
+          maxWidth: "100%",
           gap: 6,
-          minHeight: 32,
-          marginTop: 4,
+          minHeight: 44,
+          paddingRight: 12,
           opacity: pressed ? 0.6 : 1,
         },
       ]}

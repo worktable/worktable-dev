@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import type { LibraryEntry } from "./library"
-import { changeOf } from "./library-view"
+import { changeOf } from "./skill-text"
 
 const proposal = (
   kind: "add" | "update" | "remove",

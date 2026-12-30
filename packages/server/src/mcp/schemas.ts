@@ -27,6 +27,7 @@ import {
   THREAD_IDENTITY_NAME_MAX_LENGTH,
   MAX_QUESTIONS,
   MAX_QUESTION_CHOICES,
+  THREAD_FILE_LIMIT,
   ThreadFileName,
   ThreadFileId,
   ThreadDeliveryStateSchema,
@@ -985,7 +986,14 @@ export const AskInThreadInput = z.object({
           .max(4_096)
           .optional()
           .describe(
-            "The Doc's urlToSendInChat, or the page, the question is about. Required for a review."
+            "The Doc's urlToSendInChat, or the page, the question is about. A review needs this or files."
+          ),
+        files: z
+          .array(z.string().trim().min(1).max(4_096))
+          .max(THREAD_FILE_LIMIT)
+          .optional()
+          .describe(
+            "Pictures, video, PDFs or other files they need to see to answer, shown with the question. For each, the Markdown worktable_thread_file_upload returned, or the urlToSendInChat of a file already in Worktable."
           ),
       })
     )
@@ -1891,6 +1899,15 @@ export const ProposeSkillInput = z.object({
     .optional()
     .describe("One line saying when the skill applies. Required to add."),
   remove: z.boolean().optional().describe("true proposes removing the named skill from its library."),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(280)
+    .optional()
+    .describe(
+      "Why, in a sentence, for the person who decides. They may read it days later without this conversation. Give changes that belong together the same reason."
+    ),
 })
 
 /** Grouped only so the preview tools route like the others (catalog.ts). */

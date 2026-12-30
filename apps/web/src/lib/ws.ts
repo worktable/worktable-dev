@@ -761,7 +761,11 @@ function applyMessage(
   }
   // What waits on this person changed, in any Space or thread.
   if (message.type === "pending_changed") {
-    refreshLive(queryClient, [{ queryKey: activityQueryKeys.pending }])
+    const { library } = (message.data ?? {}) as { library?: boolean }
+    refreshLive(queryClient, [
+      { queryKey: activityQueryKeys.pending },
+      ...(library ? [{ queryKey: ["library"], exact: true }] : []),
+    ])
     return
   }
   // Private person notices reach every one of their streams, including Home.

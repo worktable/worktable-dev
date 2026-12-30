@@ -110,6 +110,17 @@ function webAppManifest(): Plugin {
 // caller. Group the actions already on every app sidebar separately from
 // the reading controls shared by Docs, files and Threads.
 function controlsChunk(id: string) {
+  // The sidebar and the phone's page menu draw the same icons. Keep the
+  // glyphs, colors and agent logos in the sidebar's existing avatar chunk.
+  if (
+    id.endsWith("/apps/web/src/components/identity-icons.tsx") ||
+    id.endsWith("/apps/web/src/lib/agent-logos.ts") ||
+    id.endsWith("/apps/web/src/lib/recognition.ts") ||
+    id.endsWith("/apps/web/src/lib/icons.tsx") ||
+    id.endsWith("/apps/web/src/lib/popular-icons.ts") ||
+    id.endsWith("/packages/types/src/agent-platforms.ts")
+  )
+    return "identity-icons"
   if (
     id.endsWith("/apps/web/src/components/docs/rename-dialog.tsx") ||
     id.endsWith("/apps/web/src/hooks/use-new-doc.ts") ||
@@ -137,13 +148,13 @@ function controlsChunk(id: string) {
     return "home-parts"
   // Fields and the small pieces most pages share, already with every sidebar.
   if (
-    /\/@base-ui\/react\/(?:csp-provider|field|input|internals\/(?:csp-context|field-[^/]+|form-context|labelable-provider))\//.test(
+    /\/@base-ui\/react\/(?:collapsible|csp-provider|field|input|internals\/(?:csp-context|field-[^/]+|form-context|labelable-provider))\//.test(
       id
     ) ||
-    /\/packages\/ui\/src\/components\/(?:empty|input|input-group|textarea)\.tsx$/.test(
+    /\/packages\/ui\/src\/components\/(?:collapsible|empty|input|input-group|textarea)\.tsx$/.test(
       id
     ) ||
-    /\/@base-ui\/(?:react\/utils\/(?:scrollEdges|styles)|utils\/(?:clamp|isElementDisabled))\.mjs$/.test(
+    /\/@base-ui\/(?:react\/utils\/(?:collapsibleOpenStateMapping|scrollEdges|styles)|utils\/(?:clamp|isElementDisabled))\.mjs$/.test(
       id
     ) ||
     id.endsWith("/packages/ui/src/hooks/use-scroll-fade-x.ts") ||

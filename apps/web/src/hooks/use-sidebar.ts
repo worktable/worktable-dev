@@ -1,9 +1,9 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 
 export interface SidebarContextValue {
   open: boolean;
   overlay: boolean;
-  setPanelWidth?: (width: number) => void;
+  setTotalPanelWidth?: Dispatch<SetStateAction<number>>;
   setOpen: (open: boolean) => void;
   toggle: () => void;
 }

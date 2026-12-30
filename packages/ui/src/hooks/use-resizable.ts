@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -148,16 +147,6 @@ export function useResizable(options: UseResizableOptions) {
     [store, minSize, maxSize]
   )
 
-  // The body attribute is set synchronously in onPointerDown, not from an
-  // effect: waiting for the React commit leaves a frame where a fast drag can
-  // cross into a still-interactive iframe, whose (process-isolated) document
-  // then steals the pointer stream and kills the drag. The effect only
-  // guarantees removal if the handle unmounts mid-drag.
-  useEffect(() => {
-    if (!isResizing) return
-    return () => document.body.removeAttribute("data-resizing")
-  }, [isResizing])
-
   const endDrag = useCallback(() => {
     if (!dragRef.current) return
     dragRef.current = null
@@ -165,6 +154,15 @@ export function useResizable(options: UseResizableOptions) {
     setIsResizing(false)
     persist(store.get())
   }, [persist, store])
+
+  // The pane may outlive its handle when a resize changes the layout.
+  // A detached handle won't receive the rest of the pointer events.
+  const handleRef = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) endDrag()
+    },
+    [endDrag]
+  )
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
@@ -176,6 +174,7 @@ export function useResizable(options: UseResizableOptions) {
         startX: e.clientX,
         startSize: store.get(),
       }
+      // Disable iframes before a fast drag can cross into one.
       document.body.setAttribute("data-resizing", "")
       setIsResizing(true)
     },
@@ -228,6 +227,7 @@ export function useResizable(options: UseResizableOptions) {
     isResizing,
     setSize: applySize,
     handleProps: {
+      ref: handleRef,
       role: "separator" as const,
       "aria-orientation": "vertical" as const,
       "aria-valuenow": Math.round(size),

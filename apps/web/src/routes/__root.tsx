@@ -18,13 +18,11 @@ import {
 import {
   Suspense,
   lazy,
-  memo,
   startTransition,
   useState,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   type ComponentType,
 } from "react"
 import type { CSSProperties, ReactNode } from "react"
@@ -38,7 +36,6 @@ import {
 } from "@tanstack/react-router"
 import type { QueryClient } from "@tanstack/react-query"
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query"
-import { Dialog } from "@base-ui/react/dialog"
 import { useOverlaySidebar } from "@/hooks/use-overlay-sidebar"
 import { PanelLeft, PanelRight, Search } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
@@ -84,7 +81,7 @@ import {
 } from "@/hooks/use-page-lifecycle"
 import { Breadcrumb } from "@/components/breadcrumb"
 import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
-import { MobileLeading, PageMenu } from "@/components/page-menu"
+import { MobileLeading, MobileTitle } from "@/components/mobile-header"
 import { TraceProfiler } from "@/components/trace-profiler"
 import { onBrowserLogout } from "@/lib/auth-events"
 import { rendererPreloads } from "@/lib/document-renderers"
@@ -268,88 +265,61 @@ const SIDEBAR_WAIT_MS = 300
  * arrived, and that content then waited for the sidebar. It mounts as a
  * transition, which the screen's own updates interrupt.
  */
-function AppSidebarWhenQuiet() {
+function AppSidebarWhenQuiet({
+  size,
+  isResizing,
+}: {
+  size: number
+  isResizing: boolean
+}) {
   const router = useRouter()
-  const [Sidebar, setSidebar] = useState<ComponentType | null>(null)
+  const { open, overlay } = useSidebar()
+  const [Sidebar, setSidebar] =
+    useState<typeof import("@/components/app-sidebar")>()
+  const [failure, setFailure] = useState<unknown>()
   useEffect(() => {
     let current = true
-    const sidebar = import("@/components/app-sidebar").then(
-      (module): ComponentType => memo(module.AppSidebar),
-      // Code that can't load fails the page, as a lazy component's does.
-      (error: unknown): ComponentType =>
-        () => {
-          throw error
-        }
+    void Promise.all([
+      whenQuiet(() => screenBusy(router), SIDEBAR_WAIT_MS),
+      import("@/components/app-sidebar"),
+    ]).then(
+      ([, module]) => {
+        if (current) startTransition(() => setSidebar(module))
+      },
+      (error) => {
+        if (current) setFailure(error)
+      }
     )
-    void whenQuiet(() => screenBusy(router), SIDEBAR_WAIT_MS)
-      .then(() => sidebar)
-      .then((component) => {
-        if (current) startTransition(() => setSidebar(() => component))
-      })
     return () => {
       current = false
     }
   }, [router])
-  if (!Sidebar) return null
+  if (failure) throw failure
+
+  // Reserve the dock's width before the sidebar loads. Search and recent
+  // opens belong to the page and survive a switch between dock and drawer.
   return (
-    // For what the sidebar itself loads late.
     <Suspense fallback={null}>
       <TraceProfiler id="sidebar">
-        <Sidebar />
+        {overlay ? (
+          Sidebar && <Sidebar.MobileSidebarOverlay />
+        ) : (
+          <aside
+            inert={!open}
+            className={`desktop-sidebar-surface relative shrink-0 overflow-hidden border-r border-sidebar-border print:hidden ${
+              isResizing ? "" : "transition-[width] duration-300 ease-in-out"
+            }`}
+            style={{ width: open ? size : 0 }}
+          >
+            <div className="glass h-full" style={{ width: size }}>
+              {Sidebar && <Sidebar.AppSidebar />}
+            </div>
+          </aside>
+        )}
+        {Sidebar && <Sidebar.SearchHost />}
+        {Sidebar && <Sidebar.RecentOpensRecorder />}
       </TraceProfiler>
     </Suspense>
-  )
-}
-
-// ── Mobile Sidebar Overlay ───────────────────────────────────
-
-function MobileSidebarOverlay({
-  open,
-  onClose,
-}: {
-  open: boolean
-  onClose: () => void
-}) {
-  const router = useRouter()
-  const navigating = useRef(false)
-  useEffect(() => {
-    if (!open) return
-    navigating.current = false
-    return router.subscribe("onBeforeNavigate", () => {
-      navigating.current = true
-    })
-  }, [open, router])
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChangeComplete={(shown) => {
-        // Keep focus in the modal until the page is interactive again.
-        if (!shown && navigating.current) {
-          document
-            .querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
-            ?.focus({ preventScroll: true })
-        }
-      }}
-      onOpenChange={(next) => {
-        if (!next) onClose()
-      }}
-    >
-      {/* The sidebar also owns search, including when the drawer is closed. */}
-      <Dialog.Portal keepMounted>
-        <Dialog.Backdrop
-          data-slot="mobile-navigation-backdrop"
-          className="navigation-backdrop fixed inset-0 z-40 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none"
-        />
-        <Dialog.Popup
-          aria-label="Navigation"
-          data-slot="mobile-navigation-drawer"
-          inert={!open}
-          className="navigation-drawer fixed inset-y-0 right-0 z-50 w-[min(21rem,calc(100vw-2.5rem))] overflow-hidden transition-transform duration-200 ease-out outline-none data-ending-style:translate-x-full data-starting-style:translate-x-full motion-reduce:transition-none"
-        >
-          <AppSidebarWhenQuiet />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
   )
 }
 
@@ -498,8 +468,8 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
     storageKey: "worktable-sidebar-width",
   })
 
-  const [panelWidth, setPanelWidth] = useState(0)
-  const overlay = useOverlaySidebar(sidebarResize.size, panelWidth)
+  const [totalPanelWidth, setTotalPanelWidth] = useState(0)
+  const overlay = useOverlaySidebar(sidebarResize.size, totalPanelWidth)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [docked, setDocked] = useState(true)
   const sidebarOpen = overlay ? drawerOpen : docked
@@ -654,7 +624,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
       setOpen: setSidebarOpen,
       toggle,
       overlay,
-      setPanelWidth,
+      setTotalPanelWidth,
     }),
     [sidebarOpen, setSidebarOpen, toggle, overlay]
   )
@@ -704,25 +674,10 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
           >
             <RouteLoadingBar />
 
-            {/* Desktop sidebar — glass pane level 1 */}
-            {!overlay && (
-              <aside
-                inert={!sidebarOpen}
-                className={`desktop-sidebar-surface relative shrink-0 overflow-hidden border-r border-sidebar-border print:hidden ${
-                  sidebarResize.isResizing
-                    ? ""
-                    : "transition-[width] duration-300 ease-in-out"
-                }`}
-                style={{ width: sidebarOpen ? sidebarResize.size : 0 }}
-              >
-                <div
-                  className="glass h-full"
-                  style={{ width: sidebarResize.size }}
-                >
-                  <AppSidebarWhenQuiet />
-                </div>
-              </aside>
-            )}
+            <AppSidebarWhenQuiet
+              size={sidebarResize.size}
+              isResizing={sidebarResize.isResizing}
+            />
 
             {/* Sidebar resize handle — a sibling of the aside (which clips its
             overflow for the collapse animation) so the grab strip can
@@ -734,14 +689,6 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
                 aria-label="Resize sidebar"
                 className="z-40 -translate-x-1/2"
                 style={{ left: sidebarResize.size }}
-              />
-            )}
-
-            {/* Mobile sidebar */}
-            {overlay && (
-              <MobileSidebarOverlay
-                open={sidebarOpen}
-                onClose={() => setSidebarOpen(false)}
               />
             )}
 
@@ -781,7 +728,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
 
                   {/* Breadcrumb */}
                   <div className="min-w-0 flex-1">
-                    {isMobile ? <PageMenu /> : <Breadcrumb />}
+                    {isMobile ? <MobileTitle /> : <Breadcrumb />}
                   </div>
                   <PageTitle />
 

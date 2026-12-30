@@ -501,6 +501,12 @@ export function webMessage(raw: string, nonce: string): WebMessage | undefined {
   }
 }
 
+/** A link can open screens above a private note. Only the editor may discard it. */
+export function tabPopCount(routes: readonly { name: string }[]) {
+  const note = routes.findLastIndex((route) => route.name === "Capture")
+  return routes.length - 1 - Math.max(0, note)
+}
+
 // Parse the canonical global and Space-scoped routes. Keep the message anchor
 // when a conversation is opened through a search result, link or notification.
 export function destination(path: string) {

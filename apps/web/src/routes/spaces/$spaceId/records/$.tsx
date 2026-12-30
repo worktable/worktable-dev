@@ -391,10 +391,13 @@ function RecordsPage() {
   // The grouped field is already each group's heading; repeating it in every
   // row is noise, so its column steps aside until the table is ungrouped,
   // unless it is the only visible column and rows would have nothing to show.
-  const visibleColumns = useMemo(() => {
+  const { visibleColumns, hiddenCount } = useMemo(() => {
     const hidden = new Set(colPrefs.hidden)
     const shown = orderedColumns.filter((column) => !hidden.has(column.key))
-    return shown.some((column) => column.key !== groupBy) ? shown.filter((column) => column.key !== groupBy) : shown
+    return {
+      hiddenCount: orderedColumns.length - shown.length,
+      visibleColumns: shown.some((column) => column.key !== groupBy) ? shown.filter((column) => column.key !== groupBy) : shown,
+    }
   }, [orderedColumns, colPrefs.hidden, groupBy])
 
   // Merges into the existing search: the peek must not clobber filters/sort.
@@ -743,7 +746,7 @@ function RecordsPage() {
         ...(peekPosition < visibleRecordIds.length - 1 ? { onNext: () => openPeek(visibleRecordIds[peekPosition + 1]) } : {}),
       }
     : undefined
-  const viewCount = filters.length + (groupBy ? 1 : 0) + colPrefs.hidden.length
+  const viewCount = filters.length + (groupBy ? 1 : 0) + hiddenCount
   const closePeek = () => {
     const closingId = peekRecordId
     openPeek(undefined)
@@ -851,7 +854,7 @@ function RecordsPage() {
                         groupBy={groupBy}
                         onChange={(next) => setTableState({ groupBy: next })}
                       />
-                      <ColumnConfig columns={orderedColumns} prefs={colPrefs} onChange={setColPrefs} />
+                      <ColumnConfig columns={orderedColumns} hiddenCount={hiddenCount} prefs={colPrefs} onChange={setColPrefs} />
                     </div>
                   </div>
                 </>

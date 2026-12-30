@@ -50,7 +50,7 @@ export function toSpace(
   else nav.push("Space", { row, folder: folder || undefined })
 }
 
-import { destination } from "./model"
+import { destination, tabPopCount } from "./model"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { HomeFeed } from "../../../packages/types/src/activity"
@@ -86,7 +86,7 @@ export function nameOf(cache: QueryClient, path: string) {
 
 /** Leave the source path intact when a link switches destinations. */
 export function openTab(
-  nav: Pick<Nav, "getParent" | "popTo" | "goBack" | "getState">,
+  nav: Pick<Nav, "getParent" | "pop" | "goBack" | "getState">,
   page: Exclude<Page, "Notes">,
   closeSearch = false
 ) {
@@ -94,16 +94,18 @@ export function openTab(
   if (!parent) return
   const { routes, index } = parent.getState()
   if (routes[index]?.name === page) {
-    // A link from outside the app must never discard a private note.
-    if (!nav.getState().routes.some((route) => route.name === "Capture"))
-      nav.popTo("Start")
+    const count = tabPopCount(nav.getState().routes)
+    if (count) nav.pop(count)
   } else {
     if (closeSearch) nav.goBack()
     parent.jumpTo(page)
   }
 }
 
-type LinkNav = Pick<Nav, "push" | "popTo" | "getState" | "getParent" | "goBack">
+type LinkNav = Pick<
+  Nav,
+  "push" | "pop" | "popTo" | "getState" | "getParent" | "goBack"
+>
 
 export function useDestination(nav: LinkNav) {
   const cache = useQueryClient()
@@ -127,13 +129,13 @@ export function useDestination(nav: LinkNav) {
           target: dest.target,
           title: item?.title || title || "Thread",
         }
-        // The thread that is open, or the one Back goes to, isn't opened again.
-        const near = nav
-          .getState()
-          .routes.slice(-2)
+        // Reuse a nearby thread unless that would close the private note above it.
+        const { routes } = nav.getState()
+        const near = routes
+          .slice(-2)
           .findLast(({ name }) => name === "Conversation")
         const params = near?.params as Routes["Conversation"] | undefined
-        if (params?.id === dest.id)
+        if (params?.id === dest.id && routes.at(-1)?.name !== "Capture")
           nav.popTo("Conversation", { ...thread, jump: Date.now() })
         else nav.push("Conversation", thread)
         break

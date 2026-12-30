@@ -722,6 +722,7 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
       {sheet === "folder" && (
         <DocSheet
           row={folderRow(row, folder.slice(0, -1), title, holder)}
+          searchSpace={() => nav.push("Search", { space })}
           parent={{
             name: [row.title, ...parent.map(folderLabel)].join(" / "),
             open: () =>

@@ -100,13 +100,14 @@ export function DesktopContextPanel({
   className?: string
   surfaceClassName?: string
 }) {
-  const setPanelWidth = useContext(SidebarContext)?.setPanelWidth
+  const setTotalPanelWidth = useContext(SidebarContext)?.setTotalPanelWidth
   const panelWidth = width + PANEL_GUTTER * 2
   useLayoutEffect(() => {
-    if (!open || !setPanelWidth) return
-    setPanelWidth(panelWidth)
-    return () => setPanelWidth(0)
-  }, [open, panelWidth, setPanelWidth])
+    // On resize or close, subtract only the width this panel contributed.
+    if (!open || !setTotalPanelWidth) return
+    setTotalPanelWidth((total) => total + panelWidth)
+    return () => setTotalPanelWidth((total) => total - panelWidth)
+  }, [open, panelWidth, setTotalPanelWidth])
 
   return (
     <div

@@ -5,6 +5,7 @@ import type { PointerEvent, RefObject } from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 
 import { cn } from "@worktable/ui/lib/utils"
+import "../styles/header-sheet.css"
 
 const PopupRefContext = createContext<RefObject<HTMLDivElement | null> | null>(
   null

@@ -1,12 +1,9 @@
-import { Button } from "@worktable/ui/components/button"
-import { WorktableAppIcon } from "./worktable-app-icon"
 import { useSpace } from "@/lib/queries"
 import { Fragment, useState } from "react"
 import type { ReactNode } from "react"
 import { Link, useRouterState } from "@tanstack/react-router"
 import {
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Clock3,
   Database,
@@ -36,7 +33,6 @@ import { CrumbLink, PageDetailsSummary } from "@/components/breadcrumb"
 import { DocumentNodeIcon } from "@/components/document-node-icon"
 import { DocumentLifetimeControls } from "@/components/document-organize"
 import { ShareDocumentAction } from "@/components/share-document-action"
-import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
 import { useShareMode } from "@/hooks/use-document-share"
 import {
   useDocumentOrganizeActions,
@@ -62,27 +58,6 @@ import { newestFirst, type TreeNode } from "@/lib/tree"
 
 const rowClass =
   "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-sm text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent active:bg-accent"
-export function MobileLeading() {
-  const back = usePageMeta()?.backToList
-  return back ? (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={back.label}
-      onClick={back.onClick}
-    >
-      <ChevronLeft className="size-5" />
-    </Button>
-  ) : (
-    <Link
-      to="/"
-      aria-label="Worktable home"
-      className="flex size-11 shrink-0 items-center justify-center"
-    >
-      <WorktableAppIcon className="size-7" />
-    </Link>
-  )
-}
 
 const iconClass = "size-4 shrink-0 text-muted-foreground"
 
@@ -90,8 +65,13 @@ const iconClass = "size-4 shrink-0 text-muted-foreground"
  * Narrow-screen header: the page title opens one sheet holding where the page
  * lives and everything the page can do, except its main action.
  */
-export function PageMenu() {
-  const crumbs = useBreadcrumbs()
+export default function PageMenu({
+  crumbs,
+  title,
+}: {
+  crumbs: Breadcrumb[]
+  title: string
+}) {
   const pageMeta = usePageMeta()
   const contextual = usePageContextualAction()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -118,11 +98,6 @@ export function PageMenu() {
     documentKey !== null && pendingDocument === documentKey
   const shareMode = useShareMode(pageMeta?.shareTarget)
   const scrollRef = useScrollFade<HTMLDivElement>()
-  if (crumbs.length === 0) return null
-
-  // Panes that title themselves leave the header to name their location.
-  const title =
-    [...crumbs].reverse().find((crumb) => !crumb.mobileHidden) ?? crumbs[0]!
   const close = () => setOpen(false)
   const select = (action: () => void) => () => {
     setHandingOff(true)
@@ -166,7 +141,7 @@ export function PageMenu() {
           // The whole stretch between the logo and the actions opens it.
           className="group/title flex min-h-11 w-full min-w-0 items-center gap-1 rounded-md text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          <span className="truncate">{title.label}</span>
+          <span className="truncate">{title}</span>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-popup-open/title:rotate-180" />
         </HeaderSheetTrigger>
         <HeaderSheetContent

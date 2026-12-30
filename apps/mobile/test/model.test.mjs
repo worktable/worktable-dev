@@ -12,6 +12,7 @@ import {
   within,
   spaceRows,
   pending,
+  tabPopCount,
   threadPath,
   parseNote,
   worktableName,
@@ -218,6 +219,18 @@ test("a grouped comment and Doc reference survive together, a local photo is nev
     )
   )
 })
+
+test("returning to a tab after following a link keeps the unfinished private note", () => {
+  const stack = [{ name: "Start" }, { name: "Notes" }, { name: "Capture" }]
+  assert.equal(tabPopCount(stack), 0)
+  stack.push({ name: "Conversation" })
+  for (const name of ["Web", "Search"]) {
+    const path = [...stack, { name }]
+    assert.equal(path.at(-1 - tabPopCount(path))?.name, "Capture")
+  }
+  assert.equal(tabPopCount([{ name: "Start" }, { name: "Conversation" }]), 1)
+})
+
 test("web links and alerts go only to a known destination on the connected Worktable", () => {
   const origin = "https://trial.example"
   const open = (url) =>

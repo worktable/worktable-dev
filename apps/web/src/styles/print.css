@@ -33,6 +33,7 @@
   /* Screen-only effects: edge fades would mask print content; glass is
      meaningless on paper. */
   .scroll-fade,
+  .scroll-fade-bottom,
   .scroll-fade-x {
     mask-image: none !important;
     -webkit-mask-image: none !important;

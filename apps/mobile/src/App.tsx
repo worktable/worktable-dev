@@ -52,6 +52,7 @@ import {
   destination,
   incomingPath,
   originFor,
+  tabPopCount,
   webLink,
   worktableName,
 } from "./model"
@@ -235,12 +236,14 @@ function DestinationsView(props: FlowProps) {
               const stack = navigation
                 .getState()
                 .routes.find((r) => r.key === route.key)?.state
-              if (stack?.index && stack.key)
+              if (!stack?.index || !stack.key) return tops.get(route.name)?.()
+              const count = tabPopCount(stack.routes)
+              if (count)
                 navigation.dispatch({
-                  ...StackActions.popToTop(),
+                  ...StackActions.pop(count),
+                  source: stack.routes[stack.index]?.key,
                   target: stack.key,
                 })
-              else tops.get(route.name)?.()
             },
           })}
         >

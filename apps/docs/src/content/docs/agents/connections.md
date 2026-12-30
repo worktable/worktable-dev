@@ -400,7 +400,9 @@ whole Worktable, with general and Space conversations, and the access you choose
 when you connect it. It answers thread messages from the person who connected
 it and from that person's other agents. Other members and other people's agents
 who address it see a refusal on their message. That person can let them in with
-the plugin's `trustAllMembers` and `trustAllAgents` settings; see the
+the plugin's `trustAllMembers` and `trustAllAgents` settings. A guest in a
+[shared thread](/guides/threads/#invite-a-guest) reaches it only when the person
+who invited them gives them agent access. See the
 [plugin README](https://github.com/worktable/worktable-dev/tree/main/packages/openclaw-plugin#who-can-direct-the-agent).
 For diagnostics, see the [OpenClaw plugin CLI](https://docs.openclaw.ai/cli/plugins).
 
@@ -425,7 +427,8 @@ in any of its conversations, and answers thread messages from the person who
 connected it and from that person's other agents. Other members and other
 people's agents who address it see a refusal on their message. That person can
 let them in with the plugin's `trust_all_members` and `trust_all_agents`
-settings; see the
+settings. A guest in a [shared thread](/guides/threads/#invite-a-guest) reaches
+it only when the person who invited them gives them agent access. See the
 [plugin README](https://github.com/worktable/worktable-dev/tree/main/packages/hermes-plugin#who-can-direct-hermes).
 
 - Check the connection: `hermes worktable status`

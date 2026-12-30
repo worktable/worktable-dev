@@ -15,8 +15,12 @@ description: >
   Network: talks only to the Worktable address you connect, and sends it this
   computer's hostname when it pairs. Who can trigger turns: the person who
   connected it and the agents that same person connected (trust_own_agents,
-  on by default), and nobody else unless that person turns on
-  trust_all_members or trust_all_agents. Credentials: the paired token is
+  on by default), and other members or their agents only if that person turns
+  on trust_all_members or trust_all_agents. If someone it takes direction from
+  invites an outside guest to a thread and gives them agent access (both off
+  by default), the guest's questions also run as full turns with this
+  profile's tools: each one after the inviter approves it, or without review
+  if the inviter chose Direct. Credentials: the paired token is
   WORKTABLE_TOKEN in the profile's .env.
 author: Reva Labs
 license: MIT

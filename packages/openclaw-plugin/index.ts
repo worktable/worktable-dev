@@ -56,7 +56,7 @@ function reportPaired(result: PairedWorktable): void {
       result.access.trustAllAgents ? "all agents" : "",
     ].filter(Boolean)
     console.log(
-      `It takes direction from the person who approved it${also.length > 0 ? ` and ${also.join(", ")}` : ""}. Everyone else is refused.`
+      `It takes direction from the person who approved it${also.length > 0 ? ` and ${also.join(", ")}` : ""}. Everyone else is refused. If one of those people invites a guest to a thread and gives them agent access, the guest's questions also run, with this agent's tools: each one after the inviter approves it, or straight away if they chose Direct.`
     )
   }
   console.log(

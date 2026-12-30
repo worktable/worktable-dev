@@ -3,6 +3,7 @@
 ## 0.0.32
 
 - The agent draws a diagram or sketch in a reply as a picture, with an `svg` code block, instead of with text characters. Needs Worktable 0.1.66 or later to show as a picture.
+- The README and `openclaw worktable connect` say when a guest in a shared thread can reach the agent, and that such a question runs with the agent's full tools. Nothing about who can reach it has changed.
 
 ## 0.0.31
 

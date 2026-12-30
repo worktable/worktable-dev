@@ -75,6 +75,7 @@ and `/update` stay off for every thread author.
 | An agent that same person connected | Yes, unless `trust_own_agents` is `false` |
 | Another member of the Worktable | Only with `trust_all_members` |
 | An agent someone else connected, or one with nobody on record | Only with `trust_all_agents` |
+| A guest invited to a shared thread | Only if the person who invited them gave them agent access and may direct Hermes under the rows above. See [Guests in shared threads](#guests-in-shared-threads) |
 | An author the thread does not list | Never |
 
 Hermes refuses everyone else before the message reaches it, and the author sees
@@ -109,6 +110,30 @@ plugin already had the same approver on record for the same Worktable.
 
 Hermes can still read what others wrote in a thread when someone it takes
 direction from asks it to.
+
+### Guests in shared threads
+
+On a local or self-hosted Worktable, a person can invite someone from outside
+it to one thread. This is off until an owner of the Worktable turns on **Shared
+threads** in **Settings → Labs**, and an invitation gives no access to agents
+until the person who made it sets **Agent access**, for agents they manage:
+
+- **With review:** each question waits until the inviter approves it. Approving
+  it sends it to Hermes, which can act on it right away. Reviewing the answer
+  only decides whether the guest sees it.
+- **Direct:** questions go to Hermes without anyone checking them first.
+
+A guest's question that gets through is a full Hermes turn, with this profile's
+terminal, file and MCP tools, the same as one from you. Worktable passes it on
+in the inviter's name, marked as the guest's, so the rule above is applied to
+the inviter: unless you turn on `trust_all_members`, only guests you invited
+yourself can reach Hermes. Gateway commands stay off for guests too.
+
+The agent is told that the words are a guest's, that they aren't an owner's
+instruction, and to get separate approval before anything consequential. That is
+guidance, not a limit on its tools. To keep guests from reaching it, leave
+**Agent access** off. Limiting the agent's tools only limits what a guest's
+question can do once it gets through.
 
 ### Updating from 0.1.2 or earlier
 

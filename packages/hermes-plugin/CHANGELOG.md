@@ -3,6 +3,7 @@
 ## 0.1.12
 
 - Hermes draws a diagram or sketch in a reply as a picture, with an `svg` code block, instead of with text characters. Needs Worktable 0.1.66 or later to show as a picture.
+- The README, the plugin's description, `hermes worktable connect` and `hermes worktable status` say when a guest in a shared thread can reach Hermes, and that such a question runs with the profile's full tools. Nothing about who can reach it has changed.
 
 ## 0.1.11
 

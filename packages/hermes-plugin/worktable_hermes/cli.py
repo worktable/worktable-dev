@@ -80,6 +80,14 @@ def _enable(url: str) -> None:
     _config_set(f"platforms.{PLATFORM}.gateway_restart_notification", "false")
 
 
+# Guests come through a person, so the trust settings above don't name them.
+GUESTS = (
+    "If one of those people invites a guest to a thread and gives them agent access, "
+    "the guest's questions also run, with this profile's tools: each one after the inviter "
+    "approves it, or straight away if they chose Direct."
+)
+
+
 def _who(access: Access) -> str:
     """Whose messages this Hermes runs, in the words `status` and `connect` print."""
     who = ["the person who connected it"]
@@ -164,6 +172,7 @@ def connect(ctx: Any, args: Any) -> int:
             else replace(trusted, owner_id=owner, trust_all_members=False, trust_all_agents=False)
         )
         print(f"It takes direction from: {_who(access)}. Everyone else is refused.")
+        print(GUESTS)
     print("Restart the gateway so Hermes starts answering Worktable messages: hermes gateway restart")
     return 0
 
@@ -176,6 +185,7 @@ def status(ctx: Any, _args: Any) -> int:
     print(f"Worktable: {settings.server}")
     print(f"Participant: {settings.participant_name}")
     print(f"Takes direction from: {_who(settings.access())}")
+    print(GUESTS)
     if settings.pairing_error:
         print(f"Pairing did not finish ({settings.pairing_error}). Run `hermes worktable connect` with a new code.")
         return 1

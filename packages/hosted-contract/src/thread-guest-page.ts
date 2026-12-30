@@ -189,7 +189,7 @@ function stop(paused=false){
  recipient=replyId=undefined;privateMode=false;box.value="";files=[];$("#files").replaceChildren();requestId=null;
 }
 function forget(gone){
- for(const [id,file] of opened)if(gone(id)){if(file.url)URL.revokeObjectURL(file.url);nearby.unobserve(file.node);opened.delete(id)}
+ for(const [key,file] of opened)if(gone(key)){if(file.url)URL.revokeObjectURL(file.url);nearby.unobserve(file.node);opened.delete(key)}
 }
 class ConnectionError extends Error {}
 async function call(op,fields={},signal){
@@ -238,19 +238,19 @@ let arriving=Promise.resolve();
 const nearby=new IntersectionObserver(entries=>{
  for(const entry of entries)if(entry.isIntersecting){nearby.unobserve(entry.target);arriving=arriving.then(()=>entry.target.load?.(true))}
 },{rootMargin:"600px"});
-function attachment(parent,file){
- let held=opened.get(file.id);
+function attachment(parent,file,key){
+ let held=opened.get(key);
  if(!held){
   const button=el("button",file.name+" · "+sizeOf(file.size));
   button.type="button";button.dataset.file="";
   const node=el("div");node.append(button);
-  held={node};opened.set(file.id,held);
+  held={node};opened.set(key,held);
   node.load=async quiet=>{
-   if(held.url||button.disabled||opened.get(file.id)!==held)return;
+   if(held.url||button.disabled||opened.get(key)!==held)return;
    button.disabled=true;
    try{
     const blob=await receive(file);
-    if(opened.get(file.id)!==held)return;
+    if(opened.get(key)!==held)return;
     const near=atEnd(140);
     held.url=URL.createObjectURL(blob);
     if(isImage(file.name)){
@@ -349,7 +349,7 @@ function draw(data){
   const body=article.querySelector("[data-body]");
   if(post.content)for(const part of post.content)appendContent(body,part);
   else if(post.body)body.append(el("p",post.body));
-  for(const file of post.files)attachment(body,file);
+  for(const file of post.files)attachment(body,file,post.id+file.id);
   const status=article.querySelector("[data-status]");
   if(post.activity&&post.agent&&activity.get(post.agent)!=="working")activity.set(post.agent,post.activity);
   if(post.status){
@@ -361,8 +361,8 @@ function draw(data){
   main.append(article);
   if(last&&post.at>Number(last)&&!unread)unread=article;
  }
- const kept=new Set(view.posts.flatMap(post=>post.files.map(file=>file.id)));
- forget(id=>!kept.has(id));
+ const kept=new Set(view.posts.flatMap(post=>post.files.map(file=>post.id+file.id)));
+ forget(key=>!kept.has(key));
  for(const [name,state] of activity){
   const progress=$("#typing").content.firstElementChild.cloneNode(true);
   progress.setAttribute("aria-label","Show "+name+"’s progress");

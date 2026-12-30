@@ -15,24 +15,29 @@ export const PIECE_BYTES = 3 * 1024 * 1024
 export const MESSAGE_FILE_BYTES = 25 * 1024 * 1024
 
 interface Sending {
-  message: string
   files: Map<number, StagingFile>
   timer?: NodeJS.Timeout
 }
-/** By invitation: a guest writes one message at a time. */
+/** By invitation and message, the one that last got a piece at the end. */
 const sending = new Map<string, Sending>()
+/** A guest may write in a few tabs at once. */
+const MESSAGES = 3
+const keyOf = (invite: string, message: string) => invite + ":" + message
 
-export async function forgetGuestUploads(invite: string) {
-  const held = sending.get(invite)
+async function forget(key: string) {
+  const held = sending.get(key)
   if (!held) return
-  sending.delete(invite)
+  sending.delete(key)
   clearTimeout(held.timer)
   await Promise.all([...held.files.values()].map((file) => file.discard()))
 }
 
+export const forgetGuestUploads = (invite: string, message: string) =>
+  forget(keyOf(invite, message))
+
 onWorkspaceChange((event) => {
   if (event.type === "workspaceReset")
-    for (const invite of sending.keys()) void forgetGuestUploads(invite)
+    for (const key of [...sending.keys()]) void forget(key)
 })
 
 /**
@@ -46,12 +51,15 @@ export async function keepGuestPiece(
   from: number,
   bytes: Uint8Array
 ): Promise<number> {
-  if (sending.get(invite)?.message !== message) await forgetGuestUploads(invite)
-  const held: Sending = sending.get(invite) ?? { message, files: new Map() }
-  sending.set(invite, held)
+  const key = keyOf(invite, message)
+  const held: Sending = sending.get(key) ?? { files: new Map() }
+  sending.delete(key)
+  sending.set(key, held)
   clearTimeout(held.timer)
-  held.timer = setTimeout(() => void forgetGuestUploads(invite), 30 * 60 * 1000)
+  held.timer = setTimeout(() => void forget(key), 30 * 60 * 1000)
   held.timer.unref()
+  const messages = [...sending.keys()].filter((k) => k.startsWith(invite + ":"))
+  for (const old of messages.slice(0, -MESSAGES)) await forget(old)
   let file = held.files.get(index)
   if (from !== (file?.byteLength ?? 0)) return file?.byteLength ?? 0
   let total = bytes.byteLength
@@ -78,10 +86,10 @@ export async function guestUploads(
   message: string,
   sizes: number[]
 ): Promise<Buffer[]> {
-  const held = sending.get(invite)
+  const held = sending.get(keyOf(invite, message))
   const files: Buffer[] = []
   for (const [index, size] of sizes.entries()) {
-    const file = held?.message === message ? held.files.get(index) : undefined
+    const file = held?.files.get(index)
     check(
       (file?.byteLength ?? 0) === size,
       "The files didn’t arrive. Send your message again."

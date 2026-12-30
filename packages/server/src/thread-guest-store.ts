@@ -122,12 +122,13 @@ export function guestBytes(
   to: number
 ) {
   const row = guestDatabase()
-    ?.query<{ bytes: Uint8Array }, [number, number, string, string]>(
+    ?.query<{ bytes: Uint8Array | null }, [number, number, string, string]>(
       "SELECT substr(bytes,?,?) AS bytes FROM guest_files WHERE invite=? AND id=?"
     )
     .get(from + 1, to - from, invite, id)
   check(row, "This file is unavailable.")
-  return Buffer.from(row.bytes)
+  // SQLite answers a part of an empty file with null.
+  return Buffer.from(row.bytes ?? [])
 }
 
 const listeners = new Map<string, Set<(updated: Invite) => void>>()

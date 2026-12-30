@@ -940,7 +940,12 @@ export async function visit(
           ),
           "This message is no longer shared."
         )
-      check(filesEnabled() || !(input.files.length + input.uploads.length))
+      const count = input.files.length + input.uploads.length
+      check(filesEnabled() || !count)
+      check(
+        count <= THREAD_FILE_LIMIT,
+        `Attach up to ${THREAD_FILE_LIMIT} files at a time.`
+      )
       const sent = await guestUploads(
         inv.id,
         input.id!,
@@ -982,7 +987,7 @@ export async function visit(
       })
       validateAccess(inv, identity, thread)
       await saveInvite(ns, inv, { files })
-      await forgetGuestUploads(inv.id)
+      await forgetGuestUploads(inv.id, input.id!)
     }
     const post = inv.posts.find((p) => p.id === input.id)!
     if (

@@ -13,6 +13,7 @@ import {
 } from "@worktable/hosted-contract"
 import { serveFile } from "../file-response.ts"
 import { filesEnabled } from "../files-enabled.ts"
+import { StagingLimitError } from "../staged-file.ts"
 import { isHumanWorkspaceOwner, publicSurfaceAuthRequired } from "../auth.ts"
 import { cameThroughGateway, isHosted } from "../hosted.ts"
 import { labEnabled } from "../labs.ts"
@@ -143,7 +144,7 @@ export async function openGuestFile(
   const missing = () => c.json({ error: "Attachment unavailable." }, 404)
   if (!permitted(c) || !labEnabled("sharedThreads") || !filesEnabled())
     return missing()
-  try {
+  const open = async () => {
     const ns = await visitorCommentNamespace()
     const inv = invites(ns, threadId).find(
       (i) =>
@@ -168,10 +169,18 @@ export async function openGuestFile(
     )
     response.headers.set("Vary", "Cookie, Authorization, X-Worktable-Member")
     return response
-  } catch (error) {
-    if (error instanceof GuestError) return missing()
+  }
+  const unavailable = (error: unknown) => {
+    if (error instanceof GuestError) return undefined
     throw error
   }
+  // Letting a message through moves its files to the thread. One that moved
+  // while it was being opened is found there the second time.
+  return (
+    (await open().catch(unavailable)) ??
+    (await open().catch(unavailable)) ??
+    missing()
+  )
 }
 export async function manageGuests(
   c: Context,
@@ -520,6 +529,11 @@ export function publicThreadRouter(
     } catch (error) {
       if (error instanceof SharePasswordLimited)
         return c.json({ error: "Too many attempts. Try again later." }, 429)
+      if (error instanceof StagingLimitError)
+        return c.json(
+          { error: "There’s no room for these files right now." },
+          400
+        )
       return c.json(
         {
           error:

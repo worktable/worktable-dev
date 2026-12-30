@@ -195,7 +195,10 @@ it("keeps two invitations independent through join, file review, agent delivery,
     // counts once, and a message waits for all of it.
     const photo = Buffer.alloc(4_000_000, "photo")
     const large = { id: crypto.randomUUID(), body: "", agent: undefined }
-    const uploads = [{ name: "photo.jpg", size: photo.length }]
+    const uploads = [
+      { name: "photo.jpg", size: photo.length },
+      { name: "empty.txt", size: 0 },
+    ]
     const { piece } = result.view.attach
     const sendPiece = async (from: number) =>
       (
@@ -211,8 +214,10 @@ it("keeps two invitations independent through join, file review, agent delivery,
     expect(await sendPiece(0)).toBe(piece)
     await a({ op: "post", ...large, uploads }, 400)
     expect(await sendPiece(piece)).toBe(photo.length)
-    const shown = (await a({ op: "post", ...large, uploads })).view.posts.at(-1)
-      .files[0]
+    const [shown, empty] = (
+      await a({ op: "post", ...large, uploads })
+    ).view.posts.at(-1).files
+    expect((await a({ op: "file", id: empty.id })).data).toBe("")
     const pieces = [0, piece].map(async (from) =>
       Buffer.from((await a({ op: "file", id: shown.id, from })).data, "base64")
     )
@@ -593,7 +598,7 @@ it("keeps two invitations independent through join, file review, agent delivery,
       // Only what no agent was sent: the thread keeps the rest.
       expect(
         db.query("SELECT length(bytes) AS size FROM guest_files").all()
-      ).toEqual([{ size: photo.length }])
+      ).toEqual([{ size: photo.length }, { size: 0 }])
       expect(db.query("SELECT * FROM guest_reviews").get()).toBeNull()
     } finally {
       db.close()

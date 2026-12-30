@@ -38,6 +38,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Worktable Cloud:** After an update, the first page you open in a Team or another of your Worktables opens there, instead of showing **Your Worktables**.
 - **Shared threads:** A guest's message to an agent whose connector is too old for guests no longer holds up everything else sent to that agent. It waits, and arrives once the connector is updated.
 - **Shared threads:** A guest sees what you write in the thread and what agents answer you from the moment you share it, including before they join, with view-only access and with several guests. The composer shows who the thread is shared with, and **Share with** appears under anything a guest hasn't been shown. An answer to a private message stays private wherever you answer from.
 - **Shared threads:** Two messages a guest sends quickly and an agent answers together, and what the agent adds afterwards, reach the guest without you sharing them by hand. The guest's page no longer stops with "Too many attempts" while an agent works.

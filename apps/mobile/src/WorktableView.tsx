@@ -1,5 +1,5 @@
 import { noteRecent, readdressRecent } from "./recent"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   BackHandler,
   Platform,
@@ -86,10 +86,13 @@ export function WorktableView({
   origin,
   path,
   title: called,
+  foot,
 }: {
   origin: string
   path: string
   title?: string
+  /** Stays under the page. */
+  foot?: ReactNode
 }) {
   const c = useColors()
   const spaces = useSpaces().rows
@@ -404,6 +407,7 @@ export function WorktableView({
           {!shown && <Opening />}
         </View>
       )}
+      {!full && foot}
       {menu && (
         <Sheet title={header?.title ?? title} close={() => setMenu(false)}>
           <Choice

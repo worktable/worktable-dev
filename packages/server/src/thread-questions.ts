@@ -1,9 +1,13 @@
 import {
+  THREAD_FILE_LIMIT,
   ThreadQuestionLinkSchema,
   answerMessage,
   documentReferenceHref,
   parseDocumentReference,
   questionMessage,
+  threadFileFromHref,
+  threadFileHref,
+  threadFileMarkdown,
   threadQuestions,
   type ThreadAnswer,
   type ThreadLocation,
@@ -21,6 +25,7 @@ import {
   type PostThreadInput,
   type ThreadIdentity,
 } from "./thread-service.ts"
+import { threadFilesIn } from "./thread-files.ts"
 import { ThreadError, readThread, withdrawThreadAsk } from "./thread-store.ts"
 import { writtenInAppByPerson } from "./written-in-app.ts"
 
@@ -29,9 +34,10 @@ export interface AskedQuestion {
   kind: ThreadQuestion["kind"]
   question: string
   context: string
-  choices?: { label: string; note?: string }[]
+  choices?: { label: string; note?: string; file?: string }[]
   recommended?: string
   link?: string
+  files?: string[]
 }
 
 /** A review with no choices of its own still has one tap that lets it go on. */
@@ -72,21 +78,35 @@ export async function askInThread(
 }
 
 async function storedQuestion(
-  { kind, question, context, choices, recommended, link }: AskedQuestion,
+  { kind, question, context, choices, recommended, link, files }: AskedQuestion,
   origin?: string
 ): Promise<ThreadQuestion> {
-  if (kind === "review" && !link)
+  const review = kind === "review"
+  const stands = await Promise.all(
+    (review ? [] : (choices ?? [])).map(({ file }) =>
+      file ? questionFile(file, origin) : undefined
+    )
+  )
+  // Uploads go in the text of an ordinary message, so they may come there too.
+  const sent = [
+    ...(files ?? []),
+    ...threadFilesIn(context).map((file) => threadFileMarkdown(file)),
+  ]
+  const about = context.replace(UPLOAD, "").trim()
+  if (kind === "review" && !link && !sent.length)
     throw new ThreadError(
       "FORBIDDEN",
-      "A review needs link: the Doc or page to look at."
+      "A review needs link or files: what to look at."
     )
   // What to change is written, so a review has one thing to press: a choice
   // such as "Needs changes" would tell the agent nothing.
-  const review = kind === "review"
   const offered = review
     ? REVIEW_CHOICES
     : choices?.length
-      ? choices
+      ? choices.map((choice, index) => ({
+          ...choice,
+          file: stands[index]?.href,
+        }))
       : undefined
   const pick = review ? undefined : recommended?.trim().toLowerCase()
   const index = pick
@@ -98,13 +118,24 @@ async function storedQuestion(
       "FORBIDDEN",
       "recommended must be the label of one of the choices."
     )
+  // What a choice stands for is shown too, in the order of the choices.
+  const shown = once([
+    ...stands.flatMap((file) => file || []),
+    ...(await Promise.all(sent.map((file) => questionFile(file, origin)))),
+  ])
+  if (shown.length > THREAD_FILE_LIMIT)
+    throw new ThreadError(
+      "FORBIDDEN",
+      `A question shows up to ${THREAD_FILE_LIMIT} files.`
+    )
   return {
     kind,
     question,
-    context,
+    ...(about ? { context: about } : {}),
     ...(offered ? { choices: offered } : {}),
     ...(index === undefined ? {} : { recommended: index }),
     ...(link ? { link: await questionLink(link, origin) } : {}),
+    ...(shown.length ? { files: shown } : {}),
   }
 }
 
@@ -135,9 +166,12 @@ export async function withdrawQuestion(
 }
 
 /** The path of a link into this Worktable; another one's Docs are web pages. */
-function pathHere(link: string, origin: string | undefined): string | undefined {
+function pathHere(
+  link: string,
+  origin: string | undefined
+): string | undefined {
   if (link.startsWith("/") && !link.startsWith("//")) return link
-  if (!origin) return undefined
+  if (!origin || !URL.canParse(link)) return undefined
   const { href, searchParams } = new URL(link)
   // Over Worktable Link the path travels in the address.
   const to = searchParams.get("to")
@@ -146,11 +180,34 @@ function pathHere(link: string, origin: string | undefined): string | undefined 
   return href.startsWith(home) ? href.slice(home.length - 1) : undefined
 }
 
-/** A Doc of this Worktable by its address there, or any other web page. */
-async function questionLink(
-  link: string,
+/** The Markdown of an upload on its own or in a sentence. */
+const UPLOAD = /!?\[(?:\\.|[^\]\\])*\]\(\/threads\/files\/[^()\s]+\)/g
+
+const once = (files: ThreadQuestionLink[]) => [
+  ...new Map(files.map((file) => [file.href, file])).values(),
+]
+
+/** Something to show with a question: an upload, or what is in Worktable. */
+async function questionFile(
+  value: string,
   origin: string | undefined
 ): Promise<ThreadQuestionLink> {
+  const upload = threadFilesIn(value)[0] ?? threadFileFromHref(value.trim())
+  if (upload)
+    return { title: upload.name.slice(0, 200), href: threadFileHref(upload) }
+  const document = await documentLink(value, origin)
+  if (document) return document
+  throw new ThreadError(
+    "FORBIDDEN",
+    "files takes the Markdown worktable_thread_file_upload returned, or the urlToSendInChat of a file in Worktable."
+  )
+}
+
+/** A Doc or file of this Worktable, by its address there. */
+async function documentLink(
+  link: string,
+  origin: string | undefined
+): Promise<ThreadQuestionLink | undefined> {
   const path = URL.canParse(link, "http://worktable.invalid")
     ? pathHere(link, origin)
     : undefined
@@ -169,10 +226,20 @@ async function questionLink(
         href: documentReferenceHref(spaceId, document.path),
       }
   }
+}
+
+/** A Doc of this Worktable by its address there, or any other web page. */
+async function questionLink(
+  link: string,
+  origin: string | undefined
+): Promise<ThreadQuestionLink> {
+  const document = await documentLink(link, origin)
+  if (document) return document
   const url = URL.canParse(link) ? new URL(link) : undefined
   const page = ThreadQuestionLinkSchema.safeParse({
     title:
-      url && `${url.host}${url.pathname === "/" ? "" : url.pathname}`.slice(0, 200),
+      url &&
+      `${url.host}${url.pathname === "/" ? "" : url.pathname}`.slice(0, 200),
     href: url?.href,
   })
   if (!url || !["http:", "https:"].includes(url.protocol) || !page.success)

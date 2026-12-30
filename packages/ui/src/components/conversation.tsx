@@ -99,7 +99,8 @@ export function ChatComposerLayout({
   return (
     <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center p-1 sm:px-2">
       {children}
-      <div className="col-start-1 row-start-2 flex min-h-11 items-center gap-1">
+      {/* With nothing in it, the words start clear of the round corner. */}
+      <div className="col-start-1 row-start-2 flex min-h-11 items-center gap-1 empty:w-3">
         {tools}
       </div>
       <div

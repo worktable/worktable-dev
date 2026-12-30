@@ -25,7 +25,7 @@ import { canAccessWorktableThreads, canAccessSpace, teamMemberForIdentity } from
 import { accessSnapshot } from "./team-access.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
 import { participantsByKey } from "./participant-store.ts"
-import { isPerson, pendingSkillProposals } from "./skill-libraries.ts"
+import { decidedSkillProposals, isPerson, pendingSkillProposals } from "./skill-libraries.ts"
 import { getSpaceArchiveInfo, listSpaces } from "./store.ts"
 import { dismissAnnotationRequests } from "./annotation-store.ts"
 import {
@@ -244,6 +244,10 @@ export async function listInboxHistory(
     const doc = (await documents.get(space)!)?.identities.current.get(documentId)
     if (doc) items.push({ ...closed, docPath: doc.path, docTitle: doc.title })
   }
+  for (const decided of await decidedSkillProposals(identity)) {
+    if (!spaceId || decided.spaceId === spaceId) items.push(decided)
+  }
+  items.sort((a, b) => b.at.localeCompare(a.at))
   return { items, total: items.length }
 }
 
@@ -329,6 +333,8 @@ function failedDeliveries(failures: ViewerDeliveryFailure[]): PendingItem[] {
     threadId: failure.threadId,
     threadTitle: failure.threadTitle,
     messageId: failure.activity.messageId,
+    ...(failure.activity.identityId ? { identityId: failure.activity.identityId } : {}),
+    ...(failure.excerpt ? { excerpt: markdownPlainText(failure.excerpt) } : {}),
     agentName: failure.recipientName ?? "the agent",
     ...(failure.activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"
       ? { unconfirmed: true as const }

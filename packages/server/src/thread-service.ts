@@ -1842,6 +1842,8 @@ export interface ViewerDeliveryFailure {
   threadTitle: string
   activity: ThreadActivity
   recipientName?: string
+  /** How the message begins. */
+  excerpt?: string
 }
 
 /**
@@ -1920,6 +1922,7 @@ export async function listPendingThreadWork(
                 threadTitle: request.threadTitle,
                 activity,
                 recipientName: request.recipientName,
+                excerpt: request.excerpt,
               },
             ]
           : []

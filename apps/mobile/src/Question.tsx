@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useContext, useRef, useState } from "react"
 import {
   Keyboard,
   Pressable,
@@ -9,20 +9,27 @@ import {
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import ExternalLink from "lucide-react-native/icons/external-link"
 import FileText from "lucide-react-native/icons/file-text"
-import type { ThreadQuestionLink } from "../../../packages/types/src/thread-questions"
+import {
+  choiceOf,
+  type ThreadQuestionLink,
+} from "../../../packages/types/src/thread-questions"
+import { answerPlaceholder } from "../../web/src/lib/question-words"
+import { ViewerBar, ViewerFoot } from "./FilePreview"
+import { AnswerTile, ItemPlace } from "./ItemFrame"
+import { QuestionFiles } from "./QuestionFiles"
 import type { Questions } from "./questions"
+import { base } from "./routes"
 import {
   Action,
   layout as s,
   PressTile,
   radius,
   SendKey,
+  sheetGone,
   TextField,
-  Under,
   useColors,
   useFit,
   useGrown,
-  useLarge,
 } from "./ui"
 
 /** How long a chosen answer shows as chosen before the next thing comes. */
@@ -48,13 +55,16 @@ export function QuestionCard({
   compact?: boolean
 }) {
   const c = useColors()
-  const large = useLarge()
   const fit = useFit()
   const { set, step, question, given } = questions
+  const { over } = useContext(ItemPlace)
   const choices = question.choices ?? []
   const [chosen, choose] = useState<number>()
+  const chosenAt = useRef(0)
   const tap = (choice: number) => {
-    if (chosen !== undefined) return
+    // The second of two quick taps isn't for the next question.
+    if (Date.now() - chosenAt.current < 400) return
+    chosenAt.current = Date.now()
     choose(choice)
     Keyboard.dismiss()
     setTimeout(() => {
@@ -74,7 +84,7 @@ export function QuestionCard({
         <View
           style={[
             s.row,
-            { gap: 6, marginBottom: 6 },
+            { gap: 6, marginTop: compact ? 0 : -12 },
             // Clear of the button that folds it.
             compact && { marginRight: 36 },
           ]}
@@ -85,9 +95,11 @@ export function QuestionCard({
               accessibilityRole="button"
               accessibilityLabel={"Question " + (index + 1)}
               accessibilityState={{ selected: index === step }}
-              hitSlop={{ top: 10, bottom: 10 }}
               onPress={() => questions.goTo(index)}
-              style={[s.fill, { height: 24, justifyContent: "center" }]}
+              style={[
+                s.fill,
+                { height: compact ? 32 : 44, justifyContent: "center" },
+              ]}
             >
               <View
                 style={{
@@ -131,13 +143,43 @@ export function QuestionCard({
           {question.context}
         </Text>
       )}
-      {question.link && (
+      {question.link && question.link.href !== over && (
         <QuestionLink
           link={question.link}
           prominent={question.kind === "review"}
           follow={follow}
         />
       )}
+      <ViewerFoot
+        value={(file, close) => (
+          <Answers
+            questions={questions}
+            file={file}
+            choose={(choice) => {
+              close()
+              void sheetGone().then(() => tap(choice))
+            }}
+            // In a thread, the box to write in is the thread's own.
+            send={
+              compact
+                ? undefined
+                : () => {
+                    close()
+                    const text = questions.text.trim()
+                    void sheetGone().then(() => questions.answer({ text }))
+                  }
+            }
+          />
+        )}
+      >
+        <QuestionFiles
+          question={question}
+          path={base(questions.space) + "/" + questions.thread}
+          asked={questions.message}
+          follow={follow}
+          compact={compact}
+        />
+      </ViewerFoot>
       {/* The choices sit at the bottom, by the thumb. */}
       {!compact && <View style={{ flexGrow: 1, minHeight: 20 }} />}
       {only ? (
@@ -147,67 +189,98 @@ export function QuestionCard({
       ) : (
         !!choices.length && (
           <View style={{ gap: compact ? 6 : 8, marginTop: compact ? 12 : 0 }}>
-            {choices.map((choice, index) => {
-              const on = (chosen ?? given?.choice) === index
-              const pick = question.recommended === index && (
-                <View
-                  style={{
-                    maxWidth: large ? "100%" : "40%",
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 11,
-                    backgroundColor: c.press,
-                  }}
-                >
-                  <Text style={[s.small, { color: c.muted }]}>
-                    {questions.asker}’s pick
-                  </Text>
-                </View>
-              )
-              return (
-                <PressTile
-                  key={index}
-                  accessibilityState={{ selected: on }}
-                  onPress={() => tap(index)}
-                  style={[
-                    s.row,
-                    {
-                      gap: 12,
-                      minHeight: compact ? 48 : 56,
-                      paddingHorizontal: 14,
-                      paddingVertical: compact ? 9 : 11,
-                      borderRadius: compact ? radius.control : radius.card,
-                      borderWidth: 1,
-                      borderColor: on ? c.focus : c.panelEdge,
-                      backgroundColor: on ? c.focus + "18" : c.panel,
-                    },
-                  ]}
-                >
-                  <View style={s.fill}>
-                    <Text
-                      maxFontSizeMultiplier={fit(choice.label, 16, 86)}
-                      style={[s.label, { color: c.ink }]}
-                    >
-                      {choice.label}
-                    </Text>
-                    {!!choice.note && (
-                      <Text
-                        maxFontSizeMultiplier={fit(choice.note, 14, 86)}
-                        style={[s.detail, { color: c.muted }]}
-                      >
-                        {choice.note}
-                      </Text>
-                    )}
-                    {large && pick && <Under>{pick}</Under>}
-                  </View>
-                  {!large && pick}
-                </PressTile>
-              )
-            })}
+            {choices.map((choice, index) => (
+              <AnswerTile
+                key={index}
+                compact={compact}
+                label={choice.label}
+                note={choice.note}
+                badge={
+                  question.recommended === index
+                    ? `${questions.asker}’s pick`
+                    : undefined
+                }
+                on={(chosen ?? given?.choice) === index}
+                onPress={() => tap(index)}
+              />
+            ))}
           </View>
         )
       )}
     </View>
+  )
+}
+
+/** The answers under an open file: its own one, when it stands for one. */
+function Answers({
+  questions: { question, asker, text, setText },
+  file,
+  choose,
+  send,
+}: {
+  questions: Questions
+  file: string
+  choose: (choice: number) => void
+  send?: () => void
+}) {
+  const c = useColors()
+  const fit = useFit()
+  const choices = question.choices ?? []
+  const own = choiceOf(question, { href: file })
+  const pick = (index: number) =>
+    question.recommended === index ? `${asker}’s pick` : undefined
+  const stands = own === undefined ? undefined : choices[own]
+  if (!choices.length && !send) return null
+  return (
+    <ViewerBar>
+      {stands ? (
+        <View style={[s.row, { gap: 12, minHeight: 48, paddingLeft: 4 }]}>
+          <View style={s.fill}>
+            <Text
+              numberOfLines={2}
+              maxFontSizeMultiplier={fit(stands.label, 16, 180)}
+              style={[s.label, { color: c.ink }]}
+            >
+              {stands.label}
+            </Text>
+            {[stands.note, pick(own!)].map(
+              (line) =>
+                line && (
+                  <Text
+                    key={line}
+                    numberOfLines={2}
+                    maxFontSizeMultiplier={fit(line, 14, 180)}
+                    style={[s.detail, { color: c.muted }]}
+                  >
+                    {line}
+                  </Text>
+                )
+            )}
+          </View>
+          <Action primary label="Choose" onPress={() => choose(own!)} />
+        </View>
+      ) : choices.length === 1 ? (
+        <Action primary label={choices[0]!.label} onPress={() => choose(0)} />
+      ) : (
+        choices.map(({ label }, index) => (
+          <AnswerTile
+            key={index}
+            compact
+            label={label}
+            badge={pick(index)}
+            onPress={() => choose(index)}
+          />
+        ))
+      )}
+      {send && (
+        <AnswerBox
+          value={text}
+          change={setText}
+          send={send}
+          placeholder={answerPlaceholder(question)}
+        />
+      )}
+    </ViewerBar>
   )
 }
 
@@ -253,15 +326,15 @@ function QuestionLink({
   return (
     <Pressable
       accessibilityRole="link"
-      hitSlop={6}
       onPress={open}
       style={({ pressed }) => [
         s.row,
         {
           alignSelf: "flex-start",
+          maxWidth: "100%",
           gap: 6,
-          minHeight: 32,
-          marginTop: 4,
+          minHeight: 44,
+          paddingRight: 12,
           opacity: pressed ? 0.6 : 1,
         },
       ]}
@@ -283,11 +356,13 @@ export function AnswerBox({
   change,
   send,
   placeholder,
+  maxLength = 10000,
 }: {
   value: string
   change: (text: string) => void
   send: () => void
   placeholder: string
+  maxLength?: number
 }) {
   const c = useColors()
   // Never so tall that Send is out of reach.
@@ -313,7 +388,7 @@ export function AnswerBox({
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         selectionColor={c.focus}
-        maxLength={10000}
+        maxLength={maxLength}
         value={value}
         onChangeText={change}
         style={[
@@ -323,7 +398,8 @@ export function AnswerBox({
             color: c.ink,
             minHeight: 44,
             maxHeight: most,
-            paddingHorizontal: 15,
+            paddingLeft: 18,
+            paddingRight: 10,
             paddingVertical: 9,
           },
         ]}

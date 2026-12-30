@@ -3,8 +3,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import {
   DEFAULT_AGENT_TOKEN_SCOPES,
+  choiceOf,
   type PendingResult,
   type ThreadMessage,
+  type ThreadQuestion,
   type ThreadReadResult,
 } from "@worktable/types"
 import { Hono } from "hono"
@@ -236,4 +238,52 @@ it("shows a review however long its Doc's title is, and only this Worktable's Do
     await http("/api/pending/done", { id: item?.id })
   }
   expect(links).toEqual([path, path, `https://elsewhere.example${path}`])
+})
+
+it("sends a question's files along, wherever the agent put them", async () => {
+  const upload = async (name: string) => {
+    const { markdown } = (await agent("worktable_thread_file_upload", {
+      name,
+      source: name,
+      encoding: "utf8",
+    })) as unknown as { markdown: string }
+    return markdown
+  }
+  const { threadId } = await agent("worktable_ask", {
+    to: person,
+    questions: [
+      {
+        kind: "review",
+        question: "Which one goes on the poster?",
+        context: `Both are from Tuesday.\n\n${await upload("mug.png")}`,
+        files: [await upload("bowl [2].png")],
+      },
+      {
+        question: "Which glaze?",
+        context: "All three are dry.",
+        choices: [
+          { label: "Moss", file: await upload("moss.png") },
+          { label: "Neither" },
+        ],
+      },
+    ],
+    idempotencyKey: "files",
+  })
+  const [item] = await waiting()
+  const set = item?.kind === "threadRequest" && item.question?.questions
+  if (!set) throw new Error("Nothing was asked")
+  const [asked, choosing] = set as [ThreadQuestion, ThreadQuestion]
+  expect(choosing.files?.map(({ title }) => title)).toEqual(["moss.png"])
+  expect(choiceOf(choosing, choosing.files![0]!)).toBe(0)
+  expect(asked.context).toBe("Both are from Tuesday.")
+  expect(asked.files?.map(({ title }) => title)).toEqual([
+    "bowl [2].png",
+    "mug.png",
+  ])
+  for (const { href } of asked.files!) {
+    const file = await app.request(
+      `/api/threads/${threadId}/files/${href.split("/")[3]}`
+    )
+    expect(file.status).toBe(200)
+  }
 })

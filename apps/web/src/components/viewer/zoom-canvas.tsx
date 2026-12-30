@@ -9,7 +9,9 @@ import {
 } from "react"
 import { Scan, ZoomIn, ZoomOut } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
+import { useSwipe } from "@worktable/ui/hooks/use-swipe"
 import {
+  fitViewScale,
   minViewScale,
   placeView,
   zoomViewAt,
@@ -18,15 +20,28 @@ import {
   type ViewSize,
   type ZoomView,
 } from "@/lib/zoom-view"
+import { writes } from "@/lib/writes"
 import { ViewerHeader } from "./viewer-dialog"
 
 const BUTTON_STEP = 1.25
+
 const INITIAL_VIEW: ZoomView = { scale: 1, x: 0, y: 0 }
 
 /** What a zoom canvas shows: SVG markup, or an image by its URL. */
 export type ZoomContent =
   | { type: "svg"; html: { __html: string } }
   | { type: "image"; src: string; alt: string }
+
+/** The images before and after this one, on a touch screen. */
+export interface Beside {
+  /** Without a `src`, something other than an image. */
+  previous?: { src?: string; go: () => void }
+  next?: { src?: string; go: () => void }
+  close: () => void
+}
+
+/** Between one image and the next while they move. */
+const GAP = 16
 
 /**
  * A viewer body that pans and zooms what it shows: drag or scroll to move,
@@ -40,6 +55,7 @@ export function ZoomCanvas({
   size,
   placement,
   tools,
+  beside,
 }: {
   title: string | undefined
   fallbackTitle: string
@@ -51,12 +67,16 @@ export function ZoomCanvas({
   placement: PlacementRule
   /** Tools after the zoom controls in the header. */
   tools?: ReactNode
+  /** What a swipe over all of it brings in, and pulling it down does. */
+  beside?: Beside
 }) {
   const canvasRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<ZoomView>(INITIAL_VIEW)
   /** The automatic placement to keep on resize, until the person moves the view. */
   const placementRef = useRef<ViewPlacement | null>(placement.open)
   const pointersRef = useRef(new Map<number, { x: number; y: number }>())
+  /** The last press was a finger's. */
+  const tappedRef = useRef(false)
   const [view, setViewState] = useState<ZoomView>(INITIAL_VIEW)
 
   const setView = useCallback((next: ZoomView) => {
@@ -150,6 +170,21 @@ export function ZoomCanvas({
     return () => canvas.removeEventListener("wheel", handleWheel)
   }, [panBy, zoomAt])
 
+  /** Whether all of it is in view, so a finger goes past it, not around it. */
+  const whole = () => !!beside && placementRef.current === "fit"
+  const {
+    track,
+    moving,
+    handlers: swipe,
+  } = useSwipe({
+    at: content.type === "image" ? content.src : "",
+    previous: beside?.previous?.go,
+    next: beside?.next?.go,
+    gap: GAP,
+    can: whole,
+    pulled: beside?.close,
+  })
+
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.pointerType === "mouse" && event.button !== 0) return
@@ -195,17 +230,32 @@ export function ZoomCanvas({
     [panBy, zoomAt]
   )
 
-  const handlePointerEnd = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      pointersRef.current.delete(event.pointerId)
-    },
-    []
-  )
+  const handlePointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(event.pointerId)
+    // Pinched back to about all of it, it is whole again.
+    const canvas = canvasRef.current
+    if (
+      beside &&
+      canvas &&
+      size &&
+      event.pointerType !== "mouse" &&
+      !placementRef.current &&
+      viewRef.current.scale <
+        1.05 *
+          fitViewScale(
+            { width: canvas.clientWidth, height: canvas.clientHeight },
+            size,
+            placement.largest
+          )
+    )
+      fit()
+  }
 
   // The dialog keeps focus on its own controls, so listen at the document.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (writes(event.target)) return
       if (event.key === "+" || event.key === "=") zoomAt(BUTTON_STEP)
       else if (event.key === "-") zoomAt(1 / BUTTON_STEP)
       else if (event.key === "0") fit()
@@ -298,16 +348,57 @@ export function ZoomCanvas({
       <div
         ref={canvasRef}
         className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
+        onPointerDown={(event) => {
+          tappedRef.current = event.pointerType !== "mouse"
+          swipe.onPointerDown(event)
+          handlePointerDown(event)
+        }}
+        onPointerMove={(event) => {
+          if (
+            whole() &&
+            event.pointerType !== "mouse" &&
+            pointersRef.current.size === 1
+          ) {
+            pointersRef.current.set(event.pointerId, {
+              x: event.clientX,
+              y: event.clientY,
+            })
+            swipe.onPointerMove(event)
+          } else handlePointerMove(event)
+        }}
+        onPointerUp={(event) => {
+          swipe.onPointerUp(event)
+          handlePointerEnd(event)
+        }}
+        onPointerCancel={(event) => {
+          swipe.onPointerCancel(event)
+          handlePointerEnd(event)
+        }}
         onDoubleClick={(event) => {
+          // A second double tap goes back.
+          if (tappedRef.current && beside && !whole()) return fit()
           const box = event.currentTarget.getBoundingClientRect()
           zoomAt(2, event.clientX - box.left, event.clientY - box.top)
         }}
       >
-        {layer}
+        <div ref={track} className="absolute inset-0">
+          {layer}
+          {moving &&
+            [beside?.previous, beside?.next].map(
+              (image, index) =>
+                image?.src && (
+                  <img
+                    key={image.src}
+                    src={image.src}
+                    alt=""
+                    className="absolute top-0 size-full object-scale-down p-6"
+                    style={{
+                      [index ? "left" : "right"]: `calc(100% + ${GAP}px)`,
+                    }}
+                  />
+                )
+            )}
+        </div>
       </div>
     </div>
   )

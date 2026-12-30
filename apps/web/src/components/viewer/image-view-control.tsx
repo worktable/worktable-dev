@@ -1,4 +1,11 @@
-import { lazy, useCallback, useEffect, useState, type RefObject } from "react"
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { Maximize2 } from "lucide-react"
 import { DeferredMount } from "@worktable/ui/components/deferred-mount"
 import { DocIconButton } from "@/components/document/doc-icon-button"
@@ -46,6 +53,7 @@ export function ImageViewControl({
   openOnClick,
   linksToFile,
   showButton = true,
+  footer,
 }: {
   /** The positioned element the images are in. */
   frameRef: RefObject<HTMLElement | null>
@@ -55,6 +63,8 @@ export function ImageViewControl({
   showButton?: boolean
   /** Offer Open for a Space's file; off on the file's own page. */
   linksToFile?: boolean
+  /** Stays under the open image. */
+  footer?: (close: () => void) => ReactNode
 }) {
   const [target, setTarget] = useState<Target | null>(null)
   const [viewer, setViewer] = useState<{
@@ -172,6 +182,7 @@ export function ImageViewControl({
               setViewer((current) => current && { ...current, index })
             }
             linksToFile={linksToFile ?? true}
+            footer={footer?.(() => setOpen(false))}
           />
         )}
       </DeferredMount>

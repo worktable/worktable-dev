@@ -8,10 +8,28 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { Platform, View, type ViewProps } from "react-native"
+import { Keyboard, Platform, View, type ViewProps } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
 import { requireNativeView } from "expo"
 import { layout } from "./layout"
+
+/** Whether the keyboard is up, which needs the room. */
+export function useTyping() {
+  const [typing, set] = useState(false)
+  useEffect(() => {
+    const [up, down] =
+      Platform.OS === "ios"
+        ? (["keyboardWillShow", "keyboardWillHide"] as const)
+        : (["keyboardDidShow", "keyboardDidHide"] as const)
+    const shown = Keyboard.addListener(up, () => set(true))
+    const hidden = Keyboard.addListener(down, () => set(false))
+    return () => {
+      shown.remove()
+      hidden.remove()
+    }
+  }, [])
+  return typing
+}
 
 type Moved = { list: number; bar: number }
 const NativeRoom =

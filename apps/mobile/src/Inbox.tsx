@@ -9,7 +9,11 @@ import CornerUpLeft from "lucide-react-native/icons/corner-up-left"
 import FileText from "lucide-react-native/icons/file-text"
 import InboxIcon from "lucide-react-native/icons/inbox"
 import ListChecks from "lucide-react-native/icons/list-checks"
+import MessageSquareText from "lucide-react-native/icons/message-square-text"
+import Paperclip from "lucide-react-native/icons/paperclip"
 import { answerText } from "../../../packages/types/src/thread-questions"
+import { questionExtras, skillChanges } from "../../web/src/lib/inbox-words"
+import { decidedText } from "../../web/src/lib/skill-review"
 import { useLetGo } from "./Item"
 import { pending as inWords, type Waiting } from "./model"
 import { Presence } from "./motion"
@@ -40,7 +44,11 @@ const folded = seen + 200
 export function ItemFace({ row }: { row: Waiting }) {
   const c = useColors()
   if (row.actor) return <Avatar name={row.actor} id={row.actorId} />
-  const Icon = row.failed ? CircleAlert : InboxIcon
+  const Icon = row.failed
+    ? CircleAlert
+    : row.kind === "comment"
+      ? MessageSquareText
+      : InboxIcon
   return (
     <View
       style={[
@@ -108,11 +116,14 @@ function RequestRow({
   const letGo = useLetGo()
   const [leaving, leave] = useState(false)
   const set = row.question
-  const several = !!set && set.questions.length > 1
-  const about = several
-    ? `${set.questions.length} questions`
-    : set?.questions[0]!.link?.title
-  const About = several ? ListChecks : FileText
+  const extras = set && questionExtras(set)
+  const about = row.tally ?? extras?.text
+  const About =
+    row.tally || extras?.kind === "questions"
+      ? ListChecks
+      : extras?.kind === "files"
+        ? Paperclip
+        : FileText
   const large = useLarge()
   const fit = useFit()
   // A question is answered or dismissed where it can be read whole.
@@ -120,7 +131,7 @@ function RequestRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={"Done, " + row.asks}
-      hitSlop={8}
+      hitSlop={12}
       onPress={() => {
         if (leaving) return
         leave(true)
@@ -304,6 +315,17 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
   )
 }
 
+/** What an agent proposed, and what became of it. */
+function decided({ item, asks }: Waiting) {
+  if (item?.kind !== "skillProposal") return
+  const changes = skillChanges(item)
+  const approved = changes.filter((change) => change.approved).length
+  return {
+    title: asks,
+    answer: decidedText(approved, changes.length - approved),
+  }
+}
+
 /** What was asked, and what this person said. */
 function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
   const c = useColors()
@@ -312,7 +334,7 @@ function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
   const lines = set?.questions.map((question, index) => ({
     title: question.question,
     answer: answerText(question, set.answers?.[index]),
-  })) ?? [{ title: row.place, answer: "" }]
+  })) ?? [decided(row) ?? { title: row.place, answer: "" }]
   return (
     <PressRow
       onPress={() => open(nav, fromRow(row))}
@@ -328,7 +350,7 @@ function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
     >
       <ItemFace row={row} />
       <View style={s.fill}>
-        <From row={row} place={set && row.place} />
+        <From row={row} place={set || row.item ? row.place : undefined} />
         {lines.map(({ title, answer }, index) => (
           <View key={index} style={{ marginTop: index ? 6 : 1 }}>
             <Text

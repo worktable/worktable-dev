@@ -7,7 +7,7 @@ import {
   type AccessLevel,
   type AgentAccess,
 } from "@worktable/types"
-import { accessLabel, LEVELS } from "./access-levels"
+import { accessLabel, LEVELS } from "@/lib/access-levels"
 import { Button } from "@worktable/ui/components/button"
 import {
   DropdownMenu,

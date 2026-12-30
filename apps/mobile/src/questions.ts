@@ -8,7 +8,7 @@ import {
   type ThreadQuestionSet,
 } from "../../../packages/types/src/thread-questions"
 import { savedOrigin } from "./device"
-import { HOLD, useHeld } from "./held"
+import { answered, HOLD, useHeld } from "./held"
 import { empty } from "./message"
 import { notice } from "./Notice"
 import { base } from "./routes"
@@ -112,6 +112,7 @@ export function useAnswer() {
     for (const job of outbox.snapshot())
       if (job.closes === message && job.state === "failed")
         outbox.remove(job.key)
+    answered()
     const key = randomUUID()
     const at = Date.now()
     outbox.add({

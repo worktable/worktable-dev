@@ -484,6 +484,13 @@ it("shows each visitor only their own comments, on links and policies saved by e
   expect(
     (await inbox()).some((item) => item.kind === "visitorCommentsPaused")
   ).toBe(true)
+  // Keeping them off is an answer too.
+  expect((await change({ comments: { acceptComments: false } })).status).toBe(
+    200
+  )
+  expect(
+    (await inbox()).some((item) => item.kind === "visitorCommentsPaused")
+  ).toBe(false)
   expect(
     (
       await server.request(`/api/shares/links/${made.link.id}`, {

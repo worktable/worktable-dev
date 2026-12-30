@@ -8,9 +8,7 @@ import { useOverlayRoot } from "@worktable/ui/lib/overlays"
 function Drawer({
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return (
-    <DrawerPrimitive.Root data-slot="drawer" {...useOverlayRoot(props)} />
-  )
+  return <DrawerPrimitive.Root data-slot="drawer" {...useOverlayRoot(props)} />
 }
 
 function DrawerTrigger({
@@ -39,7 +37,7 @@ function DrawerHandle({
     <DrawerPrimitive.Handle
       data-slot="drawer-handle"
       className={cn(
-        "mx-auto mt-4 hidden h-1.5 w-[92px] shrink-0 rounded-full bg-muted transition-colors group-data-[vaul-drawer-direction=bottom]/drawer-content:block group-data-[vaul-drawer-direction=bottom]/drawer-content:active:bg-muted-foreground/45",
+        "mx-auto mt-4 hidden h-1.5 w-[92px] shrink-0 rounded-full bg-muted-foreground/50! transition-colors group-data-[vaul-drawer-direction=bottom]/drawer-content:block",
         className
       )}
       {...props}

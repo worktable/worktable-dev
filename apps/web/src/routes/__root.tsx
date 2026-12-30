@@ -38,11 +38,7 @@ import {
 } from "@tanstack/react-router"
 import type { QueryClient } from "@tanstack/react-query"
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query"
-import {
-  PanelLeft,
-  PanelRight,
-  Search,
-} from "lucide-react"
+import { PanelLeft, PanelRight, Search } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
 import { THEME_SHELL_COLORS } from "@worktable/ui/theme"
 import {
@@ -59,6 +55,7 @@ const SettingsDialog = lazy(() =>
   }))
 )
 import type { SettingsSectionId } from "@/components/settings/sections"
+import { FromInbox } from "@/components/inbox/from-inbox"
 import { onOpenSettings } from "@/lib/settings-open"
 import { isSearchShortcut, openSearch } from "@/lib/search-open"
 import { onOpenWelcome } from "@/lib/help/welcome-open"
@@ -216,15 +213,9 @@ function RootShell({ children }: { children: ReactNode }) {
           id={PRODUCT_FONT_STYLE_ID}
           dangerouslySetInnerHTML={shellHtml.font}
         />
-        <script
-          dangerouslySetInnerHTML={shellHtml.openingLayout}
-        />
-        <script
-          dangerouslySetInnerHTML={shellHtml.openingPreload}
-        />
-        <style
-          dangerouslySetInnerHTML={shellHtml.styles}
-        />
+        <script dangerouslySetInnerHTML={shellHtml.openingLayout} />
+        <script dangerouslySetInnerHTML={shellHtml.openingPreload} />
+        <style dangerouslySetInnerHTML={shellHtml.styles} />
       </head>
       <body>
         <DocumentOpening />
@@ -681,146 +672,147 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
     <PageMetaProvider>
       <SidebarContext.Provider value={sidebarCtx}>
         <WelcomeHost>
-        <WorkspaceOperationObserver />
-        <BrowserAnalyticsChoice />
-        <ScreenViews settingsOpen={settingsOpen} />
-        <div
-          data-worktable-app-shell
-          data-perf="app-shell"
-          data-worktable-sidebar-open={sidebarOpen ? "true" : "false"}
-          className="relative flex h-dvh overflow-hidden bg-background text-foreground antialiased"
-          style={
-            {
-              "--app-sidebar-width": `${effectiveSidebarWidth}px`,
-            } as CSSProperties
-          }
-        >
-          <RouteLoadingBar />
+          <WorkspaceOperationObserver />
+          <BrowserAnalyticsChoice />
+          <ScreenViews settingsOpen={settingsOpen} />
+          <div
+            data-worktable-app-shell
+            data-perf="app-shell"
+            data-worktable-sidebar-open={sidebarOpen ? "true" : "false"}
+            className="relative flex h-dvh overflow-hidden bg-background text-foreground antialiased"
+            style={
+              {
+                "--app-sidebar-width": `${effectiveSidebarWidth}px`,
+              } as CSSProperties
+            }
+          >
+            <RouteLoadingBar />
 
-          {/* Desktop sidebar — glass pane level 1 */}
-          {!isMobile && (
-            <aside
-              className={`desktop-sidebar-surface relative shrink-0 overflow-hidden border-r border-sidebar-border print:hidden ${
-                sidebarResize.isResizing
-                  ? ""
-                  : "transition-[width] duration-300 ease-in-out"
-              }`}
-              style={{ width: sidebarOpen ? sidebarResize.size : 0 }}
-            >
-              <div
-                className="glass h-full"
-                style={{ width: sidebarResize.size }}
+            {/* Desktop sidebar — glass pane level 1 */}
+            {!isMobile && (
+              <aside
+                className={`desktop-sidebar-surface relative shrink-0 overflow-hidden border-r border-sidebar-border print:hidden ${
+                  sidebarResize.isResizing
+                    ? ""
+                    : "transition-[width] duration-300 ease-in-out"
+                }`}
+                style={{ width: sidebarOpen ? sidebarResize.size : 0 }}
               >
-                <AppSidebarWhenQuiet />
-              </div>
-            </aside>
-          )}
+                <div
+                  className="glass h-full"
+                  style={{ width: sidebarResize.size }}
+                >
+                  <AppSidebarWhenQuiet />
+                </div>
+              </aside>
+            )}
 
-          {/* Sidebar resize handle — a sibling of the aside (which clips its
+            {/* Sidebar resize handle — a sibling of the aside (which clips its
             overflow for the collapse animation) so the grab strip can
             straddle the border instead of sitting on top of the sidebar's
             overlay scrollbar. */}
-          {!isMobile && sidebarOpen && (
-            <ResizeHandle
-              {...sidebarResize.handleProps}
-              aria-label="Resize sidebar"
-              className="z-40 -translate-x-1/2"
-              style={{ left: sidebarResize.size }}
-            />
-          )}
+            {!isMobile && sidebarOpen && (
+              <ResizeHandle
+                {...sidebarResize.handleProps}
+                aria-label="Resize sidebar"
+                className="z-40 -translate-x-1/2"
+                style={{ left: sidebarResize.size }}
+              />
+            )}
 
-          {/* Mobile sidebar */}
-          {isMobile && (
-            <MobileSidebarOverlay
-              open={sidebarOpen}
-              onClose={() => setSidebarOpen(false)}
-            />
-          )}
+            {/* Mobile sidebar */}
+            {isMobile && (
+              <MobileSidebarOverlay
+                open={sidebarOpen}
+                onClose={() => setSidebarOpen(false)}
+              />
+            )}
 
-          {/* Main column */}
-          <div className="flex min-w-0 flex-1 flex-col">
-            {/* Header */}
-            <TraceProfiler id="header">
-              <header
-                data-tauri-drag-region="deep"
-                data-worktable-app-header
-                className="glass sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b border-border/60 px-3 transition-[padding-left] duration-300 ease-in-out select-none sm:pr-4 print:hidden"
-                style={{
-                  background: "oklch(from var(--background) l c h / 0.75)",
-                  paddingTop: "env(safe-area-inset-top, 0px)",
-                  minHeight: "calc(3rem + env(safe-area-inset-top, 0px))",
-                }}
-              >
-                {/* Desktop sidebar toggle, and search while the sidebar is
+            {/* Main column */}
+            <div className="flex min-w-0 flex-1 flex-col">
+              {/* Header */}
+              <TraceProfiler id="header">
+                <header
+                  data-tauri-drag-region="deep"
+                  data-worktable-app-header
+                  className="glass sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b border-border/60 px-3 transition-[padding-left] duration-300 ease-in-out select-none sm:pr-4 print:hidden"
+                  style={{
+                    background: "oklch(from var(--background) l c h / 0.75)",
+                    paddingTop: "env(safe-area-inset-top, 0px)",
+                    minHeight: "calc(3rem + env(safe-area-inset-top, 0px))",
+                  }}
+                >
+                  {/* Desktop sidebar toggle, and search while the sidebar is
                     closed. Grouped closer than the header's gap, so the space
                     between the two icons matches the space before the text. */}
-                {!isMobile && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={toggle}
-                      aria-label="Toggle sidebar"
-                      className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                  {!isMobile && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={toggle}
+                        aria-label="Toggle sidebar"
+                        className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                      >
+                        <PanelLeft className="size-4" />
+                      </Button>
+                      <SearchButton />
+                    </div>
+                  )}
+
+                  {/* Logo icon (mobile only) */}
+                  {isMobile && (
+                    <Link
+                      to="/"
+                      aria-label="Worktable home"
+                      className="flex items-center"
                     >
-                      <PanelLeft className="size-4" />
-                    </Button>
-                    <SearchButton />
+                      <WorktableAppIcon className="size-7" />
+                    </Link>
+                  )}
+
+                  {/* Breadcrumb */}
+                  <div className="min-w-0 flex-1">
+                    {isMobile ? <PageMenu /> : <Breadcrumb />}
                   </div>
-                )}
+                  <PageTitle />
 
-                {/* Logo icon (mobile only) */}
-                {isMobile && (
-                  <Link
-                    to="/"
-                    aria-label="Worktable home"
-                    className="flex items-center"
-                  >
-                    <WorktableAppIcon className="size-7" />
-                  </Link>
-                )}
+                  <PageHeaderActions isMobile={isMobile} />
 
-                {/* Breadcrumb */}
-                <div className="min-w-0 flex-1">
-                  {isMobile ? <PageMenu /> : <Breadcrumb />}
-                </div>
-                <PageTitle />
+                  {isMobile && <SearchButton />}
+                  {/* Mobile hamburger on the right */}
+                  {isMobile && <MobileSidebarToggle onClick={toggle} />}
+                </header>
+              </TraceProfiler>
 
-                <PageHeaderActions isMobile={isMobile} />
-
-                {isMobile && <SearchButton />}
-                {/* Mobile hamburger on the right */}
-                {isMobile && <MobileSidebarToggle onClick={toggle} />}
-              </header>
-            </TraceProfiler>
-
-            <BillingRoot />
-            {/* Main content */}
-            <div className="flex min-h-0 flex-1">
-              <RecentColumn />
-              <main
-                ref={mainScrollRef}
-                data-scroll-restoration-id="main"
-                className="scroll-fade min-w-0 flex-1 overflow-y-auto"
-                style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
-              >
-                <TraceProfiler id="outlet">
-                  <Outlet />
-                </TraceProfiler>
-              </main>
+              <BillingRoot />
+              {/* Main content */}
+              <div className="flex min-h-0 flex-1">
+                <RecentColumn />
+                <main
+                  ref={mainScrollRef}
+                  data-scroll-restoration-id="main"
+                  className="scroll-fade min-w-0 flex-1 overflow-y-auto"
+                  style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+                >
+                  <TraceProfiler id="outlet">
+                    <Outlet />
+                  </TraceProfiler>
+                </main>
+              </div>
+              <FromInbox />
             </div>
           </div>
-        </div>
-        {settingsLoaded ? (
-          <Suspense fallback={null}>
-            <SettingsDialog
-              open={settingsOpen}
-              onOpenChange={setSettingsOpen}
-              initialSection={settingsSection}
-            />
-          </Suspense>
-        ) : null}
-        <Toaster theme={theme} />
+          {settingsLoaded ? (
+            <Suspense fallback={null}>
+              <SettingsDialog
+                open={settingsOpen}
+                onOpenChange={setSettingsOpen}
+                initialSection={settingsSection}
+              />
+            </Suspense>
+          ) : null}
+          <Toaster theme={theme} />
         </WelcomeHost>
         <MoveHost />
         {/* After the login guard above, so an unauthenticated page never polls. */}

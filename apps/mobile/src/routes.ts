@@ -15,7 +15,7 @@ export interface Workspace {
     activityId?: string
   }
   contentEpoch?: string
-  teamContext?: object
+  teamContext?: { memberId?: string }
   /** Current names, by participant and by Activity's actor. */
   presentations?: Record<
     string,

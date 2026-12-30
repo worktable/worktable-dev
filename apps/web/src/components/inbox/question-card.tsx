@@ -1,11 +1,22 @@
 import { Link } from "@tanstack/react-router"
 import { ChevronRight, ExternalLink, FileText } from "lucide-react"
-import { useEffect, useState } from "react"
-import type { ThreadQuestionLink } from "@worktable/types"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
+import {
+  filePolicy,
+  questionFiles,
+  type ThreadQuestionLink,
+} from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
+import { ItemPlace } from "@/components/inbox/item-place"
+import { justHeld } from "@/lib/held-send"
 import { noteHint } from "@/lib/question-words"
 import type { Questions } from "@/lib/questions"
+
+// Most questions have none, so the viewers come with the first that does.
+const QuestionFiles = lazy(() => import("@/components/inbox/question-files"))
+
+const isPicture = (name: string) => filePolicy(name, "page") === "image"
 
 /** How long a chosen answer shows as chosen before the card moves on. */
 const CHOSEN_MS = 130
@@ -28,10 +39,16 @@ export function QuestionCard({
   onChosen?: () => (() => void) | undefined
 }) {
   const { set, step, question, given } = questions
+  const { over } = useContext(ItemPlace)
   const choices = question.choices ?? []
   const [chosen, setChosen] = useState<number>()
+  const card = useRef<HTMLDivElement>(null)
+  const chosenAt = useRef(0)
   const choose = (choice: number) => {
-    if (chosen !== undefined || !choices[choice]) return
+    // The second press of a double click isn't for the next question.
+    if (!choices[choice] || justHeld() || Date.now() - chosenAt.current < 400)
+      return
+    chosenAt.current = Date.now()
     setChosen(choice)
     setTimeout(() => {
       setChosen(undefined)
@@ -53,7 +70,9 @@ export function QuestionCard({
         event.altKey ||
         !/^[1-4]$/.test(event.key) ||
         at?.closest("input, textarea, select, [contenteditable=true]") ||
-        document.querySelector("[role=dialog], [role=menu]")
+        [...document.querySelectorAll("[role=dialog], [role=menu]")].some(
+          (open) => !open.contains(card.current)
+        )
       )
         return
       choose(Number(event.key) - 1)
@@ -61,10 +80,12 @@ export function QuestionCard({
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   })
+  const { pictures, others } = questionFiles(question, isPicture)
+  const shows = pictures.length + others.length > 0
   // A review that only asks for a look has one thing to press.
   const only = choices.length === 1 ? choices[0]! : undefined
   return (
-    <div className="flex flex-1 flex-col">
+    <div ref={card} className="flex flex-1 flex-col">
       {set.questions.length > 1 && (
         <div
           className={cn(
@@ -80,7 +101,7 @@ export function QuestionCard({
               aria-label={`Question ${index + 1}`}
               aria-current={index === step ? "step" : undefined}
               onClick={() => questions.goTo(index)}
-              className="group/step flex h-6 flex-1 cursor-pointer items-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group/step flex h-6 flex-1 cursor-pointer items-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
             >
               <span
                 className={cn(
@@ -124,11 +145,20 @@ export function QuestionCard({
           {question.context}
         </p>
       )}
-      {question.link && (
+      {question.link && !samePage(question.link.href, over) && (
         <QuestionLink
           link={question.link}
           prominent={question.kind === "review"}
         />
+      )}
+      {shows && (
+        <Suspense>
+          <QuestionFiles
+            questions={questions}
+            choose={choose}
+            compact={compact}
+          />
+        </Suspense>
       )}
       {/* On a phone the choices sit at the bottom, by the thumb. */}
       {!compact && <div className="min-h-5 flex-1 md:flex-none" />}
@@ -144,51 +174,89 @@ export function QuestionCard({
         <div
           className={cn("flex flex-col", compact ? "mt-3 gap-1.5" : "gap-2")}
         >
-          {choices.map((choice, index) => {
-            const on =
-              chosen === undefined ? given?.choice === index : chosen === index
-            return (
-              <button
-                key={index}
-                type="button"
-                onClick={() => choose(index)}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-3 border text-left transition-[border-color,background-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.985]",
-                  compact
-                    ? "min-h-11 rounded-xl px-3 py-2"
-                    : "min-h-14 rounded-2xl px-3.5 py-3",
-                  on
-                    ? "border-primary bg-primary/10"
-                    : "border-card-border bg-card hover:border-input-hover hover:bg-surface-hover"
-                )}
-              >
-                <span
-                  aria-hidden
-                  className="hidden size-[1.375rem] shrink-0 items-center justify-center rounded-[7px] bg-surface-hover text-xs font-semibold text-muted-foreground [@media(hover:hover)]:flex"
-                >
-                  {index + 1}
-                </span>
-                <span className="min-w-0 flex-1 break-words">
-                  <span className="block text-[0.9375rem] leading-5 font-semibold text-foreground">
-                    {choice.label}
-                  </span>
-                  {choice.note && (
-                    <span className="mt-px block text-[0.8125rem] leading-[1.125rem] text-muted-foreground">
-                      {choice.note}
-                    </span>
-                  )}
-                </span>
-                {question.recommended === index && (
-                  <span className="shrink-0 rounded-full bg-surface-selected px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                    {questions.asker}’s pick
-                  </span>
-                )}
-              </button>
-            )
-          })}
+          {choices.map((choice, index) => (
+            <Choice
+              key={index}
+              number={index + 1}
+              label={choice.label}
+              note={choice.note}
+              compact={compact}
+              on={
+                chosen === undefined
+                  ? given?.choice === index
+                  : chosen === index
+              }
+              badge={
+                question.recommended === index
+                  ? `${questions.asker}’s pick`
+                  : undefined
+              }
+              onChoose={() => choose(index)}
+            />
+          ))}
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** One answer to tap. */
+export function Choice({
+  number,
+  label,
+  note,
+  badge,
+  on = false,
+  compact = false,
+  onChoose,
+}: {
+  /** The key that chooses it, shown where there is a keyboard. */
+  number?: number
+  label: string
+  note?: string
+  badge?: string
+  on?: boolean
+  compact?: boolean
+  onChoose: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onChoose}
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-3 border text-left transition-[border-color,background-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.985]",
+        compact
+          ? "min-h-11 rounded-xl px-3 py-2"
+          : "min-h-14 rounded-2xl px-3.5 py-3",
+        on
+          ? "border-primary bg-primary/10"
+          : "border-card-border bg-card hover:border-input-hover hover:bg-surface-hover"
+      )}
+    >
+      {number !== undefined && (
+        <span
+          aria-hidden
+          className="hidden size-[1.375rem] shrink-0 items-center justify-center rounded-[7px] bg-surface-hover text-xs font-semibold text-muted-foreground [@media(hover:hover)]:flex"
+        >
+          {number}
+        </span>
+      )}
+      <span className="min-w-0 flex-1 break-words">
+        <span className="block text-[0.9375rem] leading-5 font-semibold text-foreground">
+          {label}
+        </span>
+        {note && (
+          <span className="mt-px block text-[0.8125rem] leading-[1.125rem] text-muted-foreground">
+            {note}
+          </span>
+        )}
+      </span>
+      {badge && (
+        <span className="shrink-0 rounded-full bg-surface-selected px-2 py-0.5 text-xs font-medium text-muted-foreground">
+          {badge}
+        </span>
+      )}
+    </button>
   )
 }
 
@@ -196,9 +264,16 @@ export function QuestionCard({
 export function NoteHint({ questions }: { questions: Questions }) {
   const hint = noteHint(questions.question)
   return hint ? (
-    <p className="px-4 pt-2 text-[0.8125rem] text-muted-foreground">{hint}</p>
+    <p className="px-4 text-[0.8125rem] text-muted-foreground max-md:order-first max-md:pb-2 md:pt-2">
+      {hint}
+    </p>
   ) : null
 }
+
+const samePage = (href: string, path?: string) =>
+  path !== undefined &&
+  href.startsWith("/") &&
+  decodeURI(href) === decodeURI(path)
 
 const DOCUMENT = /^\/spaces\/([^/]+)\/documents\/(.+)$/
 
@@ -214,7 +289,7 @@ function QuestionLink({
   const Icon = space ? FileText : ExternalLink
   const className = prominent
     ? "mt-4 flex items-center gap-3 rounded-2xl card-surface card-surface-interactive p-3.5 text-[0.9375rem] font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    : "mt-2 inline-flex max-w-full items-center gap-1.5 self-start py-1 text-[0.8125rem] font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+    : "mt-1 inline-flex min-h-8 max-w-full items-center gap-1.5 self-start pointer-coarse:min-h-11 text-[0.8125rem] font-medium text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
   const children = (
     <>
       <Icon

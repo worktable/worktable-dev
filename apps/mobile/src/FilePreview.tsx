@@ -3,11 +3,18 @@ import {
   delimiterForFilename,
 } from "../../../packages/types/src/delimited-text"
 import { MessageTable } from "./MessageTable"
-import { useEffect, useState, type ReactNode } from "react"
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react"
 import {
   ActivityIndicator,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   PixelRatio,
   Platform,
   Pressable,
@@ -33,19 +40,29 @@ import {
   FullScreen,
   isPhoto,
   Photo,
-  PhotoView,
+  PhotoBar,
+  PhotoZoom,
   Top,
   layout as s,
   useColors,
   useTap,
 } from "./ui"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { useTyping } from "./KeyboardRoom"
 import { notice } from "./Notice"
+import { Swipe, takesTouch } from "./Swipe"
 import { Failure } from "./states"
 import { SpaceChoices } from "./SpaceChoices"
 import { lengthOf, wordOf } from "./letters"
 import { refreshWork, useSession, useSpaces } from "./session"
 import { device, request } from "./device"
 import { font } from "./theme"
+
+const Opening = () => (
+  <View {...takesTouch} style={s.fill}>
+    <ActivityIndicator style={s.fill} />
+  </View>
+)
 
 const maxPreview = 128 * 1024
 function TextFile({ name, uri }: { name: string; uri: string }) {
@@ -68,9 +85,13 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
       set(null)
     }
   }, [uri])
-  if (text === undefined) return <ActivityIndicator />
+  if (text === undefined) return <Opening />
   if (text === null)
-    return <Empty title="Couldn’t read this file" icon={FileText} />
+    return (
+      <View {...takesTouch} style={s.fill}>
+        <Empty title="Couldn’t read this file" icon={FileText} />
+      </View>
+    )
   if (/\.(csv|tsv)$/i.test(name) && text) {
     const { header, rows, rowCount } = parseDelimitedText(
       text,
@@ -87,41 +108,42 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
       word: Math.max(1, ...visible.map((r) => wordOf(r[i] ?? ""))),
     }))
     return (
-      <ScrollView
-        style={s.fill}
-        contentContainerStyle={{ padding: 16, gap: 14 }}
-      >
-        <MessageTable
-          widths={widths}
-          rows={visible.map((row, index) =>
-            widths.map((_, i) => (
-              <Text
-                selectable
-                key={i}
-                style={[
-                  s.detail,
-                  !index && { fontFamily: font.strong },
-                  { color: c.reading },
-                ]}
-              >
-                {row[i]}
-              </Text>
-            ))
+      <ScrollView style={s.fill} contentContainerStyle={{ flexGrow: 1 }}>
+        <View {...takesTouch} style={{ flexGrow: 1, padding: 16, gap: 14 }}>
+          <MessageTable
+            widths={widths}
+            rows={visible.map((row, index) =>
+              widths.map((_, i) => (
+                <Text
+                  selectable
+                  key={i}
+                  style={[
+                    s.detail,
+                    !index && { fontFamily: font.strong },
+                    { color: c.reading },
+                  ]}
+                >
+                  {row[i]}
+                </Text>
+              ))
+            )}
+          />
+          {(columns < count || visible.length <= rowCount) && (
+            <Text style={[s.detail, { color: c.muted }]}>
+              Showing the first {visible.length - 1} rows and {columns} columns
+            </Text>
           )}
-        />
-        {(columns < count || visible.length <= rowCount) && (
-          <Text style={[s.detail, { color: c.muted }]}>
-            Showing the first {visible.length - 1} rows and {columns} columns
-          </Text>
-        )}
+        </View>
       </ScrollView>
     )
   }
   return (
-    <ScrollView style={s.fill} contentContainerStyle={{ padding: 18 }}>
-      <Text selectable style={[s.body, { color: c.reading }]}>
-        {text || "Empty file"}
-      </Text>
+    <ScrollView style={s.fill} contentContainerStyle={{ flexGrow: 1 }}>
+      <View {...takesTouch} style={{ flexGrow: 1, padding: 18 }}>
+        <Text selectable style={[s.body, { color: c.reading }]}>
+          {text || "Empty file"}
+        </Text>
+      </View>
     </ScrollView>
   )
 }
@@ -158,7 +180,6 @@ function PdfPage({
     <Pressable
       accessibilityRole="imagebutton"
       accessibilityLabel={`Page ${index + 1}`}
-      disabled={!page}
       {...tap}
       style={{
         width,
@@ -189,7 +210,7 @@ function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
       current = false
     }
   }, [uri])
-  if (pages === undefined) return <ActivityIndicator style={s.fill} />
+  if (pages === undefined) return <Opening />
   if (pages === null) return fallback
   return (
     <>
@@ -197,10 +218,16 @@ function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
         data={pages}
         keyExtractor={(_, index) => String(index)}
         contentContainerStyle={{
+          flexGrow: 1,
           padding: 12,
-          paddingBottom: 40,
           gap: 12,
           alignItems: "center",
+        }}
+        ListFooterComponent={<View {...takesTouch} style={s.fill} />}
+        ListFooterComponentStyle={{
+          flexGrow: 1,
+          minHeight: 16,
+          alignSelf: "stretch",
         }}
         initialNumToRender={2}
         windowSize={5}
@@ -272,40 +299,91 @@ async function keepCopy(uri: string, name: string) {
 // An iPhone's own share sheet has this in it, and so do older Androids'.
 const downloads = Platform.OS === "android" && Number(Platform.Version) >= 29
 
-export function FilePreview({
-  name,
-  uri,
-  path,
-  loading,
-  retry,
-  close,
-}: {
+/** Under an open file, by the thumb: the answer to what it was sent with. */
+export const ViewerFoot = createContext<
+  ((key: string, close: () => void) => ReactNode) | undefined
+>(undefined)
+export function ViewerBar({ children }: { children: ReactNode }) {
+  const c = useColors()
+  const { bottom } = useSafeAreaInsets()
+  return (
+    <View
+      style={{
+        gap: 8,
+        paddingHorizontal: 12,
+        paddingTop: 10,
+        // Down to the edge of the phone, as the file above it is.
+        marginBottom: -bottom,
+        paddingBottom: bottom + 9,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderColor: c.line,
+        backgroundColor: c.paper,
+      }}
+    >
+      {children}
+    </View>
+  )
+}
+
+type Preview = {
   name: string
   uri?: string
   /** Where the server has it, for saving it to a Space. */
   path?: string
   loading?: boolean
   retry?: () => void
+}
+export type Previewed = Preview & { key: string }
+
+/** One file, whole. */
+export function FilePreview({
+  close,
+  ...file
+}: Preview & { close: () => void }) {
+  return (
+    <FilePreviews
+      files={[{ ...file, key: file.name }]}
+      at={0}
+      go={() => {}}
+      close={close}
+    />
+  )
+}
+
+/** Files that belong together: a swipe goes from one to the next. */
+export function FilePreviews({
+  files,
+  at,
+  go,
+  close,
+}: {
+  files: Previewed[]
+  at: number
+  go: (at: number) => void
   close: () => void
 }) {
+  const { name, uri, path, retry, key } = files[at]!
+  const several = files.length > 1
+  const foot = useContext(ViewerFoot)?.(key, close)
   const [choose, setChoose] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [zoomed, zoom] = useState(false)
+  const typing = useTyping()
   const c = useColors()
-  async function share(from: GestureResponderEvent) {
+  async function share(from: GestureResponderEvent, uri: string) {
     const { pageX: x, pageY: y } = from.nativeEvent
     setSharing(true)
     try {
       // An iPad points at what was pressed.
-      if (uri) await shareAsync(uri, { anchor: { x, y, width: 1, height: 1 } })
+      await shareAsync(uri, { anchor: { x, y, width: 1, height: 1 } })
     } catch {
       Alert.alert("Couldn’t share this file")
     } finally {
       setSharing(false)
     }
   }
-  async function open(from: GestureResponderEvent) {
-    if (!uri) return
-    if (Platform.OS !== "android") return share(from)
+  async function open(from: GestureResponderEvent, uri: string) {
+    if (Platform.OS !== "android") return share(from, uri)
     try {
       await device.openFile(uri)
     } catch {
@@ -338,35 +416,60 @@ export function FilePreview({
           icon={Share}
           tone={tone}
           label="Share"
-          onPress={(event) => void share(event)}
+          onPress={(event) => void share(event, uri)}
         />
       )}
     </View>
   )
-  const other = (
-    <View style={s.center}>
-      <FileText size={28} strokeWidth={1.6} color={c.muted} />
-      <Text style={[s.title, { color: c.ink }]}>{name}</Text>
-      {uri && (
-        <Action primary label="Open" onPress={(event) => void open(event)} />
-      )}
-    </View>
-  )
-  const page = () =>
-    loading ? (
-      <ActivityIndicator style={s.fill} />
-    ) : retry ? (
-      <Failure title="Couldn’t open this file" retry={retry} />
-    ) : uri &&
-      /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
-        name
-      ) ? (
-      <TextFile name={name} uri={uri} />
-    ) : uri && /\.pdf$/i.test(name) ? (
-      <PdfFile uri={uri} fallback={other} />
-    ) : (
-      other
+  const page = ({ name, uri, loading, retry }: Preview) => {
+    if (isPhoto(name) && !retry)
+      return (
+        <View style={[s.fill, { backgroundColor: "#000" }]}>
+          <PhotoZoom uri={uri} close={close} zoomed={zoom} />
+        </View>
+      )
+    const other = (
+      <View {...takesTouch} style={[s.fill, s.center]}>
+        <FileText size={28} strokeWidth={1.6} color={c.muted} />
+        <Text style={[s.title, { color: c.ink, textAlign: "center" }]}>
+          {name}
+        </Text>
+        {uri && (
+          <Action
+            // What answers the question is the one thing to press.
+            primary={!foot}
+            outline={!!foot}
+            label="Open"
+            onPress={(event) => void open(event, uri)}
+          />
+        )}
+      </View>
     )
+    return (
+      // On an iPad, the tap that puts Share away also lands here.
+      <View
+        style={[s.fill, { backgroundColor: c.paper }]}
+        pointerEvents={sharing ? "none" : "auto"}
+      >
+        {loading ? (
+          <Opening />
+        ) : retry ? (
+          <View {...takesTouch} style={s.fill}>
+            <Failure title="Couldn’t open this file" retry={retry} />
+          </View>
+        ) : uri &&
+          /\.(txt|csv|tsv|md|json|log|xml|yaml|yml|toml|js|ts|py|css|html)$/i.test(
+            name
+          ) ? (
+          <TextFile name={name} uri={uri} />
+        ) : uri && /\.pdf$/i.test(name) ? (
+          <PdfFile uri={uri} fallback={other} />
+        ) : (
+          other
+        )}
+      </View>
+    )
+  }
   const back = () => setChoose(false)
   const saving = choose && path
   const photo = isPhoto(name) && !retry && !saving
@@ -378,16 +481,38 @@ export function FilePreview({
           <Top title="Save to Space" sub={name} back={back} />
           <SaveToSpace path={path} done={back} />
         </>
-      ) : photo ? (
-        <PhotoView uri={uri} close={close} actions={actions("#fff")} />
       ) : (
-        <>
-          <Top title={name} back={close} right={actions()} />
-          {/* On an iPad, the tap that puts Share away also lands here. */}
-          <View style={s.fill} pointerEvents={sharing ? "none" : "auto"}>
-            {page()}
-          </View>
-        </>
+        <KeyboardAvoidingView behavior="padding" style={s.fill}>
+          {photo || several || foot ? (
+            // The same for each of several, so nothing jumps on the way.
+            <PhotoBar
+              title={several || !photo ? name : undefined}
+              sub={several ? `${at + 1} of ${files.length}` : undefined}
+              tone={photo ? "#fff" : c.ink}
+              actions={actions(photo ? "#fff" : undefined)}
+              close={close}
+            />
+          ) : (
+            <Top title={name} back={close} right={actions()} />
+          )}
+          {several ? (
+            <Swipe
+              at={key}
+              previous={files[at - 1]?.key}
+              next={files[at + 1]?.key}
+              go={(key) => go(files.findIndex((file) => file.key === key))}
+              locked={zoomed || typing}
+              gap={16}
+              page={(key) => {
+                const file = files.find((file) => file.key === key)
+                return file && page(file)
+              }}
+            />
+          ) : (
+            page(files[at]!)
+          )}
+          {foot}
+        </KeyboardAvoidingView>
       )}
     </FullScreen>
   )

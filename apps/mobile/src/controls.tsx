@@ -29,6 +29,7 @@ import SearchIcon from "lucide-react-native/icons/search"
 import X from "lucide-react-native/icons/x"
 import { layout, radius, useFit, useGrown } from "./layout"
 import { useStill } from "./motion"
+import { ownSwipe } from "./Swipe"
 import { useColors } from "./theme"
 
 type Press = Omit<ComponentProps<typeof Pressable>, "style" | "children"> & {
@@ -48,7 +49,12 @@ const Area =
  */
 export const Sideways = (props: ComponentProps<typeof ScrollView>) => (
   <Area>
-    <ScrollView horizontal {...props} style={{ flexGrow: 0, flexShrink: 0 }} />
+    <ScrollView
+      horizontal
+      {...(props.scrollEnabled !== false && ownSwipe)}
+      {...props}
+      style={{ flexGrow: 0, flexShrink: 0 }}
+    />
   </Area>
 )
 

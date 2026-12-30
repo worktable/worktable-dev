@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { cn } from "@worktable/ui/lib/utils"
-import type { TextLine, TextPart } from "@/lib/library-view"
+import type { TextLine, TextPart } from "@/lib/skill-text"
 
 const LINE: Record<TextLine["kind"], string> = {
   same: "text-reading-foreground",

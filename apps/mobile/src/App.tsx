@@ -49,6 +49,7 @@ import {
   refreshWork,
 } from "./session"
 import { Capture } from "./Capture"
+import { InboxBar } from "./InboxBar"
 import { WarmWeb, WorktableView } from "./WorktableView"
 import { Activity } from "./Activity"
 import { Archived } from "./Archived"
@@ -73,7 +74,7 @@ function NewThreadDrafts() {
   return null
 }
 const disconnected = { origin: "", workspace: { id: "", name: "Worktable" } }
-function Web({ route }: Screen<"Web">) {
+function Web({ route, navigation }: Screen<"Web">) {
   const { origin } = useSession()
   const cache = useQueryClient()
   useEffect(() => {
@@ -96,6 +97,15 @@ function Web({ route }: Screen<"Web">) {
       origin={origin}
       path={route.params.path}
       title={route.params.title}
+      foot={
+        route.params.inbox && (
+          <InboxBar
+            id={route.params.inbox}
+            path={route.params.path}
+            nav={navigation}
+          />
+        )
+      }
     />
   )
 }
@@ -445,7 +455,12 @@ function Phone() {
               ...(route.params.job && { animation: "none" }),
             })}
           />
-          <Stack.Screen name="Item" component={ItemScreen} />
+          <Stack.Screen
+            name="Item"
+            component={ItemScreen}
+            // A swipe goes to the one before. Going back starts at the edge.
+            options={{ fullScreenGestureEnabled: false }}
+          />
           <Stack.Screen name="Notes" component={NotesScreen} />
           <Stack.Screen name="Activity" component={Activity} />
           <Stack.Screen name="Space" component={Space} />

@@ -7,10 +7,12 @@ import {
   addToLibrary,
   agentsOutsideLibrary,
   approveLibraryProposal,
+  decideLibraryProposals,
   discardLibraryProposal,
   isPerson,
   LibraryError,
-    librarySkillChange,
+  librarySkillChange,
+  proposedSkillTexts,
   listLibraryForPerson,
   removeFromLibrary,
   restoreLibrarySkill,
@@ -197,6 +199,31 @@ libraryRouter.post("/:id/discard", requireScope("documents:write"), async (c) =>
   const input = await body(c, ReviewSchema)
   if (input instanceof Response) return input
   return answer(c, () => discardLibraryProposal(c.get("identity"), c.req.param("id")!, input.revision))
+})
+
+// GET /api/library/proposals/:participantId: what one agent's proposals would
+// change, all in one read.
+libraryRouter.get("/proposals/:participantId", (c) =>
+  answer(c, () => proposedSkillTexts(c.get("identity"), c.req.param("participantId")!))
+)
+
+// POST /api/library/proposals: decide several proposals together. All of
+// them take effect or none does.
+const ReviewedSchema = z.strictObject({ id: z.string().min(1), revision: z.number().int().nonnegative() })
+const DecideSchema = z
+  .strictObject({
+    approve: z.array(ReviewedSchema).max(1000).default([]),
+    discard: z.array(ReviewedSchema).max(1000).default([]),
+  })
+  .refine(({ approve, discard }) => approve.length + discard.length > 0)
+
+libraryRouter.post("/proposals", requireScope("documents:write"), async (c) => {
+  const input = await body(c, DecideSchema)
+  if (input instanceof Response) return input
+  return answer(c, async () => {
+    await decideLibraryProposals(c.get("identity"), input)
+    return { ok: true }
+  })
 })
 
 // DELETE /api/library/:id: remove a skill from its library.

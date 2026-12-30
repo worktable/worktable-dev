@@ -60,7 +60,8 @@ function flush() {
       toast.error(
         error instanceof Error && error.message
           ? error.message
-          : "Couldn’t send. Try again."
+          : "Couldn’t send. Try again.",
+        { position: "top-center" }
       )
     }
   )
@@ -81,6 +82,10 @@ function sendOnLeaving() {
   })
 }
 
+let heldAt = 0
+/** The second press of a double click isn't for what came up under it. */
+export const justHeld = () => Date.now() - heldAt < 400
+
 /**
  * One tap answers, so it waits a moment for Undo before it is sent. Only the
  * latest waits: the next one sends it, and so does leaving the page.
@@ -88,6 +93,7 @@ function sendOnLeaving() {
 export function holdSend(held: HeldSend) {
   sendOnLeaving()
   flush()
+  heldAt = Date.now()
   change((next) => held.closes.forEach((key) => next.add(key)))
   waiting = { held, timer: setTimeout(flush, HOLD_MS) }
   toast(held.said, {

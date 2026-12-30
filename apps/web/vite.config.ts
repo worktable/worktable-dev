@@ -39,7 +39,8 @@ export const devServerProxy = {
           (statusCode !== 200 && statusCode !== 206) ||
           headers["content-encoding"] ||
           headers["transfer-encoding"] !== "chunked"
-        ) return
+        )
+          return
         delete headers["transfer-encoding"]
         headers["content-length"] = length
         response.once("aborted", () => downstream.destroy())
@@ -162,7 +163,10 @@ function controlsChunk(id: string) {
     id.endsWith("/apps/web/src/components/document/viewable-image.tsx") ||
     id.endsWith("/apps/web/src/lib/viewable-images.ts") ||
     id.endsWith("/apps/web/src/components/document/markdown-link-context.ts") ||
-    id.endsWith("/apps/web/src/lib/file-source-url.ts")
+    id.endsWith("/apps/web/src/lib/file-source-url.ts") ||
+    id.endsWith("/apps/web/src/lib/external-links.ts") ||
+    id.endsWith("/apps/web/src/lib/file-preview-text.ts") ||
+    id.endsWith("/packages/ui/src/components/spinner.tsx")
   )
     return "reading-controls"
 }

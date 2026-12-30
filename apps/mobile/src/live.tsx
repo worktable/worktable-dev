@@ -69,6 +69,14 @@ const activityMoved = (cache: QueryClient) =>
     predicate: ({ queryKey }) => String(queryKey[0]).startsWith("activity?"),
     refetchType: "none",
   })
+/** Whatever is on screen reads again; the rest does when it's opened. */
+const readAgain = (cache: QueryClient) =>
+  void cache.invalidateQueries({
+    // A file never changes, and reading it again would close it.
+    predicate: ({ queryKey }) =>
+      queryKey[1] !== "file" &&
+      !/^(?:notes$|search\?)/.test(String(queryKey[0])),
+  })
 function apply(cache: QueryClient, sending: Sending, change: Change) {
   const { type, threadId } = change
   if (type === "participants_update") {
@@ -87,8 +95,14 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
         refetchType: "none",
       })
   } else if (type === "navigation_changed") refresh(cache, "workspace")
-  else if (type === "visitor_comments_changed" || type === "pending_changed")
+  else if (type === "visitor_comments_changed" || type === "pending_changed") {
     refresh(cache, "pending")
+    if (type === "visitor_comments_changed")
+      void cache.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          String(queryKey[0]).includes("/visitor-comments?"),
+      })
+  }
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return
   if (!threadId) {
     // Something changed for every thread, the ones read before included.
@@ -174,6 +188,8 @@ function Stream({
 }) {
   const { origin, workspace } = useSession()
   const cache = useQueryClient()
+  // A team's server asks who the app was opened for.
+  const member = workspace.teamContext?.memberId ?? ""
   const [live, setLive] = useState(false)
   const [offline, setOffline] = useState(false)
   const calls = useRef({ expire, changed })
@@ -192,7 +208,7 @@ function Stream({
       clearTimeout(patience)
       id = ""
       setLive(false)
-      void device.listen("", "").catch(() => {})
+      void device.listen("", "", "").catch(() => {})
     }
     function failed() {
       if (!id || stopped) return
@@ -210,7 +226,7 @@ function Stream({
       patience = setTimeout(() => {
         if (id === expected) setOffline(true)
       }, 6000)
-      void device.listen(origin, id).catch(() => {
+      void device.listen(origin, id, member).catch(() => {
         if (id === expected) failed()
       })
     }
@@ -233,19 +249,16 @@ function Stream({
         attempts = 0
         setLive(true)
         setOffline(false)
-        // Whatever is on screen reads again; the rest does when it's opened.
-        if (missed)
-          void cache.invalidateQueries({
-            // A file never changes, and reading it again would close it.
-            predicate: ({ queryKey }) =>
-              queryKey[1] !== "file" &&
-              !/^(?:notes$|search\?)/.test(String(queryKey[0])),
-          })
+        if (missed) readAgain(cache)
         missed = false
         sending.outbox.wake()
-      } else if (
-        change?.type === "team_access" ||
-        (change?.type === "error" && change.error === "Credential revoked")
+      } else if (change?.type === "team_access")
+        // Someone or something joined, left or can do more or less. Whoever is
+        // no longer in the team finds out from the read being refused.
+        readAgain(cache)
+      else if (
+        change?.type === "error" &&
+        change.error === "Credential revoked"
       )
         calls.current.expire()
       else apply(cache, sending, change)
@@ -285,7 +298,7 @@ function Stream({
       network.remove()
       disconnect()
     }
-  }, [origin, cache, sending])
+  }, [origin, member, cache, sending])
   const check = useRead<Workspace>("workspace", !!origin)
   useEffect(() => {
     if (!check.data || check.data === workspace) return

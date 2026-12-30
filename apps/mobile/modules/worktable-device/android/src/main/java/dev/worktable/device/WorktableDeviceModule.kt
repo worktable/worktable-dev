@@ -3,6 +3,7 @@ package dev.worktable.device
 import android.app.UiModeManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -134,10 +135,11 @@ class WorktableDeviceModule : Module() {
       requests.download(requireNotNull(appContext.reactContext), origin, route, name, promise)
     }
 
-    AsyncFunction("listen") { origin: String, id: String ->
+    AsyncFunction("listen") { origin: String, id: String, member: String ->
       socket?.cancel()
       socket = if (origin.isEmpty()) null else events.newWebSocket(
-        worktableRequest(origin, "/ws?scope=threads").build(), object : WebSocketListener() {
+        worktableRequest(origin, "/ws?scope=threads" +
+          if (member.isEmpty()) "" else "&memberId=" + Uri.encode(member)).build(), object : WebSocketListener() {
           private fun emit(data: String) = sendEvent("change", mapOf("id" to id, "data" to data))
           override fun onMessage(webSocket: WebSocket, text: String) = emit(text)
           override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { emit("") }

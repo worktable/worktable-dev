@@ -16355,7 +16355,7 @@
   {
     "name": "worktable_skills_write",
     "title": "Propose a Worktable skill change",
-    "description": "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, the live version stays as it is. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it.",
+    "description": "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, the live version stays as it is. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it. To move a skill, propose adding it to the new library and removing it from the old one, under the same name. Everything you propose reaches the person as one request, so propose all of a job before you finish.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16393,6 +16393,12 @@
         "remove": {
           "description": "true proposes removing the named skill from its library.",
           "type": "boolean"
+        },
+        "reason": {
+          "description": "Why, in a sentence, for the person who decides. They may read it days later without this conversation. Give changes that belong together the same reason.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -16612,6 +16618,12 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 300
+                    },
+                    "file": {
+                      "description": "The picture or file this choice is, when they choose between them. Given as in files, and shown without being there too.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
                     }
                   },
                   "required": [
@@ -16625,9 +16637,19 @@
                 "type": "string"
               },
               "link": {
-                "description": "The Doc's urlToSendInChat, or the page, the question is about. Required for a review.",
+                "description": "The Doc's urlToSendInChat, or the page, the question is about. A review needs this or files.",
                 "type": "string",
                 "maxLength": 4096
+              },
+              "files": {
+                "description": "Pictures, video, PDFs or other files they need to see to answer, shown with the question. For each, the Markdown worktable_thread_file_upload returned, or the urlToSendInChat of a file already in Worktable.",
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
               }
             },
             "required": [

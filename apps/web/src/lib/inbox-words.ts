@@ -1,4 +1,10 @@
-import type { ActivityActor, PendingItem } from "@worktable/types"
+import type {
+  ActivityActor,
+  PendingItem,
+  PendingSkillChange,
+  ThreadQuestion,
+  ThreadQuestionSet,
+} from "@worktable/types"
 
 // What an Inbox item says, on every screen. The phone app says the same, from
 // here.
@@ -16,7 +22,55 @@ export interface ItemWords {
   opens: string
 }
 
-const PROPOSED = { add: "Add", update: "Update", remove: "Remove" } as const
+type SkillItem = Extract<PendingItem, { kind: "skillProposal" }>
+
+/** What an agent proposes; an older server lists each change by itself. */
+export function skillChanges(item: SkillItem): PendingSkillChange[] {
+  return item.changes ?? [item]
+}
+
+const KINDS = [
+  ["add", "new", "Add"],
+  ["update", "updated", "Update"],
+  ["move", "moved", "Move"],
+  ["remove", "removed", "Remove"],
+] as const
+
+/** What a mix of changes comes to, such as "1 new, 8 moved". */
+export function skillTally(item: PendingItem): string | undefined {
+  if (item.kind !== "skillProposal") return
+  const counts = KINDS.flatMap(([kind, word]) => {
+    const count = skillChanges(item).filter(
+      ({ change }) => change === kind
+    ).length
+    return count ? [`${count} ${word}`] : []
+  })
+  return counts.length > 1 ? counts.join(", ") : undefined
+}
+
+function skillQuestion(item: SkillItem): string {
+  const changes = skillChanges(item)
+  const { change, skillTitle, skillName, libraryLabel } = changes[0]!
+  if (changes.length > 1) {
+    const verb = changes.every((other) => other.change === change)
+      ? KINDS.find(([kind]) => kind === change)?.[2]
+      : undefined
+    return verb
+      ? `${verb} ${changes.length} skills?`
+      : `Approve ${changes.length} skill changes?`
+  }
+  const skill = skillTitle ?? skillName
+  switch (change) {
+    case "add":
+      return `Add ${skill} to ${libraryLabel}?`
+    case "move":
+      return `Move ${skill} to ${libraryLabel}?`
+    case "remove":
+      return `Remove ${skill} from ${libraryLabel}?`
+    case "update":
+      return `Update ${skill}?`
+  }
+}
 
 export function itemWords(
   item: PendingItem,
@@ -61,6 +115,7 @@ export function itemWords(
     case "visitorCommentsPaused":
       return {
         who: item.linkLabel || "Untitled link",
+        place: item.docTitle ?? item.docPath,
         title: "Comments paused",
         opens: "Open Comments",
       }
@@ -73,10 +128,13 @@ export function itemWords(
       }
     case "skillProposal":
       return {
+        ...(item.agentId
+          ? { actor: { kind: "agent", id: item.agentId, name: item.agentName } }
+          : {}),
         who: item.agentName,
-        place: item.libraryLabel,
-        title: `${PROPOSED[item.change]} ${item.skillTitle ?? item.skillName}?`,
-        opens: "Review Skill",
+        place: "Library",
+        title: skillQuestion(item),
+        opens: "Open Library",
       }
   }
 }
@@ -89,4 +147,31 @@ export function answeredHere(
     (item.kind === "threadRequest" && !item.guestReviews) ||
     item.kind === "commentRequest"
   )
+}
+
+/** What opens an item over the Doc it was read in, in one word. */
+export function itemVerb(item: { kind?: string; question?: object }): string {
+  if (item.question) return "Answer"
+  return !item.kind ||
+    ["threadRequest", "commentRequest", "visitorComments"].includes(item.kind)
+    ? "Reply"
+    : "Review"
+}
+
+/** What a row says there is besides the question. */
+export function questionExtras(
+  set: ThreadQuestionSet
+): { kind: "questions" | "doc" | "files"; text: string } | undefined {
+  const [{ link, files = [] }, ...rest] = set.questions as [
+    ThreadQuestion,
+    ...ThreadQuestion[],
+  ]
+  if (rest.length)
+    return { kind: "questions", text: `${set.questions.length} questions` }
+  if (link) return { kind: "doc", text: link.title }
+  if (files.length)
+    return {
+      kind: "files",
+      text: files.length === 1 ? files[0]!.title : `${files.length} files`,
+    }
 }

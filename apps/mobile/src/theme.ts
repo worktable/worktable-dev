@@ -75,6 +75,9 @@ function palette(mode: ThemeMode) {
     ),
     bronze: color(theme.accents.bronze[mode]),
     warning: color(theme.status.destructive[mode]),
+    /** Behind a line a change adds, and one it takes away. */
+    added: color(theme.status.success[mode]) + "1f",
+    removed: color(theme.status.destructive[mode]) + "1f",
     backdrop: color(theme.elevation[mode].navigationBackdrop),
     recognition: (id: string, chosen?: string) => {
       const r = theme.recognition[recognitionColor(chosen, id)][mode]

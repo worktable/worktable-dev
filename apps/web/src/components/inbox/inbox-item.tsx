@@ -5,6 +5,7 @@ import {
   Library as LibraryIcon,
   ListChecks,
   MessageSquareText,
+  Paperclip,
 } from "lucide-react"
 import type { ReactNode } from "react"
 import type { ActivityActor, PendingItem } from "@worktable/types"
@@ -13,7 +14,12 @@ import { cn } from "@worktable/ui/lib/utils"
 import { ThreadLink } from "@/components/home/activity-feed"
 import { ActorAvatar } from "@/components/home/home-latest"
 import { shortWhen } from "@/lib/activity-format"
-import { itemWords } from "@/lib/inbox-words"
+import {
+  itemWords,
+  questionExtras,
+  skillChanges,
+  skillTally,
+} from "@/lib/inbox-words"
 import { openSettings } from "@/lib/settings-open"
 
 export function ItemAvatar({
@@ -63,9 +69,14 @@ export function ItemSummary({
 }) {
   const words = itemWords(item, nameOf)
   const set = item.kind === "threadRequest" ? item.question : undefined
-  const several = set && set.questions.length > 1
-  const link = set?.questions[0]!.link
-  const Icon = several ? ListChecks : FileText
+  const extras = set && questionExtras(set)
+  const tally = skillTally(item)
+  const Icon =
+    tally || extras?.kind === "questions"
+      ? ListChecks
+      : extras?.kind === "files"
+        ? Paperclip
+        : FileText
   return (
     <>
       <ItemAvatar item={item} actor={words.actor} />
@@ -80,12 +91,10 @@ export function ItemSummary({
         <span className="mt-0.5 line-clamp-2 text-[0.9375rem] leading-[1.3125rem] font-medium break-words text-foreground">
           {words.title}
         </span>
-        {(several || link) && (
+        {(tally || extras) && (
           <span className="mt-0.5 flex items-center gap-1.5 text-[0.8125rem] leading-[1.125rem] text-muted-foreground">
             <Icon aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">
-              {several ? `${set.questions.length} questions` : link!.title}
-            </span>
+            <span className="truncate">{tally ?? extras?.text}</span>
           </span>
         )}
       </span>
@@ -119,7 +128,14 @@ export function ItemLink({
       return (
         <Link
           to="/library/$"
-          params={{ _splat: item.entryId }}
+          params={{
+            _splat:
+              skillChanges(item).length === 1
+                ? item.entryId
+                : item.outcome
+                  ? ""
+                  : "pending",
+          }}
           className={className}
         >
           {children}

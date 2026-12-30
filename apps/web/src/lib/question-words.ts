@@ -5,9 +5,9 @@ import type { ThreadQuestion } from "@worktable/types"
 
 /** What the box to write in says beside a question. */
 export function answerPlaceholder(question: ThreadQuestion): string {
-  if (question.kind === "review") return "Or say what to change"
+  if (question.kind === "review") return "Or ask for changes"
   return question.choices?.length
-    ? "Or write your own answer"
+    ? "Or write your own"
     : "Write your answer"
 }
 

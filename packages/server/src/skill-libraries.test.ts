@@ -263,6 +263,62 @@ describe("skill libraries", () => {
     expect(listed.map((entry) => entry.name)).toEqual(["release-checklist"])
   })
 
+  it("brings an agent's proposals to a person as one item, decided together or not at all", async () => {
+    const { id: old } = await addRelease()
+    await writeDoc("ops", "ship-notes", "# Ship notes\n\nWrite them for customers.\n")
+    const agent = await connect("preview")
+    const reason = "This only matters for work in Ops."
+    // The removal comes first, as an agent may do it.
+    await call(agent, "worktable_skills_write", { name: "release-checklist", library: "worktable", remove: true, reason })
+    await call(agent, "worktable_skills_write", {
+      spaceId: "ops",
+      path: "release-checklist",
+      library: "space",
+      description: "Use when shipping a release.",
+      reason,
+    })
+    await call(agent, "worktable_skills_write", {
+      spaceId: "ops",
+      path: "ship-notes",
+      library: "space",
+      description: "Use when writing release notes.",
+    })
+    type Job = Extract<PendingResult["items"][number], { kind: "skillProposal" }>
+    const waiting = async () => (await rest<PendingResult>("GET", "/api/pending")).body
+    const { items, total } = await waiting()
+    expect(total).toBe(1)
+    const changes = (items[0] as Job).changes!
+    const [move, add] = changes
+    expect(move).toMatchObject({ change: "move", libraryLabel: "Ops", from: { entryId: old, libraryLabel: "Worktable" }, reason })
+    // The same text in another library is a move and nothing more.
+    expect(move).not.toHaveProperty("edited")
+    expect(add).toMatchObject({ change: "add", skillName: "ship-notes" })
+
+    const ref = ({ entryId, revision }: { entryId: string; revision: number }) => ({ id: entryId, revision })
+    const names = async () =>
+      ((await call(agent, "worktable_state")).skills as Array<{ name: string; library: string }>).map(
+        (skill) => `${skill.library}/${skill.name}`
+      )
+    // One that changed since it was read holds back the others with it.
+    const stale = await rest("POST", "/api/library/proposals", {
+      approve: [ref(move!), ref(move!.from!), { id: add!.entryId, revision: add!.revision + 1 }],
+    })
+    expect(stale.status).toBe(409)
+    expect(await names()).toEqual(["Worktable/release-checklist"])
+    expect((await waiting()).total).toBe(1)
+
+    const decision = { approve: [ref(move!), ref(move!.from!)], discard: [ref(add!)] }
+    expect((await rest("POST", "/api/library/proposals", decision, helperIdentity)).status).toBe(403)
+    expect((await rest("POST", "/api/library/proposals", decision)).status).toBe(200)
+    expect(await names()).toEqual(["Space: Ops/release-checklist"])
+    expect((await waiting()).total).toBe(0)
+    const history = (await rest<PendingResult>("GET", "/api/pending/history")).body.items
+    expect((history[0] as Job).changes).toMatchObject([
+      { change: "move", approved: true },
+      { change: "add", approved: false, skillName: "ship-notes" },
+    ])
+  })
+
   it("shows a reviewer what would change, and lets a person redescribe, remove and restore a skill", async () => {
     const { id } = await addRelease()
     type Change = { live: string | null; next: string | null; nextDescription?: string }

@@ -381,7 +381,7 @@
 
 /* Header icon controls drawn outside React (the editor's code block, the
    saved preview) match the Markdown viewer's icon buttons. */
-.worktable-code-header .worktable-code-button {
+:is(.worktable-code-header, .worktable-code-drawing) .worktable-code-button {
   display: inline-grid;
   place-items: center;
   width: 1.75rem;
@@ -393,12 +393,12 @@
   cursor: pointer;
 }
 
-.worktable-code-header .worktable-code-button:hover {
+:is(.worktable-code-header, .worktable-code-drawing) .worktable-code-button:hover {
   color: var(--foreground);
   background: var(--accent);
 }
 
-.worktable-code-header .worktable-code-button svg {
+:is(.worktable-code-header, .worktable-code-drawing) .worktable-code-button svg {
   width: 0.875rem;
   height: 0.875rem;
 }

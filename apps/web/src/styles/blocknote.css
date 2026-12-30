@@ -516,12 +516,15 @@
   margin-bottom: 0;
 }
 
+.bn-editor .worktable-code-edit[aria-pressed="true"] {
+  color: var(--primary);
+}
+
 .bn-editor
   [data-drawn]:not([data-editing])
   > :is(.worktable-code-header, pre) {
   display: none;
 }
-
 
 /* Upstream provides both token variables but defaults code to a dark surface.
    Our code surface follows the app theme, so select its matching token color. */

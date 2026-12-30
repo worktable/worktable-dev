@@ -4,6 +4,7 @@ import {
   CHECK_ICON,
   CODE_ICON,
   COPY_ICON,
+  FULL_SCREEN_ICON,
   WRAP_ICON,
 } from "@worktable/ui/lib/code-icons"
 import { isSvgLanguage, svgPictureAlt } from "@worktable/types/markdown"
@@ -116,7 +117,14 @@ function drawing(frame: HTMLElement, code: HTMLElement, editable: boolean) {
       const editing = frame.toggleAttribute("data-editing")
       edit.setAttribute("aria-pressed", String(editing))
     })
-    controls.append(edit)
+    const open = iconButton(
+      "Full screen",
+      FULL_SCREEN_ICON,
+      "worktable-code-open"
+    )
+    open.dataset.opensImage = ""
+    open.addEventListener("mousedown", (event) => event.preventDefault())
+    controls.append(edit, open)
     shell.append(controls)
   }
   let next = 0

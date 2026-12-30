@@ -166,6 +166,7 @@ function controlsChunk(id: string) {
     id.endsWith("/apps/web/src/lib/file-source-url.ts") ||
     id.endsWith("/apps/web/src/lib/external-links.ts") ||
     id.endsWith("/apps/web/src/lib/file-preview-text.ts") ||
+    id.endsWith("/packages/types/src/markdown.ts") ||
     id.endsWith("/packages/ui/src/components/spinner.tsx")
   )
     return "reading-controls"

@@ -40,6 +40,17 @@ function viewerImage(image: HTMLImageElement): ViewerImage {
   }
 }
 
+// An `svg` block's own Full screen button, and the drawing it opens.
+const OPENER = "button[data-opens-image]"
+const openerOf = (image: Element) =>
+  image.closest(".worktable-code-drawing")?.querySelector(OPENER)
+const imageOf = (opener: Element) =>
+  viewableImage(
+    opener
+      .closest(".worktable-code-drawing")
+      ?.querySelector("img[data-viewable]") ?? null
+  )
+
 type Target = { image: HTMLImageElement; top: number; right: number }
 
 /**
@@ -107,6 +118,8 @@ export function ImageViewControl({
           return
         }
         void loadViewer()
+        // A drawing being edited keeps Full screen beside its own tools.
+        if (openerOf(image)) return setTarget(null)
         const box = image.getBoundingClientRect()
         const bounds = frame.getBoundingClientRect()
         setTarget({
@@ -123,6 +136,9 @@ export function ImageViewControl({
       if (event.pointerType === "mouse") setTarget(null)
     }
     const click = (event: MouseEvent) => {
+      const opener = (event.target as Element | null)?.closest(OPENER)
+      const own = opener && imageOf(opener)
+      if (own) return show(own)
       if (!openOnClick || event.button !== 0) return
       const image = viewableImage(event.target as Element | null)
       // An image inside a link keeps the link.

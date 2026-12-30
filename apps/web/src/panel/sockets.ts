@@ -30,6 +30,8 @@ const FIRST_PAUSE_MS = 1_500
 const ASKED_MS = 400
 /** Once an app is known to ask, only an answer as quick as a read's says no. */
 const SAME_MS = 100
+/** An answer this quick may be a slow connection's as well as a person's. */
+const UNSURE_MS = 1_200
 /** Longer than typing takes to save where nobody is asked. */
 const SLOW_MS = 2_000
 /** How long the person has to answer one. */
@@ -56,9 +58,10 @@ function newId(): string {
 }
 
 /**
- * Whether the app asks the person before every change; null until something
- * was typed. Learned each time, as an app can change it: of a change and a
- * read sent together, only the read comes back while the person is asked.
+ * Whether the app asks the person before every change; null while that isn't
+ * known. Learned each time, as an app can change it: of a change and a read
+ * sent together, only the read comes back while the person is asked. Where
+ * typing saves by itself, one slow answer alone doesn't end that.
  */
 let asks: boolean | null = null
 const watchers = new Set<() => void>()
@@ -93,6 +96,7 @@ const pauseFor = (ms: number) =>
  */
 async function sendTyping(args: object): Promise<"sent" | "kept" | "lost"> {
   const before = asks
+  const sentAt = Date.now()
   const send = () =>
     callPanel<{ accepted: boolean }>(
       TOOLS.type,
@@ -139,8 +143,11 @@ async function sendTyping(args: object): Promise<"sent" | "kept" | "lost"> {
   }
   changed()
   const answer = await change
-  if (answer !== "refused") return answer
-  return asks ? "kept" : "lost"
+  if (answer === "refused") return asks ? "kept" : "lost"
+  // Maybe only slow: the next pause in the typing tells.
+  if (asks && !before && (before === false || Date.now() - sentAt < UNSURE_MS))
+    asks = null
+  return answer
 }
 
 /** A frame too large to share a call: its parts go ahead (requests.ts). */
@@ -336,13 +343,15 @@ class PanelSocket extends EventTarget {
     this.#frames.push(frame)
     if (kind === INTENT) this.typed = true
     if (asks === false) void this.save()
-    else if (this.typed) {
-      clearTimeout(this.#pause)
-      // Known to ask, it asks when the person says so.
-      if (asks === null)
-        this.#pause = setTimeout(() => void this.save(), FIRST_PAUSE_MS)
-    }
+    else this.#saveAtPause()
     changed()
+  }
+
+  /** Not where the app is known to ask: that waits for the person's Save. */
+  #saveAtPause(): void {
+    clearTimeout(this.#pause)
+    if (this.typed && asks === null)
+      this.#pause = setTimeout(() => void this.save(), FIRST_PAUSE_MS)
   }
 
   /** What has the Doc that this page doesn't: a question, not a change. */
@@ -388,7 +397,7 @@ class PanelSocket extends EventTarget {
     let kept = false
     // Also while it closes: leaving a page mustn't lose its last words.
     while (this.#frames.length > 0 && this.readyState !== 3) {
-      if (asks && left <= 0) break
+      if (asks !== false && left <= 0) break
       const frames = this.#frames.splice(0, this.#fitting())
       left -= frames.length
       const sent = await Promise.all(frames.map(written)).then(
@@ -409,6 +418,7 @@ class PanelSocket extends EventTarget {
     this.#sending = null
     this.typed =
       (kept && this.typed) || this.#frames.some(([kind]) => kind === INTENT)
+    this.#saveAtPause()
     changed()
   }
 
@@ -423,9 +433,9 @@ class PanelSocket extends EventTarget {
   }
 
   /** Before the page or the panel goes: what was typed, unless it is kept. */
-  sent(): Promise<void> {
-    if (this.#sending) return this.#sending
-    return this.typed && !asks ? this.save() : Promise.resolve()
+  async sent(): Promise<void> {
+    await this.#sending
+    if (this.typed && !asks) await this.save()
   }
 
   /** The same, asking the person if it has to. */

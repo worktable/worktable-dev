@@ -13,6 +13,9 @@ const KEPT_MS = 10 * 60_000
 /** The largest body, as for reading (api.ts), and room for two. */
 const MAX_BYTES = 32_400_000
 const MAX_WAITING_BYTES = 2 * MAX_BYTES
+/** More than the panel ever needs, so small parts can't pile up either. */
+const MAX_PARTS = 256
+const MAX_UPLOADS = 64
 
 interface Upload {
   parts: Map<number, Buffer<ArrayBuffer>>
@@ -37,9 +40,10 @@ export function keepPart(
   part: number,
   base64: string
 ): boolean {
-  if (!/^[\w-]{16,64}$/.test(id) || !Number.isInteger(part) || part < 0)
-    return false
+  if (!/^[\w-]{16,64}$/.test(id) || !Number.isInteger(part)) return false
+  if (part < 0 || part >= MAX_PARTS) return false
   const key = uploadKey(person, id)
+  if (!uploads.has(key) && uploads.size >= MAX_UPLOADS) return false
   const bytes = Buffer.from(base64, "base64")
   const upload = uploads.get(key) ?? { parts: new Map(), bytes: 0, idle: null! }
   // A part sent again after a lost answer takes the place of the first.

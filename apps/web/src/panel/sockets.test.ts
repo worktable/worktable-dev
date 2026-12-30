@@ -138,8 +138,24 @@ it("asks the person once for all they typed, and keeps it when they decline", as
     Y.applyUpdate(read, typed.subarray(2 + size))
   }
   expect(read.getText("t").toString() === `One two${pasted}`).toBe(true)
+
+  // That one came back at once, so typing saves by itself again, and one slow
+  // answer alone doesn't end that.
+  answer = Promise.withResolvers<void>()
+  typing = answer.promise
+  const slow = state("saving")
+  text.insert(0, "Slow. ")
+  await slow
+  answer.resolve()
+  await state("none")
+  const next = nextCall()
+  text.insert(0, "Next. ")
+  await next
+  const closed = new Promise((resolve) => (socket.onclose = resolve))
   socket.close()
-})
+  await closed
+  saved.length = 0
+}, 20_000)
 
 it("saves what was typed just before a Doc closes", async () => {
   const { socket, opened } = connect()

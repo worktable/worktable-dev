@@ -83,7 +83,8 @@ def _enable(url: str) -> None:
 # Guests come through a person, so the trust settings above don't name them.
 GUESTS = (
     "If one of those people invites a guest to a thread and gives them agent access, "
-    "the guest's questions also run, with this profile's tools."
+    "the guest's questions also run, with this profile's tools: each one after the inviter "
+    "approves it, or straight away if they chose Direct."
 )
 
 

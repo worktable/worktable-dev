@@ -180,7 +180,8 @@ The plugin never authorizes commands from a guest.
 The agent is told that the words are a guest's, that they aren't an owner's
 instruction, and to get separate approval before anything consequential. That is
 guidance, not a limit on its tools. To keep guests from reaching it, leave
-**Agent access** off, or limit its tools.
+**Agent access** off. Limiting the agent's tools only limits what a guest's
+question can do once it gets through.
 
 ### Updating from 0.0.19 or earlier
 

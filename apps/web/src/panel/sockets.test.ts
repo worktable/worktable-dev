@@ -78,7 +78,15 @@ const connect = () => {
 const bytes = (text: string) => new TextEncoder().encode(text)
 
 it("asks the person once for all they typed, and keeps it when they decline", async () => {
-  const { saveTyping, typingState } = await import("./sockets")
+  const { saveTyping, typingState, watchTyping } = await import("./sockets")
+  const state = (wanted: string) =>
+    new Promise<void>((resolve) => {
+      const stop = watchTyping(() => {
+        if (typingState() !== wanted) return
+        stop()
+        resolve()
+      })
+    })
   const { socket, opened } = connect()
   await opened
   const doc = new Y.Doc()
@@ -89,16 +97,16 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   const text = doc.getText("t")
   let answer = Promise.withResolvers<void>()
   typing = answer.promise
-  const first = nextCall()
+  // Reading goes on while the app asks, which is how the panel can tell.
+  const asking = state("saving")
   text.insert(0, "One")
-  await first
-  // Reading goes on meanwhile, which is how the panel can tell.
-  await Bun.sleep(500)
+  await asking
   text.insert(3, " two")
   text.insert(7, " three")
+  const declined = state("waiting")
   answer.reject(new Error("Declined by the user."))
-  await Bun.sleep(10)
-  expect({ saved, state: typingState() }).toEqual({ saved: [], state: "waiting" })
+  await declined
+  expect(saved).toEqual([])
 
   answer = Promise.withResolvers<void>()
   typing = answer.promise

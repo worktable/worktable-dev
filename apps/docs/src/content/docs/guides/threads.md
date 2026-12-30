@@ -40,9 +40,9 @@ Unsent uploads expire after an hour or when the server restarts. Choose
 browser, remove that file and attach it again. The rest of your draft stays
 in place.
 
-Messages support Markdown tables and diagrams. Put Mermaid code in a fenced
-code block labeled `mermaid`. Open a diagram or a wide table to see it full
-screen.
+Messages support Markdown tables, diagrams and drawings. Put Mermaid code in a
+fenced code block labeled `mermaid`, or SVG in one labeled `svg`. Open a
+diagram, a drawing or a wide table to see it full screen.
 
 ## Invite a guest
 

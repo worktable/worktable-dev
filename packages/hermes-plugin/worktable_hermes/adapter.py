@@ -319,6 +319,10 @@ def register_platform(ctx: Any) -> None:
         allow_update_command=False,
         platform_hint=(
             "You are replying in a Worktable thread, a durable conversation shared with "
-            "people and other agents in the user's workspace."
+            "people and other agents in the user's workspace. When a picture helps, draw it in "
+            "an svg code block, which Worktable shows as a picture, or mermaid for a flowchart. "
+            "Never draw with text characters. Give the svg a viewBox and a title, and use "
+            "currentColor, var(--primary), var(--muted-foreground) and var(--border) so it "
+            "suits light and dark."
         ),
     )

@@ -1,10 +1,12 @@
+import { isSvgLanguage } from "@worktable/types/markdown"
 import { Suspense, isValidElement, lazy, type ReactNode } from "react"
 import { CodeBlock } from "./code-block"
+import { SvgBlock } from "./svg-block"
 import "@/styles/document-controls.css"
 
 const Diagram = lazy(() => import("./markdown-diagram"))
 
-/** A Markdown code block: a diagram for Mermaid, otherwise code. */
+/** A Markdown code block: a drawing for Mermaid and SVG, otherwise code. */
 export function MarkdownPre({ children }: { children?: ReactNode }) {
   const child = Array.isArray(children) ? children[0] : children
   const childProps = isValidElement<{
@@ -13,11 +15,10 @@ export function MarkdownPre({ children }: { children?: ReactNode }) {
   }>(child)
     ? child.props
     : undefined
-  const language = childProps?.className?.match(
-    /(?:^|\s)language-(mermaid|mmd)(?:\s|$)/i
-  )
-  if (language) {
-    const source = String(childProps?.children ?? "").replace(/\n$/, "")
+  const code = childProps?.className?.match(/(?:^|\s)language-([\w+#.-]+)/)
+  const source = String(childProps?.children ?? "").replace(/\n$/, "")
+  if (isSvgLanguage(code?.[1])) return <SvgBlock source={source} />
+  if (/^(?:mermaid|mmd)$/i.test(code?.[1] ?? "")) {
     return (
       <Suspense
         fallback={
@@ -28,6 +29,5 @@ export function MarkdownPre({ children }: { children?: ReactNode }) {
       </Suspense>
     )
   }
-  const code = childProps?.className?.match(/(?:^|\s)language-([\w+#.-]+)/)
   return <CodeBlock language={code?.[1]}>{children}</CodeBlock>
 }

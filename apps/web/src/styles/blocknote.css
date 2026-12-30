@@ -502,6 +502,26 @@
   display: contents;
 }
 
+/* An `svg` block shows its drawing. The code joins it while it is edited. */
+.bn-editor .worktable-code-drawing {
+  position: relative;
+  display: none;
+}
+
+.bn-editor [data-drawn] > .worktable-code-drawing {
+  display: block;
+}
+
+.bn-editor .worktable-code-drawing .worktable-picture {
+  margin-bottom: 0;
+}
+
+.bn-editor
+  [data-drawn]:not([data-editing])
+  > :is(.worktable-code-header, pre) {
+  display: none;
+}
+
 
 /* Upstream provides both token variables but defaults code to a dark surface.
    Our code surface follows the app theme, so select its matching token color. */

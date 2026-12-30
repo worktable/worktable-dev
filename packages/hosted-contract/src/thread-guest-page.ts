@@ -391,7 +391,7 @@ function directAgent(){
  return view?.agents.find(agent=>agent.id===view.directAgentId);
 }
 function excerpt(post){
- const text=part=>typeof part==="string"?part:part.children.map(text).join("");
+ const text=part=>typeof part==="string"?part:part.diagram?"Picture":part.children.map(text).join("");
  return (post.content?.map(text).join(" ")||post.body||post.files[0]?.name||"").replace(/\s+/g," ").trim().slice(0,120);
 }
 function setRecipient(id,reply){

@@ -5,6 +5,7 @@ import { Parser } from "htmlparser2"
 import {
   findPassage,
   isMermaidLanguage,
+  isSvgLanguage,
   type PassageSelector,
 } from "@worktable/types"
 
@@ -103,7 +104,11 @@ export function markdownReadingText(source: string): {
     if (BLOCK_TYPES.has(node.type)) separate(start)
     if (node.type === "break") separate(start)
     if (node.type === "image") return
-    if (node.type === "code" && isMermaidLanguage(node.lang)) return
+    if (
+      node.type === "code" &&
+      (isMermaidLanguage(node.lang) || isSvgLanguage(node.lang))
+    )
+      return
     if (node.type === "html" && typeof node.value === "string") {
       pushHtml(node.value, start, end)
       return

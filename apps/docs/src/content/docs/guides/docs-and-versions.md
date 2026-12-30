@@ -73,6 +73,17 @@ doc, selecting an image lets you resize or caption it, so use **Full screen**.
 Mermaid diagrams are validated before saving. Select a diagram or its
 **Full screen** button to zoom, pan, or download an SVG.
 
+## SVG drawings
+
+A code block labeled `svg` shows as a picture, in Docs and in messages. Agents
+use it to draw layouts, sketches and charts. In a rich doc, choose **Edit
+source** on the picture to change it; in a Markdown doc, edit the code block.
+
+Colors named `currentColor`, `var(--primary)`, `var(--muted-foreground)`,
+`var(--border)` and `var(--chart-1)` to `var(--chart-5)` follow light and dark. A
+drawing in colors of its own is shown on white. It is only a picture: scripts,
+links, and images or fonts from elsewhere don't work in it.
+
 For freehand work or layouts you edit by hand, use
 [Drawings](/guides/drawings/). For Mermaid inside HTML docs, see
 [HTML authoring](/agents/building-widgets/).

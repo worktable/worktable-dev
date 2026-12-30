@@ -73,6 +73,7 @@ import {
   type PageSecondaryAction,
 } from "@/hooks/use-page-meta"
 import { MediaBlockHost } from "@/components/editor/media-block-host"
+import { useTheme } from "@/components/theme-provider"
 import { DocumentPreview } from "@/components/editor/document-preview"
 import { useDocName, useNameFromTitleOnLeave } from "@/hooks/use-doc-name"
 import { takeJustCreated } from "@/hooks/use-new-doc"
@@ -809,6 +810,7 @@ function ReadOnlyRichDoc({
   /** A press on the preview is under way; the editor waits for it to end. */
   held: boolean
 }) {
+  const { resolvedTheme } = useTheme()
   const frameRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   // Mounted only once its code is in, so loading it never suspends the page.
@@ -882,6 +884,7 @@ function ReadOnlyRichDoc({
             afterTitle={afterTitle}
             resolveUrl={files?.resolve}
             mediaPlayer={mediaPlayer}
+            theme={resolvedTheme}
           />
         )}
       </div>
@@ -1514,6 +1517,7 @@ function BlockNoteDocPage({
   onRecoverOfflineEdits?: () => void
   afterTitle?: ReactNode
 }) {
+  const { resolvedTheme } = useTheme()
   // The editor learns once whether files can be added, so it waits to know.
   const deployment = useDeploymentInfo().data
   const deploymentKnown = deployment !== undefined
@@ -2111,6 +2115,7 @@ function BlockNoteDocPage({
                 afterTitle={byline}
                 resolveUrl={editingFiles?.resolve}
                 mediaPlayer={mediaPlayer}
+                theme={resolvedTheme}
               />
             ) : (
               <EditorSkeleton />

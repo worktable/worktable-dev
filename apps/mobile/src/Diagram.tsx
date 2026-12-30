@@ -1,6 +1,8 @@
 import { memo, useMemo, useState } from "react"
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native"
 import { WebView } from "react-native-webview"
+import { svgPictureAlt } from "../../../packages/types/src/markdown"
+import { svgPicture } from "../../../packages/ui/src/lib/svg-picture"
 import { getWorktableMermaidConfig } from "../../../packages/ui/src/theme/mermaid-config"
 import { FullScreen, Top, layout, useColors } from "./ui"
 
@@ -33,27 +35,66 @@ const inlineSnapshot = `
  };
  bitmap.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(new XMLSerializer().serializeToString(copy));
 `
-function Render({ code, full = false }: { code: string; full?: boolean }) {
+// An SVG's drawing is an image, so nothing in it runs or loads.
+const pictureSnapshot = `
+ const scale=Math.min(3,1440/el.width,1260/el.height);
+ const canvas=document.createElement("canvas");
+ canvas.width=Math.ceil(el.width*scale);
+ canvas.height=Math.ceil(el.height*scale);
+ try {
+   canvas.getContext("2d").drawImage(el,0,0,canvas.width,canvas.height);
+   const png=canvas.toDataURL("image/png");
+   if (png.length<1500000) report(png);
+ } catch {}
+`
+interface Drawing {
+  code: string
+  /** An `svg` block, not Mermaid. */
+  svg?: boolean
+}
+function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
   const c = useColors()
   const [snapshot, save] = useState<string>()
   const [size, setSize] = useState(0)
   const source = useMemo(() => {
+    const page = [
+      '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=6">',
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:\">",
+      "<style>body{padding:0;margin:0;background:",
+      c.chat,
+      ";color:",
+      c.ink,
+      "}svg,img{width:100%;height:auto;display:block}#view{pointer-events:none}</style>",
+    ]
+    const report =
+      "const report=n=>window.ReactNativeWebView.postMessage(String(n));"
+    if (svg) {
+      const picture = svgPicture(code, c.dark ? "dark" : "light")
+      if (!picture) return
+      return {
+        html: [
+          ...page,
+          `<img id="view" alt="" style="max-width:${picture.width}px;margin:auto"><script>`,
+          report,
+          'const el=document.getElementById("view");el.onerror=()=>report(-1);',
+          "el.onload=()=>{report(Math.ceil(el.getBoundingClientRect().height)||-1);",
+          full ? "" : pictureSnapshot,
+          "};el.src=",
+          literal(picture.src),
+          "</script>",
+        ].join(""),
+      }
+    }
     if (code.length > 32000) return
     const engine: string = require("../.expo/diagram-engine")
     const config = getWorktableMermaidConfig(c.dark ? "dark" : "light")
     return {
       html: [
-        '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=6">',
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:\">",
-        "<style>body{padding:0;margin:0;background:",
-        c.chat,
-        ";color:",
-        c.ink,
-        "}svg{width:100%;height:auto;display:block}#view{pointer-events:none}</style>",
+        ...page,
         '<div id="view"></div><script>',
         engine,
         "\n</script><script>",
-        "const report=n=>window.ReactNativeWebView.postMessage(String(n));",
+        report,
         "try {mermaid.initialize(",
         literal({
           ...config,
@@ -72,7 +113,7 @@ function Render({ code, full = false }: { code: string; full?: boolean }) {
         "</script>",
       ].join(""),
     }
-  }, [c, code, full])
+  }, [c, code, full, svg])
   if (!source || size < 0)
     return (
       <Text selectable style={[layout.detail, { color: c.reading }]}>
@@ -135,25 +176,26 @@ function Render({ code, full = false }: { code: string; full?: boolean }) {
     </View>
   )
 }
-export const Diagram = memo(function Diagram({ code }: { code: string }) {
+export const Diagram = memo(function Diagram({ code, svg }: Drawing) {
   const c = useColors()
   const [expanded, open] = useState(false)
   const close = () => open(false)
+  const name = svg ? svgPictureAlt(code) : "Diagram"
   return (
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Expand diagram"
+        accessibilityLabel={"Expand " + name}
         onPress={() => open(true)}
       >
         <View pointerEvents="none">
-          <Render key={String(c.dark) + code} code={code} />
+          <Render key={String(c.dark) + code} code={code} svg={svg} />
         </View>
       </Pressable>
       {expanded && (
         <FullScreen close={close}>
-          <Top title="Diagram" back={close} />
-          <Render code={code} full />
+          <Top title={name} back={close} />
+          <Render code={code} svg={svg} full />
         </FullScreen>
       )}
     </>

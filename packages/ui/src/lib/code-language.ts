@@ -48,6 +48,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
   zsh: "Shell",
   sql: "SQL",
   svelte: "Svelte",
+  svg: "SVG",
   typescript: "TypeScript",
   ts: "TypeScript",
   vue: "Vue",

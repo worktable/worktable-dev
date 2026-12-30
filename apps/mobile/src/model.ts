@@ -89,6 +89,7 @@ function string(value: unknown) {
   return typeof value === "string" ? value.trim() : ""
 }
 
+const FENCES: Record<string, string> = { mermaid: "Diagram", svg: "Picture" }
 // List excerpts have already lost their line breaks and may end halfway
 // through a fenced block. Never show diagram source in place of a summary.
 export function preview(excerpt: unknown) {
@@ -102,7 +103,7 @@ export function preview(excerpt: unknown) {
       .replace(/(^|\s)#{1,6}\s+(?=\S)/g, "$1")
       .replace(/\s+/g, " ")
       .trim() ||
-    (fence ? (fence[1]?.toLowerCase() === "mermaid" ? "Diagram" : "Code") : "")
+    (fence ? (FENCES[fence[1]!.toLowerCase()] ?? "Code") : "")
   )
 }
 

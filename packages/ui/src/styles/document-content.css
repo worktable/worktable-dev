@@ -563,6 +563,15 @@
   transition: border-color 0.15s ease;
 }
 
+/* An `svg` block, drawn. */
+img.worktable-picture {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto var(--doc-gap-large);
+  border-radius: var(--doc-radius);
+}
+
 /* A collapsed diagram is one quiet framed row: its name, and what it is. */
 .worktable-diagram-collapsed {
   box-sizing: border-box;

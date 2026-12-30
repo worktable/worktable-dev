@@ -4426,7 +4426,7 @@
   {
     "name": "worktable_docs_write",
     "title": "Write a Worktable Doc",
-    "description": "Create or change a Doc. To change part of it, pass edits: read the Doc first, then copy each oldText exactly from the read content with enough surrounding text to match once; on ambiguous or no_match, read again and never guess. Pass content to create a Doc, which needs a lifetime (durable or temporary), or with expectedRevision to replace it whole. Move or rename a Doc with worktable_files_update.",
+    "description": "Create or change a Doc. To change part of it, pass edits: read the Doc first, then copy each oldText exactly from the read content with enough surrounding text to match once; on ambiguous or no_match, read again and never guess. Pass content to create a Doc, which needs a lifetime (durable or temporary), or with expectedRevision to replace it whole. Move or rename a Doc with worktable_files_update. To show something, draw it in an svg code block, which people see as a picture, or mermaid for a flowchart. Never draw with text characters.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -13737,7 +13737,7 @@
   {
     "name": "worktable_threads_post",
     "title": "Post a Worktable message",
-    "description": "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox.",
+    "description": "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox. To show something, draw it in an svg code block, which people see as a picture, or mermaid for a flowchart. Never draw with text characters.",
     "inputSchema": {
       "type": "object",
       "properties": {

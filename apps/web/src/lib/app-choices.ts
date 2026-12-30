@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
-import type { AgentConnection } from "@worktable/types"
+import { platformForName, type AgentConnection } from "@worktable/types"
 import { fetchJSON, HttpError } from "./http"
 
 /** An app at Cloud's shared address, from the family Cloud recognizes. */
-export type AppFamily = "chatgpt" | "claude" | "grok"
+export type AppFamily = "chatgpt" | "claude" | "grok" | "muse"
 
 /**
  * One app the person connected through Cloud. Cloud still sends each app to
@@ -13,6 +13,7 @@ export type AppFamily = "chatgpt" | "claude" | "grok"
 export interface AppChoice {
   clientId: string
   name: string
+  /** Null for an app Cloud doesn't name a family for, such as Muse. */
   family: AppFamily | null
   /** Null until the person has a Worktable it can work in. */
   worktable: {
@@ -80,7 +81,13 @@ export function appOfFamily(
   choices: AppChoices | null | undefined,
   family: AppFamily
 ): AppChoice | undefined {
-  return choices?.apps.find((app) => app.family === family)
+  return choices?.apps.find(
+    (app) =>
+      app.family === family ||
+      // An older Worktable refuses a list naming a family it doesn't know, so
+      // Cloud leaves Muse's out.
+      (family === "muse" && !app.family && platformForName(app.name) === "muse")
+  )
 }
 
 /** The app behind a connection, matched by its signed client id. */

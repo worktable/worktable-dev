@@ -56,6 +56,7 @@ export const AGENT_LOGO_CHOICES: readonly AgentLogoChoice[] = [
   choice("v0", "v0", "vercel"),
   choice("manus", "Manus"),
   choice("mistral", "Mistral", "le chat"),
+  choice("muse", "Muse", "meta"),
   choice("meta-ai", "Meta AI", "llama"),
   choice("deepseek", "DeepSeek"),
   choice("qwen", "Qwen", "alibaba"),

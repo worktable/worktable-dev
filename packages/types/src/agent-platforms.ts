@@ -33,6 +33,9 @@ export const AGENT_PLATFORM_IDS = [
   "gemini-cli",
   "gemini",
   "perplexity",
+  // Before muse, so a "Muse Code ..." sign-in name finds it first.
+  "muse-code",
+  "muse",
   "other",
 ] as const
 
@@ -168,6 +171,14 @@ export const AGENT_PLATFORMS: Record<AgentPlatformId, AgentPlatform> = {
     mode: "on-demand",
     logo: "perplexity.svg",
   },
+  // Meta's terminal agent. It signs in on its own, apart from Muse.
+  "muse-code": {
+    id: "muse-code",
+    name: "Muse Code",
+    mode: "on-demand",
+    logo: "muse.svg",
+  },
+  muse: { id: "muse", name: "Muse", mode: "on-demand", logo: "muse.svg" },
   other: { id: "other", name: "Agent", mode: "on-demand", logo: null },
 }
 
@@ -211,6 +222,8 @@ const CLIENT_PLATFORMS: Record<string, AgentPlatformId> = {
   "jetbrains-junie": "junie",
   factory: "droid",
   "factory-droid": "droid",
+  muse: "muse",
+  "muse-code": "muse-code",
 }
 
 /** The platform of an always-on adapter, such as `openclaw` or `hermes`. */
@@ -248,6 +261,10 @@ const CLIENT_METADATA: readonly [string, AgentPlatformId][] = [
   ["https://claude.ai/oauth/claude-code-client-metadata", "claude-code"],
   ["https://claude.ai/oauth/mcp-oauth-client-metadata", "claude"],
   ["https://nousresearch.github.io/hermes-agent/", "hermes"],
+  // Its connectors, and what it signs in with through the Personal Agent
+  // Protocol.
+  ["https://muse.ai/oauth/", "muse"],
+  ["https://muse.ai/poppy/", "muse"],
 ]
 
 function platformForClientMetadata(

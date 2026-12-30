@@ -4,7 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
 import { ACTOR_HEADERS, GATEWAY_HEADER } from "@worktable/hosted-contract"
+import type { AgentConnection } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
+import { withAutoReply } from "./auto-reply.ts"
 import {
   cloudAutoReplies,
   type EventsTransport,
@@ -116,6 +118,17 @@ describe("Cloud keeping an agent's Auto-reply subscribed", () => {
     expect(elsewhere.status).toBe(400)
     expect(await cloudAutoReplies()).toEqual(new Set())
     expect((await ask(subscribe)).status).toBe(200)
+    // Settings shows a Muse as On only while Cloud, where it checks, is subscribed.
+    const [id] = await cloudAutoReplies()
+    const shown = async (participantId: string) =>
+      (
+        await withAutoReply([
+          { platform: "muse", displayName: "Muse", authKind: "oauth", target: { kind: "mcp-client", clientId: "client_muse" }, participant: { type: "agent", id: participantId } } as unknown as AgentConnection,
+        ])
+      )[0]?.autoReply
+    const setupUrl = `${ORIGIN}/muse.md`
+    expect(await shown(id!)).toEqual({ kind: "chat", state: "on", setupUrl })
+    expect(await shown("agent_unsubscribed")).toEqual({ kind: "chat", state: "off", setupUrl })
     // Off a routed Cloud Worktable, there is no such route.
     delete process.env["WORKTABLE_CLOUD_ROUTED"]
     expect((await ask(subscribe)).status).toBe(404)

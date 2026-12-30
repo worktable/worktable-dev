@@ -60,6 +60,7 @@ import {
   AddOfficialApp,
   LinkedAppSteps,
   OfficialAppSteps,
+  type ChatApp,
 } from "@/components/agents/chat-app-ways"
 import { GrokBotSetupPanel } from "@/components/agents/grok-bot-setup"
 import {
@@ -114,6 +115,20 @@ const FAMILY: Partial<Record<AppId, AppFamily>> = {
   claude: "claude",
   chatgpt: "chatgpt",
   "grok-bot": "grok",
+  muse: "muse",
+}
+
+/** Chat apps added in the app itself, by their way. */
+const CHAT_APP = {
+  "claude-plugin": "claude",
+  "chatgpt-app": "chatgpt",
+  muse: "muse",
+} as const satisfies Partial<Record<Way["kind"], ChatApp>>
+
+function isChatWay(
+  way: Way
+): way is Extract<Way, { kind: keyof typeof CHAT_APP }> {
+  return way.kind in CHAT_APP
 }
 
 /** Labels an app's credential carries, so the agent shows its platform. */
@@ -126,6 +141,7 @@ const TOKEN_LABEL: Partial<Record<Way["kind"], DirectAgentLabel>> = {
 const WAY_NAME: Record<Way["kind"], string> = {
   "claude-plugin": "Plugin",
   "chatgpt-app": "ChatGPT App",
+  muse: "Muse",
   "coding-plugin": "Plugin",
   "app-plugin": "Plugin",
   address: "MCP Address",
@@ -668,6 +684,8 @@ const SIGN_IN_BY_ADDRESS: readonly AppId[] = [
   "amp",
   "zed",
   "warp",
+  "muse",
+  "muse-code",
 ]
 
 /** Copilot CLI's full Worktable plugin brings a server that wins over the one the command adds. */
@@ -896,12 +914,12 @@ function SignInPanel(props: PanelProps) {
   )
 }
 
-/** Claude and ChatGPT add their official Worktable plugin or app. */
+/** Claude and ChatGPT add their official Worktable plugin or app, and Muse a line in its chat. */
 function OfficialAppPanel(props: PanelProps) {
   const { app, way, active, connection, onConnected } = props
   const queryClient = useQueryClient()
-  if (way.kind !== "claude-plugin" && way.kind !== "chatgpt-app") return null
-  const chat = way.kind === "claude-plugin" ? "claude" : "chatgpt"
+  if (!isChatWay(way)) return null
+  const chat = CHAT_APP[way.kind]
   if (way.link)
     return (
       <LinkedAppSteps
@@ -933,10 +951,13 @@ function OfficialAppPanel(props: PanelProps) {
     )
   return (
     <>
-      {chat === "claude" ? (
+      {chat !== "chatgpt" ? (
         // One step reads as a sentence, not a list.
         <div className="flex flex-col gap-3">
-          <AddOfficialApp app="claude" />
+          <AddOfficialApp
+            app={chat}
+            cloudOrigin={new URL(connection.remoteMcpUrl).origin}
+          />
         </div>
       ) : (
         <ol className="space-y-1">
@@ -969,6 +990,7 @@ function WayPanel(props: PanelProps) {
       )
     case "claude-plugin":
     case "chatgpt-app":
+    case "muse":
       return <OfficialAppPanel {...props} />
     case "pairing":
       return <PairingPanel {...props} />
@@ -991,8 +1013,7 @@ function WayPanel(props: PanelProps) {
 /** Ways that sign in at Cloud's shared address rather than this Worktable's own. */
 function usesSharedAddress(way: Way): boolean {
   return (
-    way.kind === "claude-plugin" ||
-    way.kind === "chatgpt-app" ||
+    isChatWay(way) ||
     way.kind === "coding-plugin" ||
     way.kind === "app-plugin"
   )
@@ -1010,8 +1031,7 @@ function Destination({
 }) {
   const workspace = useWorkspace()
   const name = workspace.data?.name
-  const link =
-    (way.kind === "claude-plugin" || way.kind === "chatgpt-app") && way.link
+  const link = isChatWay(way) && way.link
   const how =
     place === "cloud"
       ? "Through Worktable Cloud"
@@ -1292,7 +1312,8 @@ function SetupCard({
   // Cloud says where its apps work; off Cloud it does only through Link.
   const asked =
     cloud ||
-    ((app.id === "claude" || app.id === "chatgpt") && place !== "cloud")
+    ((app.id === "claude" || app.id === "chatgpt" || app.id === "muse") &&
+      place !== "cloud")
   const choices = useAppChoices(active && asked && family !== undefined)
   const known = family ? appOfFamily(choices.data, family) : undefined
   const sharedHere = known?.worktable

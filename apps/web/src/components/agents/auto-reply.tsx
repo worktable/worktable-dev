@@ -15,6 +15,7 @@ import { useCopy } from "@worktable/ui/hooks/use-copy"
 import { cn } from "@worktable/ui/lib/utils"
 import { HelpIcon } from "@/components/help/help"
 import { removeCloudTask } from "@/lib/agent-connections-api"
+import { museAutoReplyPrompt } from "@/lib/agent-app-steps"
 import { agentReplyLine } from "@/lib/help/agent-reply-line"
 import { pastesPrompt } from "./auto-reply-paste"
 import { ExternalButton } from "./setup-parts"
@@ -70,6 +71,13 @@ function stateLine(autoReply: AutoReply): string {
 function About({ connection }: { connection: AgentConnection }) {
   const name = connection.displayName
   const kind = connection.autoReply?.kind
+  if (connection.autoReply?.setupUrl)
+    return (
+      <p>
+        {name} answers comments and messages you send it, even when the chat is
+        closed. To turn it off, tell {name}.
+      </p>
+    )
   if (kind === "chat")
     return (
       <>
@@ -181,7 +189,19 @@ function pasteLine(connection: AgentConnection): string {
   return `Paste it into ${AGENT_PLATFORMS[platform].name}`
 }
 
-function CopyPrompt({ onCopied }: { onCopied: () => void }) {
+/** What this agent's person pastes: some agents follow a setup page of their own. */
+function promptFor(connection: AgentConnection): string {
+  const page = connection.autoReply?.setupUrl
+  return page ? museAutoReplyPrompt(page) : AUTO_REPLY_PROMPT
+}
+
+function CopyPrompt({
+  prompt,
+  onCopied,
+}: {
+  prompt: string
+  onCopied: () => void
+}) {
   const copy = useCopy(() => {
     onCopied()
     toast.success("Copied")
@@ -190,7 +210,7 @@ function CopyPrompt({ onCopied }: { onCopied: () => void }) {
     <Button
       variant="outline"
       size="sm"
-      onClick={() => void copy.copy(AUTO_REPLY_PROMPT)}
+      onClick={() => void copy.copy(prompt)}
     >
       <Copy aria-hidden className="size-4" />
       Copy Prompt
@@ -334,7 +354,7 @@ export function AutoReplySetting({
     ) : null
   if (plain)
     return canTurnOn ? (
-      <CopyLine text={AUTO_REPLY_PROMPT} scroll onCopied={onCopied} />
+      <CopyLine text={promptFor(connection)} scroll onCopied={onCopied} />
     ) : (
       <div className="flex items-center gap-3">
         <p
@@ -368,7 +388,9 @@ export function AutoReplySetting({
           {canTurnOn ? pasteLine(connection) : stateLine(autoReply)}
         </p>
       </div>
-      {canTurnOn && <CopyPrompt onCopied={onCopied} />}
+      {canTurnOn && (
+        <CopyPrompt prompt={promptFor(connection)} onCopied={onCopied} />
+      )}
       {actions}
     </div>
   )

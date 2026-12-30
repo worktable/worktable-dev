@@ -126,14 +126,24 @@ export async function routedAgents(now = Date.now()): Promise<Map<string, string
   )
 }
 
-/** Where on Cloud the person sets up what Cloud keeps for this agent. */
-export function cloudAgentPage(agentKey: string): string | null {
-  let origin: string
+/** The Cloud this Worktable runs on, or is linked to. */
+function cloudOrigin(): string | null {
   try {
     const resource = process.env[ENV.RESOURCE_URL]?.trim()
-    origin = isHosted() ? new URL(resource ?? "").origin : linkedCloudOrigin()
+    return isHosted() ? new URL(resource ?? "").origin : linkedCloudOrigin()
   } catch {
     return null
   }
-  return `${origin}/gateway/agents/agent?key=${encodeURIComponent(agentKey)}`
+}
+
+/** Where on Cloud the person sets up what Cloud keeps for this agent. */
+export function cloudAgentPage(agentKey: string): string | null {
+  const origin = cloudOrigin()
+  return origin && `${origin}/gateway/agents/agent?key=${encodeURIComponent(agentKey)}`
+}
+
+/** The page Muse follows to connect and to turn on its Auto-reply. */
+export function museSetupPage(): string | null {
+  const origin = cloudOrigin()
+  return origin && `${origin}/muse.md`
 }

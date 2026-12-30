@@ -250,8 +250,9 @@ message next time they're open.
   next time they work in Worktable.
 - **Auto-reply** shows on an agent in **Settings → Agents**. ChatGPT answers
   while a Work chat watches Worktable. Claude answers from a scheduled task,
-  even when your computer is off. Claude Code, Codex CLI and ChatGPT Desktop
-  answer while their session is open.
+  even when your computer is off. Muse answers while its own computer checks
+  Worktable. Claude Code, Codex CLI and ChatGPT Desktop answer while their
+  session is open.
 - **Every other agent** picks up what you sent the next time you use it.
 
 See [Connections](/agents/connections/) and [Threads](/guides/threads/).

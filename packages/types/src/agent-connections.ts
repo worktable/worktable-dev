@@ -366,6 +366,8 @@ export interface AutoReply {
   testing?: boolean
   /** What needs attention, in a line for the owner. */
   error?: string
+  /** A page the agent follows itself to turn it on, named in the prompt to paste. */
+  setupUrl?: string
   /**
    * Kept once on Cloud for every Worktable the agent is in (agent-router
    * preview): set up on the agent's Cloud page, at `url`.

@@ -35,6 +35,10 @@ opencode.svg  OpenCode symbol for light backgrounds, unmodified SVG from the
               downloads on https://opencode.ai/brand.
               OpenCode and its mark belong to Anomaly.
 
+muse.svg      Muse mark, unmodified, from Muse's own site
+              (https://muse.ai), shown for Muse and Muse Code.
+              Muse and its mark belong to Meta Platforms, Inc.
+
 kilo.svg      Kilo mark, unmodified, from Kilo's own site icon
               (https://kilo.ai/favicon/favicon.svg).
               Kilo and its mark belong to Kilo Code, Inc.

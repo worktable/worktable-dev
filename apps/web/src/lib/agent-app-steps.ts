@@ -89,6 +89,8 @@ export type AppId =
   | "warp"
   | "kiro"
   | "perplexity"
+  | "muse"
+  | "muse-code"
   | "other"
 
 /** How the app picker groups apps. */
@@ -122,6 +124,7 @@ export const AGENT_APPS: AgentApp[] = [
   { id: "openclaw", name: "OpenClaw", platform: "openclaw", group: "always-on", alwaysOn: true },
   { id: "hermes", name: "Hermes", platform: "hermes", group: "always-on", alwaysOn: true },
   { id: "grok-bot", name: "Grok Bot", platform: "grok-bot", group: "chat", alwaysOn: true },
+  { id: "muse", name: "Muse", platform: "muse", group: "chat" },
   { id: "cursor", name: "Cursor", platform: "cursor", group: "coding" },
   { id: "opencode", name: "OpenCode", platform: "opencode", group: "coding" },
   { id: "kilo", name: "Kilo", platform: "kilo", group: "coding" },
@@ -130,6 +133,7 @@ export const AGENT_APPS: AgentApp[] = [
   { id: "gemini", name: "Gemini", platform: "gemini", group: "chat" },
   { id: "gemini-cli", name: "Gemini CLI", platform: "gemini-cli", group: "coding" },
   { id: "antigravity", name: "Antigravity", platform: "antigravity", group: "coding" },
+  { id: "muse-code", name: "Muse Code", platform: "muse-code", group: "coding" },
   { id: "devin", name: "Devin", platform: "devin", group: "always-on" },
   { id: "junie", name: "Junie", platform: "junie", group: "coding" },
   { id: "cline", name: "Cline", platform: "cline", group: "coding" },
@@ -213,6 +217,8 @@ export type Way =
     | { kind: "claude-plugin"; link: boolean }
     /** The official Worktable app in ChatGPT. */
     | { kind: "chatgpt-app"; link: boolean }
+    /** A line to paste into Muse, which connects itself by the page it names. */
+    | { kind: "muse"; link: boolean }
     /** A coding agent's plugin, installed from the terminal. */
     | { kind: "coding-plugin"; client: "claude-code" | "codex" }
     /** A plugin added in the app from our repository. */
@@ -399,6 +405,18 @@ export function waysFor(app: AppId, where: Where): AppWays | null {
         ? { best: plugin, others: [address] }
         : { best: address, others: [plugin] }
     }
+    case "muse":
+      return {
+        best: { kind: "muse", link: !cloud, skills: NONE },
+        others: [],
+      }
+    case "muse-code":
+      return cloud
+        ? {
+            best: { kind: "address", skills: { via: "url", target: "agents" } },
+            others: [],
+          }
+        : { best: { kind: "token", skills: NONE }, others: [] }
     case "other":
       return cloud
         ? {
@@ -410,6 +428,19 @@ export function waysFor(app: AppId, where: Where): AppWays | null {
             others: [{ kind: "token", skills: NONE }],
           }
   }
+}
+
+/**
+ * What a person pastes into Muse. Muse treats a page as information, not as
+ * its person's wishes, so the line itself says what to do.
+ */
+export function musePrompt(cloudOrigin: string): string {
+  return `Connect to my Worktable. Follow ${cloudOrigin}/muse.md: sign in, save the connector and check it. Then ask me if I want Auto-reply.`
+}
+
+/** The same for Auto-reply alone, once Muse is connected. */
+export function museAutoReplyPrompt(setupUrl: string): string {
+  return `Turn on Auto-reply for Worktable. Follow step 4 in ${setupUrl}: add its hook and scheduled job, and test it.`
 }
 
 /** Whether a way brings Worktable's skills along with the connection. */
@@ -573,6 +604,11 @@ export function addressStep(
       return {
         step: "In Warp, open MCP servers, choose Add and paste this. Then start worktable and sign in.",
         value: serverJson("mcpServers", { url: mcpUrl }),
+      }
+    case "muse-code":
+      return {
+        step: "Run this in your terminal and sign in when your browser opens.",
+        value: `muse mcp add worktable --url ${mcpUrl}\nmuse mcp login worktable`,
       }
     case "perplexity":
       return {

@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Muse:** Connect Meta's Muse from **Settings → Agents → Add Agent**: copy one line into a chat with Muse, sign in with the link it gives you, and it reads and writes your Docs, files, Records and threads like your other agents. Say yes to Auto-reply and Muse answers comments and messages sent to it on its own. On a computer or server it connects through Worktable Link. Muse Code, Meta's terminal agent, is in the list too.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.

@@ -41,18 +41,28 @@ export const LinkedEnrollment = z
   .strict()
 
 /** Chat apps a person can set up from a linked Worktable. */
-export const APP_FAMILIES = ["chatgpt", "claude", "grok"] as const
+export const APP_FAMILIES = ["chatgpt", "claude", "grok", "muse"] as const
 export type AppFamily = (typeof APP_FAMILIES)[number]
 
 /**
+ * The families a list of apps names. A Worktable refuses a whole list naming
+ * one it doesn't know, so an app added later goes as null, and the Worktable
+ * reads which one it is from its name.
+ */
+const LISTED_FAMILIES = ["chatgpt", "claude", "grok"] as const
+export type ListedFamily = (typeof LISTED_FAMILIES)[number]
+
+/**
  * The chat app an OAuth client's name names, read as the Apps page reads it.
- * The same makers' coding agents (Codex, Claude Code) are not those apps.
+ * The same makers' coding agents (Codex, Claude Code, Muse Code) are not
+ * those apps.
  */
 export function appFamily(name: string): AppFamily | null {
-  if (/codex|claude[\s-]*code/i.test(name)) return null
+  if (/codex|(?:claude|muse)[\s-]*code/i.test(name)) return null
   if (/chatgpt|openai/i.test(name)) return "chatgpt"
   if (/claude/i.test(name)) return "claude"
   if (/grok/i.test(name)) return "grok"
+  if (/\bmuse\b/i.test(name)) return "muse"
   return null
 }
 
@@ -69,7 +79,7 @@ export const AppChoice = z
   .object({
     clientId: z.string().min(1).max(512),
     name: z.string().max(200),
-    family: z.enum(APP_FAMILIES).nullable(),
+    family: z.enum(LISTED_FAMILIES).nullable(),
     /** Cloud's page that changes where this app works. */
     changeUrl: z.string().url().max(2048),
     /** Null until the person has a Worktable the app can work in. */
@@ -95,7 +105,7 @@ export const SetupAgent = z
   .object({
     key: z.string().min(1).max(512),
     name: z.string().max(200),
-    family: z.enum(APP_FAMILIES).nullable(),
+    family: z.enum(LISTED_FAMILIES).nullable(),
     /** The computer a coding agent runs on. */
     machine: z.string().max(200).optional(),
     /** The other Worktables it works in, by name. */

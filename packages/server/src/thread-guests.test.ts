@@ -465,7 +465,35 @@ it("keeps two invitations independent through join, file review, agent delivery,
     }
     await b(offline)
     await change("send", { ids: [offline.id] })
-    expect(await claimNextDelivery(agent, 0, 2)).toBeNull()
+    // A connector that can't tell a guest from its owner is never handed a
+    // guest's message, still gets everything else, and an updated one finds
+    // what waited.
+    await postThreadMessage(owner, {
+      location,
+      threadId,
+      body: "After the guest",
+      idempotencyKey: "after-guest",
+      responseIdentityId: id,
+    })
+    const old = await claimNextDelivery(agent, 0, 2, { turns: true })
+    expect(
+      old && "turn" in old && old.turn?.messages.map((m) => m.body)
+    ).toEqual(["After the guest"])
+    expect(await claimNextDelivery(agent, 0, 2, { turns: true })).toBeNull()
+    await postThreadMessage(agent, {
+      location,
+      threadId,
+      idempotencyKey: "after-guest-answer",
+      body: "Done",
+      responseTo: old!.messageId,
+      deliveryLeaseId: old!.leaseId,
+    })
+    const caughtUp = await claimNextDelivery(agent, 0, 2, {
+      guestMessages: true,
+    })
+    expect(
+      caughtUp && "message" in caughtUp && caughtUp.message.guestDelivery?.name
+    ).toBe("Pat")
     const capture = join(root, "capture.db")
     await Bun.write(capture, "")
     await writeVisitorCommentCapture(

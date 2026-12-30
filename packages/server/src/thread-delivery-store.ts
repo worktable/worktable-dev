@@ -988,6 +988,22 @@ function riding(record: DeliveryRecord): boolean {
   return record.context === true && record.rides === true
 }
 
+/** Why a guest's message waits: the agent's connector can't tell it apart. */
+const GUEST_MESSAGES_UNSUPPORTED = "GUEST_MESSAGES_UNSUPPORTED"
+
+/**
+ * A guest's message this agent's connector was offered and can't take. It
+ * waits for one that can, and nothing else sent to the agent waits behind it.
+ */
+function awaitsConnector(
+  record: DeliveryRecord,
+  options: { guestMessages?: boolean }
+): boolean {
+  return (
+    !options.guestMessages && record.error?.code === GUEST_MESSAGES_UNSUPPORTED
+  )
+}
+
 /**
  * A message carried to read in a turn that ended without an answer: it asks
  * nothing, so there is nothing to retry or confirm. It is let go.
@@ -2611,6 +2627,8 @@ export async function nextThreadDeliveryEligibleAt(
     /** Deliveries the caller cannot currently act on wait, unexpired. */
     isDeliverable?: (location: ThreadLocation) => boolean
     allowComments?: boolean
+    /** As claimThreadDelivery's guestMessages. */
+    guestMessages?: boolean
     /** As claimThreadDelivery's settle. */
     settle?: boolean
   } = {
@@ -2643,6 +2661,7 @@ export async function nextThreadDeliveryEligibleAt(
       (options.isDeliverable && !options.isDeliverable(record.location)) ||
       record.state === "replied" ||
       record.state === "failed" ||
+      awaitsConnector(record, options) ||
       // As the claim: a line that only rides never makes a turn ready.
       riding(record)
     ) {
@@ -2674,6 +2693,8 @@ export async function claimThreadDelivery(
     authenticatedPrincipalId?: string
     /** The runtime takes comments as well as thread messages. */
     allowComments?: boolean
+    /** The runtime can tell an external guest from its owner. */
+    guestMessages?: boolean
     /**
      * The runtime reads a thread turn whole: every message waiting for it in
      * the conversation comes under one lease. Otherwise it gets one at a time.
@@ -2769,6 +2790,7 @@ export async function claimThreadDelivery(
       // Chosen already: the rest of the scan only lets go of what this
       // runtime doesn't take.
       if (candidate) continue
+      if (awaitsConnector(record, options)) continue
       // A line that only rides comes with a turn something else starts.
       if (riding(record)) continue
       // One turn per conversation at a time.
@@ -2799,6 +2821,7 @@ export async function claimThreadDelivery(
       for (const record of file.deliveries) {
         const waiting =
           record.state === "queued" &&
+          !awaitsConnector(record, options) &&
           !(record.nextAttemptAt && Date.parse(record.nextAttemptAt) > nowMs)
         // A retry takes the rest of its own turn; a new turn takes what waits
         // in the conversation and belongs to no turn yet.
@@ -3032,12 +3055,16 @@ export async function failThreadDelivery(input: {
 /**
  * Messages of a turn that no longer apply as it is handed out: an ask that
  * stopped waiting, or a message that is gone. They leave the turn; the rest
- * keep its lease.
+ * keep its lease. With `awaitConnector`, they are a guest's messages this
+ * agent's connector can't take: they wait, unspent, for one that can.
  */
 export async function releaseFromTurn(input: {
   participantId: string
   leaseId: string
   messageIds: readonly string[]
+  awaitConnector?: boolean
+  code?: string
+  message?: string
 }): Promise<void> {
   await serialized(async () => {
     const file = await loadFile()
@@ -3054,14 +3081,27 @@ export async function releaseFromTurn(input: {
         letGo(record, now)
         continue
       }
-      record.state = "failed"
+      record.state = input.awaitConnector ? "queued" : "failed"
       record.leaseId = undefined
       record.leaseExpiresAt = undefined
       record.nextAttemptAt = undefined
-      record.error = {
-        code: "DELIVERY_RETIRED",
-        message: "This message is no longer assigned to this identity.",
-        retryable: false,
+      record.error = input.awaitConnector
+        ? {
+            code: GUEST_MESSAGES_UNSUPPORTED,
+            message: "Update this agent’s connector to receive guest messages.",
+            retryable: true,
+          }
+        : {
+            code: input.code ?? "DELIVERY_RETIRED",
+            message:
+              input.message ??
+              "This message is no longer assigned to this identity.",
+            retryable: false,
+          }
+      if (input.awaitConnector) {
+        record.batchId = undefined
+        record.handedAt = undefined
+        record.attempts = Math.max(0, record.attempts - 1)
       }
       record.revision += 1
       record.updatedAt = now

@@ -72,6 +72,7 @@ import {
 } from "./visitor-comment-access.ts"
 import {
   check,
+  GuestError,
   serialized,
   reviewRows,
   reviewTargets,
@@ -780,42 +781,49 @@ export async function deliver(
   }
 }
 
-/** Re-check queued requests at handoff, including requests made while offline. */
-export async function guestDeliveryAllowed(
+/**
+ * Re-check queued requests at handoff, including requests made while offline.
+ * Each stands on its own: one that closed doesn't hold back the others.
+ */
+export async function guestDeliveriesAllowed(
   thread: Thread,
   messages: ThreadMessage[],
   agent: string
-) {
+): Promise<Set<string>> {
   return serialized(thread.id, async () => {
     const ns = await visitorCommentNamespace()
     const records = invites(ns, thread.id)
+    const allowed = new Set<string>()
     for (const m of messages) {
       const guest = m.guestDelivery
-      if (!guest) continue
-      const inv = records.find((i) => i.id === guest.guestId)
-      check(
-        inv &&
-          inv.deliveries?.[m.id] === version(m) &&
-          inv.access === "ask" &&
-          inv.agents.includes(agent)
-      )
-      check(
-        guest.questionIds.length &&
-          guest.questionIds.every((id) =>
-            inv.posts.some(
-              (p) => p.id === id && p.forwarded === m.id && p.request === agent
-            )
+      const inv = records.find((i) => i.id === guest?.guestId)
+      if (
+        !guest?.questionIds.length ||
+        !inv ||
+        inv.deliveries?.[m.id] !== version(m) ||
+        inv.access !== "ask" ||
+        !inv.agents.includes(agent) ||
+        !guest.questionIds.every((id) =>
+          inv.posts.some(
+            (p) => p.id === id && p.forwarded === m.id && p.request === agent
           )
-      )
-      const identity = reviewer(inv)
-      await runWithTeamIdentity(identity, async () => {
-        validateAccess(inv, identity, thread)
-        check(
-          (await eligibleAgents(identity, thread)).some((a) => a.id === agent)
         )
-      })
+      )
+        continue
+      try {
+        const identity = reviewer(inv)
+        await runWithTeamIdentity(identity, async () => {
+          validateAccess(inv, identity, thread)
+          check(
+            (await eligibleAgents(identity, thread)).some((a) => a.id === agent)
+          )
+        })
+        allowed.add(m.id)
+      } catch (error) {
+        if (!(error instanceof GuestError)) throw error
+      }
     }
-    return visitorNamespaceStillCurrent(ns)
+    return (await visitorNamespaceStillCurrent(ns)) ? allowed : new Set()
   })
 }
 

@@ -1,4 +1,4 @@
-import { manageGuests, hasInvitations } from "./thread-guests.ts"
+import { manageGuests, openGuestFile, hasInvitations } from "./thread-guests.ts"
 import { Hono } from "hono"
 import { z } from "zod"
 import {
@@ -178,6 +178,21 @@ export const threadsRouter = new Hono()
 threadsRouter.post("/:threadId/guests", async (c) => {
   const denied = requireUploadAccess(c)
   return denied ?? manageGuests(c, routeLocation(c), c.req.param("threadId"))
+})
+threadsRouter.get("/:threadId/guests/:invite/files/:id", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  try {
+    return await openGuestFile(
+      c,
+      routeLocation(c),
+      c.req.param("threadId"),
+      c.req.param("invite"),
+      c.req.param("id")
+    )
+  } catch (error) {
+    return errorResponse(c, error)
+  }
 })
 
 function routeLocation(

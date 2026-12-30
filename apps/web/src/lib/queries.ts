@@ -160,14 +160,17 @@ export function useWorkspace() {
 // every kind of screen, so they stay here, in the part every screen loads.
 /**
  * Whether an activity actor is the reader. Without Teams there is one
- * person, so every person is the reader. On a team, only the reader's own
- * id is; if it is unknown, nobody is.
+ * person, so every person but a guest is the reader. On a team, only the
+ * reader's own id is; if it is unknown, nobody is.
  */
 export function useIsSelf(): (actor: Pick<ActivityActor, "id">) => boolean {
   const { data } = useWorkspace()
   const me = data?.person?.activityId
   const team = Boolean(data?.teamContext)
-  return (actor) => !team || (me !== undefined && actor.id === me)
+  return (actor) =>
+    team
+      ? me !== undefined && actor.id === me
+      : !actor.id.startsWith("guest:")
 }
 
 /**

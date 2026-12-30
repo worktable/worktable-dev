@@ -165,6 +165,34 @@ it("keeps two invitations independent through join, file review, agent delivery,
     await manage(send)
     expect(await pendingGuestReviews(owner)).toHaveLength(0)
     await manage(send, 409)
+    // The thread has the file now, and the guest still opens it.
+    expect((await a(file)).data).toBe(post.files[0]!.data)
+    // A photo comes in pieces. One sent again after a dropped connection
+    // counts once, and a message waits for all of it.
+    const photo = Buffer.alloc(4_000_000, "photo")
+    const large = { id: crypto.randomUUID(), body: "", agent: undefined }
+    const uploads = [{ name: "photo.jpg", size: photo.length }]
+    const { piece } = result.view.attach
+    const sendPiece = async (from: number) =>
+      (
+        await a({
+          op: "piece",
+          id: large.id,
+          index: 0,
+          from,
+          data: photo.subarray(from, from + piece).toString("base64"),
+        })
+      ).received
+    expect(await sendPiece(0)).toBe(piece)
+    expect(await sendPiece(0)).toBe(piece)
+    await a({ op: "post", ...large, uploads }, 400)
+    expect(await sendPiece(piece)).toBe(photo.length)
+    const shown = (await a({ op: "post", ...large, uploads })).view.posts.at(-1)
+      .files[0]
+    const pieces = [0, piece].map(async (from) =>
+      Buffer.from((await a({ op: "file", id: shown.id, from })).data, "base64")
+    )
+    expect(Buffer.concat(await Promise.all(pieces)).equals(photo)).toBe(true)
     const delivered = await readThreadMessages(agent, threadId, { location })
     const message = delivered.messages.at(-1)!
     expect(message.guestDelivery?.name).toBe("Cam")
@@ -258,20 +286,18 @@ it("keeps two invitations independent through join, file review, agent delivery,
     const revokedInvite = afterRevoke.invitations.find(
       (i: { id: string }) => i.id === pending.id
     )
-    const openFile = {
-      op: "file",
-      id: revokedInvite.id,
-      version: revokedInvite.version,
-      ids: [file.id],
-    }
-    expect((await manage(openFile)).data).toBe(post.files[0]!.data)
+    const openFile = (invite: string, id: string) =>
+      app.request(`/api/threads/${threadId}/guests/${invite}/files/${id}`)
+    expect(await (await openFile(revokedInvite.id, file.id)).text()).toBe("abc")
+    const opened = await openFile(revokedInvite.id, shown.id)
+    expect(Buffer.from(await opened.arrayBuffer()).equals(photo)).toBe(true)
     expect((await b()).view.posts).toHaveLength(0)
     const pat = async () =>
       (await manage({ op: "list" })).invitations.find(
         (i: { name: string }) => i.name === "Pat"
       )
     const other = await pat()
-    await manage({ ...openFile, id: other.id, version: other.version }, 409)
+    expect((await openFile(other.id, shown.id)).status).toBe(404)
     const change = async (op: string, extra: object = {}) => {
       const current = await pat()
       return manage({ op, id: current.id, version: current.version, ...extra })
@@ -539,9 +565,10 @@ it("keeps two invitations independent through join, file review, agent delivery,
         expect(saved.device).toBeUndefined()
         expect(saved.passwordHash).toBeUndefined()
       }
+      // Only what no agent was sent: the thread keeps the rest.
       expect(
-        db.query("SELECT CAST(bytes AS TEXT) AS text FROM guest_files").get()
-      ).toEqual({ text: "abc" })
+        db.query("SELECT length(bytes) AS size FROM guest_files").all()
+      ).toEqual([{ size: photo.length }])
       expect(db.query("SELECT * FROM guest_reviews").get()).toBeNull()
     } finally {
       db.close()

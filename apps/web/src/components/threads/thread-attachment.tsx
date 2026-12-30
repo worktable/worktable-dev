@@ -22,10 +22,13 @@ export function ThreadAttachment({
   compact,
   file,
   path,
+  apart,
 }: {
   compact?: boolean
   file: ThreadFile
   path: string
+  /** Kept outside the thread, where it can be opened but not saved or played. */
+  apart?: boolean
 }) {
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -85,7 +88,11 @@ export function ThreadAttachment({
           className="size-4 shrink-0 text-muted-foreground"
         />
         <span className="min-w-0 flex-1">
-          <ThreadFileName name={file.name} size={file.size} url={url} />
+          <ThreadFileName
+            name={file.name}
+            size={file.size}
+            url={apart && policy === "media" ? undefined : url}
+          />
           <span className="block text-xs text-muted-foreground">
             {failed
               ? "Preview unavailable"
@@ -96,7 +103,7 @@ export function ThreadAttachment({
                   : (file.size / 1048576).toFixed(1) + " MB"}
           </span>
         </span>
-        {capabilities?.files && !!spaces?.length && (
+        {capabilities?.files && !apart && !!spaces?.length && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

@@ -102,8 +102,10 @@ These stay out of the guest's view:
 
 To write to one guest, use the reply arrow on their message. For something
 older, use **Share a message** in the guest's menu to publish a post and its
-files. Guests can attach up to five files totalling 4 MB per message. A Doc
-reference gives no extra access to the Doc.
+files. A Doc reference gives no extra access to the Doc.
+
+Guests can attach up to ten files, 25 MB in all, to a message. Photos show in
+the conversation for both of you.
 
 ### Review questions and answers
 

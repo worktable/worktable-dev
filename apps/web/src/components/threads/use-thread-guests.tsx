@@ -44,10 +44,11 @@ export interface GuestAnswer {
   onReply?: () => void
 }
 
-/** "Ana", "Ana and Pat", "Ana and 2 guests"; nothing with no guests. */
+/** "Ana", "Ana and Pat", "Ana and 2 guests"; nothing with no guests. Someone
+ *  invited twice is named once. */
 function guestNames(invitations: GuestInvitation[]): string | undefined {
-  const names = invitations.flatMap((inv) => inv.name ?? [])
-  const unnamed = invitations.length - names.length
+  const names = [...new Set(invitations.flatMap((inv) => inv.name ?? []))]
+  const unnamed = invitations.filter((inv) => !inv.name).length
   if (unnamed) names.push(unnamed === 1 ? "a guest" : unnamed + " guests")
   const last = names.pop()
   return names.length ? names.join(", ") + " and " + last : last
@@ -83,12 +84,7 @@ export function useThreadGuests(
         version: inv?.version,
         ...fields,
       })
-      if (
-        op !== "file" &&
-        op !== "preview" &&
-        op !== "view" &&
-        op !== "choices"
-      ) {
+      if (op !== "preview" && op !== "view" && op !== "choices") {
         await queryClient.cancelQueries({ queryKey: key })
         const { link, ...safe } = result
         queryClient.setQueryData(key, safe)
@@ -120,6 +116,7 @@ export function useThreadGuests(
               reviewId,
             }),
   })
+  const files = threadBase(location) + "/" + threadId
   const invitations = panel.data?.invitations ?? []
   const active = invitations.filter((i) => !i.ended && !i.paused)
   for (const message of read?.thread.messages ?? []) {
@@ -148,7 +145,12 @@ export function useThreadGuests(
       at: inv.createdAt,
       render: () => (
         <Suspense>
-          <guestUI.Row inv={inv} act={act} {...replyProps(inv, inv.id)} />
+          <guestUI.Row
+            files={files}
+            inv={inv}
+            act={act}
+            {...replyProps(inv, inv.id)}
+          />
         </Suspense>
       ),
     })
@@ -195,6 +197,7 @@ export function useThreadGuests(
           render: (delivery, quote) => (
             <Suspense>
               <guestUI.Row
+                files={files}
                 inv={inv}
                 act={act}
                 blocked={

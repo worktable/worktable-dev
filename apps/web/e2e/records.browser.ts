@@ -87,6 +87,9 @@ test("pickers open in one click, cancel drafts, and keep link navigation separat
   await expect
     .poll(async () => (await data()).tags)
     .toEqual(["Design", "Product"])
+  // The picker closes only once its save has answered.
+  const product = page.getByRole("button", { name: "Product", exact: true })
+  await expect(product).toBeHidden()
 
   let rejectTags = true
   await page.route(`**${base}/${recordId}`, async (route) => {
@@ -129,6 +132,7 @@ test("pickers open in one click, cancel drafts, and keep link navigation separat
   await page.getByRole("button", { name: "Follow up", exact: true }).click()
   await page.getByRole("heading", { name: "Properties", exact: true }).click()
   await expect.poll(async () => (await data()).related).toEqual(["follow-up"])
+  await expect(page.getByPlaceholder("Search tasks…")).toBeHidden()
   await page.getByRole("button", { name: "Edit related", exact: true }).click()
   await expect(page.getByPlaceholder("Search tasks…")).toBeVisible()
   await page.keyboard.press("Escape")

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
-import ChevronUp from "lucide-react-native/icons/chevron-up"
 import { itemVerb } from "../../web/src/lib/inbox-words"
 import { carrying, Opened, type ItemNav } from "./Item"
 import { ItemPlace } from "./ItemFrame"
@@ -9,7 +9,7 @@ import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
 import { useClosed, useQuestions } from "./questions"
 import { usePending } from "./session"
-import { Action, layout as s, useColors } from "./ui"
+import { Action, layout as s, radius, useColors } from "./ui"
 
 /**
  * Under a Doc that was opened from the Inbox: what is asked about it, the
@@ -30,6 +30,9 @@ export function InboxBar({
   const closed = useClosed()
   const [open, show] = useState(false)
   const typing = useTyping()
+  const { bottom } = useSafeAreaInsets()
+  /** Where a finger came down. */
+  const from = useRef(0)
   const at = rows.findIndex((row) => row.id === id)
   const row = rows[at]
   const last = useRef<{ row: Waiting; at: number }>(undefined)
@@ -68,62 +71,78 @@ export function InboxBar({
   return (
     <>
       <View
+        onStartShouldSetResponderCapture={({ nativeEvent }) => {
+          from.current = nativeEvent.pageY
+          return false
+        }}
+        // The sheet it opens can be pulled up from here too.
+        onMoveShouldSetResponderCapture={({ nativeEvent }) =>
+          from.current - nativeEvent.pageY > 12
+        }
+        onResponderGrant={() => show(true)}
         style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          paddingLeft: 16,
-          paddingRight: 8,
-          paddingVertical: 8,
+          paddingHorizontal: 16,
+          // Down to the edge of the phone.
+          marginBottom: -bottom,
+          paddingBottom: bottom + 12,
           borderTopWidth: StyleSheet.hairlineWidth,
           borderColor: c.line,
-          backgroundColor: c.raised,
+          borderTopLeftRadius: radius.card,
+          borderTopRightRadius: radius.card,
+          backgroundColor: c.card,
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={"Show " + row.asks}
-          onPress={() => show(true)}
-          style={({ pressed }) => [
-            s.row,
-            s.fill,
-            { gap: 6, minHeight: 48, opacity: pressed ? 0.6 : 1 },
-          ]}
-        >
-          <View style={{ flexShrink: 1 }}>
-            <Text numberOfLines={1} style={[s.small, { color: c.muted }]}>
-              {row.who}
-            </Text>
-            <Text
-              numberOfLines={2}
-              style={[s.detail, { color: c.ink, lineHeight: 18 }]}
-            >
+        <View
+          style={{
+            width: 38,
+            height: 4,
+            alignSelf: "center",
+            marginTop: 8,
+            marginBottom: 8,
+            borderRadius: 5,
+            backgroundColor: c.edge,
+          }}
+        />
+        <View style={[s.row, { gap: 10 }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={"Show " + row.asks}
+            onPress={() => show(true)}
+            style={({ pressed }) => [
+              s.fill,
+              {
+                minHeight: 48,
+                justifyContent: "center",
+                opacity: pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <Text numberOfLines={2} style={[s.label, { color: c.ink }]}>
               {row.asks}
             </Text>
-          </View>
-          <ChevronUp size={18} color={c.muted} />
-        </Pressable>
-        {only ? (
-          <Action
-            primary
-            label={only.label}
-            onPress={() => questions!.answer({ choice: 0 })}
-          />
-        ) : (
-          <Action
-            primary
-            label={itemVerb({ kind: row.item?.kind, question: row.question })}
-            onPress={() => show(true)}
-          />
-        )}
-        {next && (
-          <Action
-            compact
-            icon={ChevronRight}
-            label="Next in Inbox"
-            onPress={() => go(next)}
-          />
-        )}
+          </Pressable>
+          {only ? (
+            <Action
+              primary
+              label={only.label}
+              onPress={() => questions!.answer({ choice: 0 })}
+            />
+          ) : (
+            <Action
+              primary
+              label={itemVerb({ kind: row.item?.kind, question: row.question })}
+              onPress={() => show(true)}
+            />
+          )}
+          {next && (
+            <Action
+              compact
+              icon={ChevronRight}
+              label="Next in Inbox"
+              onPress={() => go(next)}
+            />
+          )}
+        </View>
       </View>
       {open && (
         <ItemPlace value={{ close: () => show(false), over: path }}>

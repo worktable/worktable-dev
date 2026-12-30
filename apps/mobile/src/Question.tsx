@@ -390,7 +390,8 @@ export function AnswerBox({
             color: c.ink,
             minHeight: 44,
             maxHeight: most,
-            paddingHorizontal: 15,
+            paddingLeft: 18,
+            paddingRight: 10,
             paddingVertical: 9,
           },
         ]}

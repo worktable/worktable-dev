@@ -256,7 +256,9 @@ export function Choice({
 export function NoteHint({ questions }: { questions: Questions }) {
   const hint = noteHint(questions.question)
   return hint ? (
-    <p className="px-4 pt-2 text-[0.8125rem] text-muted-foreground">{hint}</p>
+    <p className="px-4 text-[0.8125rem] text-muted-foreground max-md:order-first max-md:pb-2 md:pt-2">
+      {hint}
+    </p>
   ) : null
 }
 

@@ -118,6 +118,7 @@ export function SkillJob({
         label: only ? "Discard" : "Discard All",
         run: () => decide([], changes),
       }}
+      pinned
       footer={
         <Button
           size="lg"

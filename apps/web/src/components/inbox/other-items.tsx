@@ -90,6 +90,15 @@ export function Undelivered({
         label: "Dismiss",
         run: () => close("Dismissed", settle("withdraw")),
       }}
+      footer={
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() => close(`Sent to ${item.agentName}`, settle("retry"))}
+        >
+          Send Again
+        </Button>
+      }
     >
       <Asks>{title}</Asks>
       {item.unconfirmed && (
@@ -103,14 +112,7 @@ export function Undelivered({
           {item.excerpt}
         </p>
       )}
-      <div className="min-h-5 flex-1 md:flex-none" />
-      <Button
-        size="lg"
-        className="w-full"
-        onClick={() => close(`Sent to ${item.agentName}`, settle("retry"))}
-      >
-        Send Again
-      </Button>
+      <div className="h-4" />
     </ItemFrame>
   )
 }
@@ -241,6 +243,30 @@ export function VisitorComments({
             finishVisitorComment(item.spaceId, comment.id, false)
           ),
       }}
+      footer={
+        <Composer
+          ref={box}
+          layout="chat"
+          placement="inline"
+          value={replies.get(comment.id) ?? ""}
+          onChange={(text) => {
+            replies.set(comment.id, text)
+            redraw((count) => count + 1)
+          }}
+          onSubmit={() => {
+            const body = replies.get(comment.id)?.trim()
+            if (body)
+              close(`Sent to ${name}`, () =>
+                replyToVisitor(item.spaceId, comment.id, body)
+              )
+          }}
+          pending={false}
+          maxLength={VISITOR_COMMENT_MAX_LENGTH}
+          placeholder={`Reply to ${name}`}
+          label="Write a reply"
+          sendLabel="Send reply"
+        />
+      }
     >
       <div
         key={comment.id}
@@ -256,29 +282,7 @@ export function VisitorComments({
           {comment.body}
         </p>
       </div>
-      <div className="min-h-5 flex-1 md:flex-none" />
-      <Composer
-        ref={box}
-        layout="chat"
-        placement="inline"
-        value={replies.get(comment.id) ?? ""}
-        onChange={(text) => {
-          replies.set(comment.id, text)
-          redraw((count) => count + 1)
-        }}
-        onSubmit={() => {
-          const body = replies.get(comment.id)?.trim()
-          if (body)
-            close(`Sent to ${name}`, () =>
-              replyToVisitor(item.spaceId, comment.id, body)
-            )
-        }}
-        pending={false}
-        maxLength={VISITOR_COMMENT_MAX_LENGTH}
-        placeholder={`Reply to ${name}`}
-        label="Write a reply"
-        sendLabel="Send reply"
-      />
+      <div className="h-4" />
     </ItemFrame>
   )
 }

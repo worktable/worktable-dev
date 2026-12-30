@@ -1,8 +1,15 @@
 import { useNavigate } from "@tanstack/react-router"
 import { ChevronRight, ChevronUp } from "lucide-react"
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { PendingItem } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
+import {
+  aboveKeyboard,
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+} from "@worktable/ui/components/drawer"
+import { Popover, PopoverContent } from "@worktable/ui/components/popover"
 import { cn } from "@worktable/ui/lib/utils"
 import { ItemDetail } from "@/components/inbox/item-detail"
 import { ItemPlace } from "@/components/inbox/item-place"
@@ -12,6 +19,7 @@ import {
   skillChangeKey,
   usePending,
 } from "@/lib/activity"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { closedHere } from "@/lib/held-send"
 import { useCarryItem } from "@/lib/inbox-carry"
 import { itemVerb, itemWords, skillChanges } from "@/lib/inbox-words"
@@ -37,7 +45,11 @@ export default function InboxBar({ id, path }: { id: string; path: string }) {
   const nameOf = useActorName()
   const closed = useSyncExternalStore(closedHere.subscribe, closedHere.get)
   const items = usePending().data?.items ?? []
+  const narrow = useIsMobile()
   const [open, setOpen] = useState(false)
+  const bar = useRef<HTMLElement>(null)
+  /** Where a finger came down, to pull the drawer up from here. */
+  const from = useRef<number>(undefined)
   const carry = useCarryItem(id)
   const at = items.findIndex((item) => item.id === id)
   const item = items[at]
@@ -66,14 +78,6 @@ export default function InboxBar({ id, path }: { id: string; path: string }) {
         }
       : undefined
   )
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setOpen(false)
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [open])
   if (!item) return null
   const { who, title } = itemWords(item, nameOf)
   const choices = questions?.question.choices
@@ -82,51 +86,62 @@ export default function InboxBar({ id, path }: { id: string; path: string }) {
       ? choices[0]
       : undefined
   const next = items[at + 1] ?? items[at - 1]
+  const answer = (
+    <ItemPlace value={{ over: path }}>
+      <ItemDetail key={detailKey(item)} item={item} onUndone={() => go(item)} />
+    </ItemPlace>
+  )
   return (
     <section
+      ref={bar}
       aria-label="From your Inbox"
       onClickCapture={carry}
       className={cn(
-        "relative z-20 shrink-0 border-t border-border/60 bg-background pb-[env(safe-area-inset-bottom)] print:hidden",
+        "relative z-20 shrink-0 border-t border-border bg-background px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] md:pb-2 print:hidden",
+        // The top of the drawer it opens.
+        "rounded-t-2xl md:rounded-none",
         // Out of the way of someone writing in the Doc.
-        !open && "[body[data-keyboard-open]_&]:hidden"
+        "[body[data-keyboard-open]_&]:hidden"
       )}
+      onTouchStart={(event) => {
+        from.current = event.touches[0]?.clientY
+      }}
+      onTouchMove={(event) => {
+        const y = event.touches[0]?.clientY
+        if (from.current === undefined || y === undefined) return
+        if (from.current - y < 16) return
+        from.current = undefined
+        setOpen(true)
+      }}
     >
-      {open && (
-        <ItemPlace value={{ over: path }}>
-          <div className="absolute right-0 bottom-full left-0 mx-auto flex max-h-[min(36rem,70dvh)] w-full max-w-2xl animate-in flex-col overflow-hidden rounded-t-2xl border border-b-0 border-border bg-background shadow-2xl duration-200 fade-in-0 slide-in-from-bottom-4 motion-reduce:animate-none">
-            <ItemDetail
-              key={detailKey(item)}
-              item={item}
-              onUndone={() => go(item)}
-            />
-          </div>
-        </ItemPlace>
-      )}
-      <div className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-2">
+      <span
+        aria-hidden
+        className="mx-auto mb-1.5 block h-1 w-9 rounded-full bg-border md:hidden"
+      />
+      <div className="mx-auto flex max-w-2xl items-center gap-2">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="-ml-2 flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="min-w-0">
-            <span className="block truncate text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1">
+            <span className="hidden truncate text-xs text-muted-foreground md:block">
               {who}
             </span>
-            <span className="line-clamp-2 text-sm leading-[1.125rem] font-medium break-words">
+            <span className="line-clamp-2 text-[0.9375rem] leading-5 font-medium break-words md:line-clamp-1 md:text-sm">
               {title}
             </span>
           </span>
           <ChevronUp
             aria-hidden
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform",
+              "hidden size-4 shrink-0 text-muted-foreground transition-transform md:block",
               open && "rotate-180"
             )}
           />
         </button>
-        {!open && (
+        {(narrow || !open) && (
           <Button
             className="h-11"
             onClick={() =>
@@ -140,15 +155,46 @@ export default function InboxBar({ id, path }: { id: string; path: string }) {
           <Button
             variant="ghost"
             size="icon"
-            className="size-11"
+            className="-mr-2 size-11 rounded-full press-row"
             aria-label="Next in Inbox"
             title="Next in Inbox"
             onClick={() => go(next)}
           >
-            <ChevronRight />
+            <ChevronRight className="size-6" />
           </Button>
         )}
       </div>
+      {narrow ? (
+        <Drawer
+          open={open}
+          onOpenChange={setOpen}
+          repositionInputs={false}
+          fixed
+        >
+          <DrawerContent aria-describedby={undefined} style={aboveKeyboard()}>
+            <DrawerTitle className="sr-only">{title}</DrawerTitle>
+            {answer}
+          </DrawerContent>
+        </Drawer>
+      ) : (
+        <Popover
+          open={open}
+          onOpenChange={(open, { event }) => {
+            // What is in the bar closes it itself.
+            if (!bar.current?.contains(event.target as Node)) setOpen(open)
+          }}
+        >
+          <PopoverContent
+            anchor={bar}
+            side="top"
+            sideOffset={10}
+            aria-label={title}
+            className="flex max-h-[70dvh] w-[42rem] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden rounded-2xl p-0"
+          >
+            {answer}
+          </PopoverContent>
+        </Popover>
+      )}
     </section>
   )
 }

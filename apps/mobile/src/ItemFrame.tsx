@@ -28,7 +28,7 @@ export const ItemPlace = createContext<{
   over?: string
 }>({})
 
-/** To the one before or after. */
+/** To the one before or after, at either end of the last row. */
 function Step({
   icon: Icon,
   label,
@@ -49,11 +49,12 @@ function Step({
       style={({ pressed }) => [
         s.target,
         {
-          width: 72,
+          width: 48,
           height: 48,
-          borderRadius: radius.card,
-          backgroundColor: pressed ? c.press : c.inset,
-          opacity: go ? 1 : 0.4,
+          marginBottom: 2,
+          borderRadius: 24,
+          backgroundColor: pressed ? c.press : "transparent",
+          opacity: go ? 1 : 0.25,
         },
       ]}
     >
@@ -75,13 +76,14 @@ export function ItemFrame({
   visit: () => void
   /** Lets it go without answering. */
   aside?: { label: string; run: () => void }
-  /** Stays at the bottom, by the thumb. */
+  /** The last thing to press or write in. It stays by the thumb. */
   footer?: ReactNode
   children: ReactNode
 }) {
   const c = useColors()
   const { steps, close } = useContext(ItemPlace)
-  const typing = useTyping()
+  // The writing has the whole row.
+  const arrows = useTyping() ? undefined : steps
   const from = (
     <View style={[s.row, { gap: 12, marginBottom: 20 }]}>
       <ItemFace row={row} />
@@ -109,22 +111,16 @@ export function ItemFrame({
           </Text>
         )}
       </Pressable>
+      {aside && (
+        <View style={{ marginRight: -10, flexShrink: 0, maxWidth: "45%" }}>
+          <Action label={aside.label} tone={c.muted} onPress={aside.run} />
+        </View>
+      )}
     </View>
-  )
-  const letGo = aside && (
-    <Action label={aside.label} tone={c.muted} onPress={aside.run} />
   )
   if (close)
     return (
-      <Sheet
-        close={close}
-        footer={
-          <View style={{ gap: 4 }}>
-            {footer}
-            {!typing && letGo}
-          </View>
-        }
-      >
+      <Sheet close={close} footer={footer}>
         <View style={{ paddingHorizontal: 20 }}>
           {from}
           {children}
@@ -146,28 +142,21 @@ export function ItemFrame({
         {from}
         {children}
       </ScrollView>
-      {footer && (
-        <View style={{ paddingHorizontal: 12, paddingBottom: 9 }}>
-          {footer}
-        </View>
-      )}
-      {/* In the same place whatever is open, so a thumb can stay there. */}
-      {!typing && (steps || letGo) && (
+      {(footer || steps) && (
         <View
           style={{
             flexDirection: "row",
-            alignItems: "center",
-            justifyContent: steps ? "space-between" : "center",
-            minHeight: 48,
-            paddingHorizontal: 12,
-            paddingBottom: 8,
+            alignItems: "flex-end",
+            gap: 2,
+            paddingHorizontal: arrows ? 6 : 12,
+            paddingBottom: 9,
           }}
         >
-          {steps && (
-            <Step icon={ChevronLeft} label="Previous" go={steps.previous} />
+          {arrows && (
+            <Step icon={ChevronLeft} label="Previous" go={arrows.previous} />
           )}
-          {letGo}
-          {steps && <Step icon={ChevronRight} label="Next" go={steps.next} />}
+          <View style={s.fill}>{footer}</View>
+          {arrows && <Step icon={ChevronRight} label="Next" go={arrows.next} />}
         </View>
       )}
     </View>

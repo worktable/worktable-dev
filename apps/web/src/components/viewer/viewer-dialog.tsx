@@ -44,7 +44,7 @@ export function ViewerDialog({
 /** Under what is open, by the thumb: the answer to what it came with. */
 export function ViewerFoot({ children }: { children: ReactNode }) {
   return (
-    <div className="shrink-0 border-t border-border bg-background px-3 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+0.625rem)]">
+    <div className="shrink-0 border-t border-border bg-background px-3 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
         {children}
       </div>

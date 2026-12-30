@@ -1,8 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react"
+import {
+  lazy,
+  Suspense,
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { type PendingItem, type ThreadLocation } from "@worktable/types"
 import { Composer } from "@/components/composer"
 import { ItemFrame } from "@/components/inbox/item-frame"
+import { ItemPlace } from "@/components/inbox/item-place"
 import {
   GuestReviews,
   JoinRequest,
@@ -73,6 +81,7 @@ const replies = new Map<string, string>()
 /** Someone's question or message, answered or let go in place. */
 function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
   const nameOf = useActorName()
+  const { over } = useContext(ItemPlace)
   const queryClient = useQueryClient()
   const showPosted = useShowPosted()
   const box = useRef<HTMLTextAreaElement>(null)
@@ -150,15 +159,18 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
   return (
     <ItemFrame
       item={item}
-      aside={{ label: questions ? "Dismiss" : "Done", run: letGo }}
-    >
-      {questions ? (
-        <div
-          key={questions.step}
-          className="flex flex-1 animate-in flex-col duration-200 fade-in-0 slide-in-from-right-6 motion-reduce:animate-none md:flex-none"
-        >
-          <QuestionCard questions={questions} note={questions.text} />
-          <div className="mt-2.5">
+      aside={{
+        label: !questions
+          ? "Done"
+          : // Over a Doc, it isn't the drawer that goes.
+            over
+            ? "Dismiss Question"
+            : "Dismiss",
+        run: letGo,
+      }}
+      footer={
+        questions ? (
+          <div className="flex flex-col">
             <Composer
               ref={box}
               layout="chat"
@@ -174,32 +186,7 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
             />
             {questions.text.trim() && <NoteHint questions={questions} />}
           </div>
-        </div>
-      ) : (
-        <>
-          <Words
-            item={item}
-            footer={(close) => (
-              <ViewerFoot>
-                <Composer
-                  ref={viewerBox}
-                  layout="chat"
-                  placement="inline"
-                  value={reply}
-                  onChange={setReply}
-                  onSubmit={() => {
-                    close()
-                    sendReply()
-                  }}
-                  pending={false}
-                  placeholder={`Reply to ${who}`}
-                  label="Write a reply"
-                  sendLabel="Send reply"
-                />
-              </ViewerFoot>
-            )}
-          />
-          <div className="min-h-5 flex-1 md:flex-none" />
+        ) : (
           <Composer
             ref={box}
             layout="chat"
@@ -212,7 +199,39 @@ function Asked({ item, onUndone }: { item: Asked; onUndone: () => void }) {
             label="Write a reply"
             sendLabel="Send reply"
           />
-        </>
+        )
+      }
+    >
+      {questions ? (
+        <div
+          key={questions.step}
+          className="flex flex-1 animate-in flex-col duration-200 fade-in-0 slide-in-from-right-6 motion-reduce:animate-none md:flex-none"
+        >
+          <QuestionCard questions={questions} note={questions.text} />
+        </div>
+      ) : (
+        <Words
+          item={item}
+          footer={(close) => (
+            <ViewerFoot>
+              <Composer
+                ref={viewerBox}
+                layout="chat"
+                placement="inline"
+                value={reply}
+                onChange={setReply}
+                onSubmit={() => {
+                  close()
+                  sendReply()
+                }}
+                pending={false}
+                placeholder={`Reply to ${who}`}
+                label="Write a reply"
+                sendLabel="Send reply"
+              />
+            </ViewerFoot>
+          )}
+        />
       )}
     </ItemFrame>
   )

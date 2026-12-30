@@ -30,6 +30,7 @@ export function Pane({
   )
 }
 
+/** To the one before or after, at either end of the last row on a phone. */
 function Step({
   icon: Icon,
   label,
@@ -40,15 +41,15 @@ function Step({
   go?: () => void
 }) {
   return (
-    <Button
-      variant="ghost"
+    <button
+      type="button"
       aria-label={label}
       disabled={!go}
       onClick={go}
-      className="h-12 w-18 rounded-2xl bg-surface-inset"
+      className="mb-1 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full press-row text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 md:hidden [body[data-keyboard-open]_&]:hidden"
     >
       <Icon className="size-6" />
-    </Button>
+    </button>
   )
 }
 
@@ -58,72 +59,80 @@ export function ItemFrame({
   aside,
   children,
   footer,
+  pinned = false,
 }: {
   item: PendingItem
   /** Lets it go without answering. */
   aside?: { label: string; run: () => void }
   children?: ReactNode
-  /** Stays in place while the rest scrolls, at the bottom on a phone. */
+  /** The last thing to press or write in. On a phone it stays in reach. */
   footer?: ReactNode
+  /** The footer stays in reach on a large screen too. */
+  pinned?: boolean
 }) {
   const { steps, over } = useContext(ItemPlace)
-  const letGo = aside && (
-    <Button variant="ghost" size="sm" onClick={aside.run}>
-      {aside.label}
-    </Button>
-  )
+  const fade = useScrollFade<HTMLDivElement>()
+  const flows = !pinned && !over
   return (
-    <>
+    <div
+      ref={flows ? fade : undefined}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col",
+        flows &&
+          "scroll-fade touch-pan-y touch-pinch-zoom md:block md:overflow-y-auto"
+      )}
+    >
       {/* A swipe goes to the item beside it, which what scrolls has to allow. */}
-      <Pane className="touch-pan-y touch-pinch-zoom">
+      <Pane
+        className={cn(
+          "touch-pan-y touch-pinch-zoom",
+          flows && "md:overflow-visible"
+        )}
+      >
         <div
           className={cn(
             "mx-auto flex w-full max-w-2xl flex-col px-5",
             over
-              ? "py-5"
-              : "min-h-full pt-2 pb-4 md:min-h-0 md:px-7 md:pt-8 md:pb-10"
+              ? "pt-4 pb-2"
+              : "min-h-full pt-2 pb-2 md:min-h-0 md:px-7 md:pt-8"
           )}
         >
           <From item={item}>
-            {letGo && <span className="hidden md:contents">{letGo}</span>}
+            {aside && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-mr-3 text-muted-foreground max-md:h-11"
+                onClick={aside.run}
+              >
+                {aside.label}
+              </Button>
+            )}
           </From>
           {children}
         </div>
       </Pane>
-      {footer && (
+      {(footer || steps) && (
         <div
           className={cn(
-            "mx-auto w-full max-w-2xl shrink-0 px-5 pt-2 pb-2",
-            !over && "md:px-7 md:pb-6"
-          )}
-        >
-          {footer}
-        </div>
-      )}
-      {/* On a phone, in the same place whatever is open, so a thumb can stay. */}
-      {(steps || aside) && (
-        <div
-          className={cn(
-            "flex min-h-14 shrink-0 items-center px-3 pb-2 md:hidden [body[data-keyboard-open]_&]:hidden",
-            steps ? "justify-between" : "justify-center"
+            "mx-auto flex w-full max-w-2xl shrink-0 items-end gap-1 pt-1",
+            over
+              ? "px-5 pb-[max(1rem,env(safe-area-inset-bottom))]"
+              : "pb-[max(1rem,env(safe-area-inset-bottom))] md:px-7 md:pb-7",
+            !over && (steps ? "px-1.5" : "px-4"),
+            // Room for the writing once the arrows are gone.
+            "in-[[data-keyboard-open]]:px-4 in-[[data-keyboard-open]]:pb-2",
+            pinned && "md:pt-2"
           )}
         >
           {steps && (
             <Step icon={ChevronLeft} label="Previous" go={steps.previous} />
           )}
-          {aside && (
-            <Button
-              variant="ghost"
-              className="h-12 px-5 text-muted-foreground"
-              onClick={aside.run}
-            >
-              {aside.label}
-            </Button>
-          )}
+          <div className="min-w-0 flex-1">{footer}</div>
           {steps && <Step icon={ChevronRight} label="Next" go={steps.next} />}
         </div>
       )}
-    </>
+    </div>
   )
 }
 

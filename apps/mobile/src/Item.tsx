@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 import { Text, View } from "react-native"
 import { useQueryClient } from "@tanstack/react-query"
 import { randomUUID } from "expo-crypto"
@@ -274,6 +274,7 @@ function Asked({
   writing: (on: boolean) => void
 }) {
   const c = useColors()
+  const { over } = useContext(ItemPlace)
   const cache = useQueryClient()
   const { origin, workspace } = useSession()
   const follow = useFollow(nav)
@@ -356,7 +357,12 @@ function Asked({
       row={row}
       visit={visit}
       aside={{
-        label: questions ? "Dismiss" : "Done",
+        label: !questions
+          ? "Done"
+          : // Over a Doc, it isn't the sheet that goes.
+            over
+            ? "Dismiss Question"
+            : "Dismiss",
         run: () => letGo(row, undone),
       }}
       footer={

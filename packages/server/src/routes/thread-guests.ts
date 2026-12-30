@@ -11,6 +11,8 @@ import {
   ShareLinkToken,
   guestThreadPage,
 } from "@worktable/hosted-contract"
+import { serveFile } from "../file-response.ts"
+import { filesEnabled } from "../files-enabled.ts"
 import { isHumanWorkspaceOwner, publicSurfaceAuthRequired } from "../auth.ts"
 import { cameThroughGateway, isHosted } from "../hosted.ts"
 import { labEnabled } from "../labs.ts"
@@ -47,7 +49,7 @@ import {
   canInvite,
   configure,
   deliver,
-  download,
+  guestFile,
   eligibleAgents,
   ended,
   guestInput,
@@ -78,7 +80,6 @@ const operation = z.object({
     "release",
     "private",
     "reply",
-    "file",
     "view",
     "choices",
     "publish",
@@ -123,6 +124,50 @@ export async function hasInvitations(c: Context, thread: string) {
     )
   } catch {
     return false
+  }
+}
+/**
+ * A file a guest sent, for the person who invited them. They can still open
+ * it after the guest's access ends.
+ */
+export async function openGuestFile(
+  c: Context,
+  location: ThreadLocation,
+  threadId: string,
+  invite: string,
+  id: string
+) {
+  const missing = () => c.json({ error: "Attachment unavailable." }, 404)
+  if (!permitted(c) || !labEnabled("sharedThreads") || !filesEnabled())
+    return missing()
+  try {
+    const ns = await visitorCommentNamespace()
+    const inv = invites(ns, threadId).find(
+      (i) =>
+        i.id === invite &&
+        i.personKey === participantKey(c.get("identity")) &&
+        digest(i.location) === digest(location)
+    )
+    if (!inv?.posts.some((p) => p.files.some((f) => f.id === id)))
+      return missing()
+    const thread = await readThread(location, threadId)
+    const { file, read } = await guestFile(inv, thread, id)
+    const response = await serveFile(
+      c,
+      {
+        fileName: file.name,
+        size: file.size,
+        // An id is given to one file's bytes, once.
+        contentHash: id,
+        read,
+      },
+      { cacheForGood: true }
+    )
+    response.headers.set("Vary", "Cookie, Authorization, X-Worktable-Member")
+    return response
+  } catch (error) {
+    if (error instanceof GuestError) return missing()
+    throw error
   }
 }
 export async function manageGuests(
@@ -203,7 +248,7 @@ export async function manageGuests(
           )
           await configure(inv, input.settings, agents, identity, input.password)
           const token = secret()
-          await saveInvite(ns, inv, token)
+          await saveInvite(ns, inv, { token })
           panel.link =
             (config
               ? config.shareOrigin + "/s/" + config.workspaceId + "/thread"
@@ -218,12 +263,7 @@ export async function manageGuests(
           inv && inv.version === input.version,
           "The invitation changed. Refresh and try again."
         )
-        if (input.op === "file") {
-          // The inviter can still open saved files in their own conversation
-          // after guest access ends. Resolve only files in this invitation.
-          const { view } = project(inv, thread, agents)
-          panel.data = await download(inv, thread, view, input.ids[0])
-        } else if (input.op === "revoke") {
+        if (input.op === "revoke") {
           inv.closed = true
           delete inv.device
           for (const p of inv.posts)
@@ -340,7 +380,7 @@ export async function manageGuests(
             }
           }
         }
-        if (!["view", "file", "send", "choices"].includes(input.op))
+        if (!["view", "send", "choices"].includes(input.op))
           await saveInvite(ns, inv)
       }
       const activity = mine.length

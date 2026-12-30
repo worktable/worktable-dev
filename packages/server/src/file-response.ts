@@ -25,6 +25,14 @@ export interface ServedFile {
   verify?: () => { update(chunk: Uint8Array): void; ok(): boolean }
 }
 
+/** Bytes a store keeps outside the file system, `start` to `end` (exclusive). */
+export interface StoredFile {
+  fileName: string
+  contentHash: string
+  size: number
+  read: (start: number, end: number) => Promise<Uint8Array<ArrayBuffer>>
+}
+
 const SECURITY_HEADERS = {
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
   "Cross-Origin-Resource-Policy": "same-origin",
@@ -82,19 +90,24 @@ export function requestedRange(c: Context, size: number, etag: string): ByteRang
  */
 export async function serveFile(
   c: Context,
-  served: ServedFile | (Pick<ServedFile, "fileName" | "pinned" | "verify"> & {
+  served: ServedFile | StoredFile | (Pick<ServedFile, "fileName" | "pinned" | "verify"> & {
     playback: { type: string; validator: string }
   }),
   options: { cacheForGood: boolean; noStore?: boolean }
 ): Promise<Response> {
-  const size = served.pinned.size
+  const size = "read" in served ? served.size : served.pinned.size
+  const verify = "read" in served ? undefined : served.verify
+  const bytes = async (start: number, end: number, check?: ReturnType<NonNullable<typeof verify>>) =>
+    "read" in served
+      ? served.read(start, end)
+      : pinnedFileStream(served.pinned, start, end, check)
   const etag = etagOf("playback" in served ? served.playback.validator : served.contentHash)
   const v = c.req.query("v")
   const cacheControl =
     "playback" in served || options.noStore ? "private, no-store" :
     options.cacheForGood ||
     v === served.contentHash ||
-    (served.version !== undefined && v === served.version)
+    ("version" in served && served.version !== undefined && v === served.version)
       ? "private, max-age=31536000, immutable"
       : "private, no-cache"
   const inline = fileShownInline(served.fileName) && c.req.query("download") !== "1"
@@ -131,8 +144,8 @@ export async function serveFile(
   if (range) {
     // A range can't be checked against the whole file's recorded hash as it
     // goes, so a file with one is checked whole first, once per revision.
-    if (served.verify) {
-      const sound = await verifyPinnedFile(served.pinned, served.verify()).catch(() => false)
+    if (verify && "pinned" in served) {
+      const sound = await verifyPinnedFile(served.pinned, verify()).catch(() => false)
       if (!sound) {
         return Response.json(
           { error: "This file can't be read safely.", code: "SOURCE_UNAVAILABLE" },
@@ -140,7 +153,7 @@ export async function serveFile(
         )
       }
     }
-    return new Response(pinnedFileStream(served.pinned, range.start, range.end + 1), {
+    return new Response(await bytes(range.start, range.end + 1), {
       status: 206,
       headers: {
         ...headers,
@@ -149,7 +162,7 @@ export async function serveFile(
       },
     })
   }
-  return new Response(pinnedFileStream(served.pinned, 0, size, served.verify?.()), {
+  return new Response(await bytes(0, size, verify?.()), {
     headers: { ...headers, "Content-Length": String(size) },
   })
 }

@@ -28,6 +28,10 @@ export interface GuestPost {
   activity?: "working" | "queued"
   status?: string
 }
+/** A guest's file. Once an agent has it, the thread keeps it, as `kept`. */
+export interface GuestFile extends ThreadFile {
+  kept?: string
+}
 export interface GuestView {
   title: string
   reviewer: string
@@ -37,8 +41,11 @@ export interface GuestView {
   expiresAt: number
   agents: GuestAgent[]
   posts: GuestPost[]
+  /** What a message may carry, and how much of a file one request sends. */
+  attach?: { files: number; bytes: number; piece: number }
 }
 export interface GuestQuestion extends GuestPost {
+  files: GuestFile[]
   request?: string
   forwarded?: string
   review?: GuestReview
@@ -72,5 +79,4 @@ export interface GuestPanel {
   candidates?: Array<GuestPost & { version: string }>
   preview?: GuestView
   fingerprint?: string
-  data?: string
 }

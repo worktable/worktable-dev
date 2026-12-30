@@ -1,7 +1,5 @@
 import {
   Check,
-  Download,
-  FileText,
   LockKeyhole,
   Send,
   TriangleAlert,
@@ -17,25 +15,24 @@ import {
 } from "@worktable/ui/components/responsive-dialog"
 import { useMessageReveal } from "./use-message-reveal"
 import { GuestMarkdown } from "./guest-markdown"
+import { ThreadAttachment } from "./thread-attachment"
 import { ThreadReplyButton } from "./thread-reply-button"
 import {
   ConversationMessage,
   MessageActions,
 } from "@worktable/ui/components/conversation"
 import { cn } from "@worktable/ui/lib/utils"
-import { useEffect, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Button } from "@worktable/ui/components/button"
 import { Checkbox } from "@worktable/ui/components/checkbox"
-import type {
-  GuestInvitation,
-  GuestQuestion,
-  ThreadFile,
-} from "@worktable/types"
+import type { GuestInvitation, GuestQuestion } from "@worktable/types"
 import type { GuestAction } from "./use-thread-guests"
 
 interface Props {
   act: GuestAction
   inv: GuestInvitation
+  /** Where the thread is served, which its files are under. */
+  files: string
   post?: GuestQuestion
   /** Its agent can't take a guest's message yet, and why. */
   blocked?: string
@@ -48,6 +45,7 @@ interface Props {
 export default function GuestRow({
   act,
   inv,
+  files,
   post,
   blocked,
   delivery,
@@ -247,9 +245,24 @@ export default function GuestRow({
         >
           {quote}
           {post.body && <GuestMarkdown body={post.body} />}
-          {post.files.map((file) => (
-            <Attachment key={file.id} inv={inv} act={act} file={file} />
-          ))}
+          {post.files.length > 0 && (
+            <div className="mt-1.5 flex flex-col items-start gap-1.5">
+              {post.files.map((file) => (
+                <ThreadAttachment
+                  key={file.id}
+                  file={file}
+                  path={
+                    files +
+                    (file.kept
+                      ? "/files/" + file.kept
+                      : "/guests/" + inv.id + "/files/" + file.id)
+                  }
+                  // Until an agent has it, only this conversation does.
+                  apart={!file.kept}
+                />
+              ))}
+            </div>
+          )}
         </ConversationMessage>
       ) : (
         <div
@@ -363,73 +376,5 @@ export function ShareAnswer({
         <span className="truncate">Share with {inv.name ?? "guest"}</span>
       </Button>
     </div>
-  )
-}
-function Attachment({
-  act,
-  inv,
-  file,
-}: {
-  act: GuestAction
-  inv: GuestInvitation
-  file: ThreadFile
-}) {
-  const [url, setUrl] = useState("")
-  const [text, setText] = useState("")
-  useEffect(
-    () => () => {
-      if (url) URL.revokeObjectURL(url)
-    },
-    [url]
-  )
-  const image = /\.(png|jpg|jpeg|gif|webp)$/i.exec(file.name)?.[1]
-  async function load() {
-    const response = await act("file", inv, { ids: [file.id] })
-    if (response?.data === undefined) return
-    const bytes = Uint8Array.from(atob(response.data), (c) => c.charCodeAt(0))
-    if (/\.(txt|md|csv)$/i.test(file.name))
-      setText(new TextDecoder().decode(bytes.slice(0, 65536)))
-    setUrl(
-      URL.createObjectURL(
-        new Blob([bytes], {
-          type: image
-            ? "image/" + (image === "jpg" ? "jpeg" : image)
-            : "application/octet-stream",
-        })
-      )
-    )
-  }
-  return url ? (
-    <div className="space-y-1">
-      {image && (
-        <img src={url} alt={file.name} className="max-h-64 rounded-xl" />
-      )}
-      {text && (
-        <pre className="max-h-64 overflow-auto rounded-lg bg-surface-inset p-3 text-xs">
-          {text}
-        </pre>
-      )}
-      <a
-        className="inline-flex max-w-full items-center gap-1.5 text-sm text-primary-text hover:underline"
-        download={file.name}
-        href={url}
-      >
-        <Download className="size-4 shrink-0" />
-        <span className="truncate">
-          <span className="sr-only">Download </span>
-          {file.name}
-        </span>
-      </a>
-    </div>
-  ) : (
-    <Button
-      variant="outline"
-      size="xs"
-      className="max-w-full"
-      onClick={() => void load()}
-    >
-      <FileText />
-      <span className="truncate">{file.name}</span>
-    </Button>
   )
 }

@@ -109,12 +109,18 @@ export function byCapability(ns: Namespace, token: string): Invite {
   check(row)
   return JSON.parse(row.payload)
 }
-export function guestBytes(invite: string, id: string) {
+/** Bytes `from` to `to` (exclusive) of a file only the private store has. */
+export function guestBytes(
+  invite: string,
+  id: string,
+  from: number,
+  to: number
+) {
   const row = guestDatabase()
-    ?.query<{ bytes: Uint8Array }, [string, string]>(
-      "SELECT bytes FROM guest_files WHERE invite=? AND id=?"
+    ?.query<{ bytes: Uint8Array }, [number, number, string, string]>(
+      "SELECT substr(bytes,?,?) AS bytes FROM guest_files WHERE invite=? AND id=?"
     )
-    .get(invite, id)
+    .get(from + 1, to - from, invite, id)
   check(row, "This file is unavailable.")
   return Buffer.from(row.bytes)
 }
@@ -163,8 +169,16 @@ export function waitForGuestChange(
 export async function saveInvite(
   ns: Namespace,
   inv: Invite,
-  token?: string,
-  files: { id: string; bytes: Buffer }[] = []
+  {
+    token,
+    files = [],
+    drop = [],
+  }: {
+    token?: string
+    files?: { id: string; bytes: Buffer }[]
+    /** Files the thread now keeps, by their id here. */
+    drop?: string[]
+  } = {}
 ) {
   let notify: string | undefined
   const payload = JSON.stringify({
@@ -187,7 +201,7 @@ export async function saveInvite(
       if (files.length || token) {
         const usage = db
           .query<{ bytes: number }, []>(
-            "SELECT page_count*page_size AS bytes FROM pragma_page_count,pragma_page_size"
+            "SELECT (page_count-freelist_count)*page_size AS bytes FROM pragma_page_count,pragma_freelist_count,pragma_page_size"
           )
           .get()
         check(
@@ -247,6 +261,8 @@ export async function saveInvite(
           file.id,
           file.bytes,
         ])
+      for (const id of drop)
+        db.run("DELETE FROM guest_files WHERE invite=? AND id=?", [inv.id, id])
     }).immediate()
     noteStorageChange(visitorCommentStoreFile())
     notifyStoreChange()

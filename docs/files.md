@@ -917,6 +917,13 @@ backup preserves private guest messages and files in the visitor store.
 Restored guest invitations are closed. Passwords, browser grants and pending
 review authority do not return with them.
 
+A guest's file has one copy. The visitor store keeps it until an agent is sent
+the message, then the thread does and the guest's page opens it from there
+(`thread-guests.ts`). A guest's page sends files in pieces, which wait among
+the staged files until their message is sent (`thread-guest-uploads.ts`).
+Proved by `thread-guests.test.ts`: a photo sent in pieces comes back byte for
+byte, and a file the thread keeps is no longer in the visitor store.
+
 ## Versions side by side
 
 ### 17. The previous release opens what this one wrote

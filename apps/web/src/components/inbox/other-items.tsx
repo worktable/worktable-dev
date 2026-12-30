@@ -331,11 +331,12 @@ export function GuestReviews({ item }: { item: Kind<"threadRequest"> }) {
   const nameOf = useActorName()
   const queryClient = useQueryClient()
   const queryKey = ["thread-guests", item.threadId]
+  const files = `${threadBase(locationOf(item))}/${item.threadId}`
   const request = (body: object) =>
-    fetchJSON<GuestPanel>(
-      `${threadBase(locationOf(item))}/${item.threadId}/guests`,
-      { method: "POST", body: JSON.stringify(body) }
-    )
+    fetchJSON<GuestPanel>(`${files}/guests`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
   const panel = useQuery({ queryKey, queryFn: () => request({ op: "list" }) })
   const act: GuestAction = async (op, inv, fields) => {
     try {
@@ -345,10 +346,8 @@ export function GuestReviews({ item }: { item: Kind<"threadRequest"> }) {
         version: inv?.version,
         ...fields,
       })
-      if (op !== "file") {
-        queryClient.setQueryData(queryKey, result)
-        await dropPending(queryClient, [])
-      }
+      queryClient.setQueryData(queryKey, result)
+      await dropPending(queryClient, [])
       return result
     } catch (error) {
       toast.error(
@@ -369,12 +368,18 @@ export function GuestReviews({ item }: { item: Kind<"threadRequest"> }) {
       <Suspense>
         {live.flatMap((inv) => [
           ...(inv.waiting
-            ? [<GuestRow key={inv.id} act={act} inv={inv} />]
+            ? [<GuestRow key={inv.id} files={files} act={act} inv={inv} />]
             : []),
           ...inv.posts
             .filter((post) => post.request && !post.decision)
             .map((post) => (
-              <GuestRow key={post.id} act={act} inv={inv} post={post} />
+              <GuestRow
+                key={post.id}
+                files={files}
+                act={act}
+                inv={inv}
+                post={post}
+              />
             )),
         ])}
       </Suspense>

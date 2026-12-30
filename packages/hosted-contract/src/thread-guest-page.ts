@@ -81,6 +81,8 @@ a{color:var(--primary-text);font-size:14px}
 p,pre{white-space:pre-wrap;margin:0}p+p{margin-top:8px}
 pre{background:var(--card);padding:12px;border-radius:8px;overflow:auto}
 img{display:block;max-width:100%;max-height:42vh;border-radius:12px;margin-block:10px}
+[data-photo]{display:block;padding:0;min-height:0;border-radius:12px;margin-top:6px}
+[data-photo] img{margin:0}
 table{border-collapse:collapse;display:block;overflow:auto}td,th{padding:6px;border:1px solid var(--line)}
 body:not(.joined) #page{max-width:26rem;justify-content:center;padding-block:36px}
 body:not(.joined) header{flex-direction:column;text-align:center;position:static;border:0;padding:0 0 18px}
@@ -110,7 +112,8 @@ textarea{resize:none;display:block;min-width:0;height:44px;max-height:25dvh;outl
 #mentions [aria-selected=true]{background:var(--surface-hover)}
 #preview{background:var(--card);color:inherit;width:min(90vw,40rem);border-radius:18px;box-shadow:var(--shadow)}
 #preview::backdrop{background:rgb(0 0 0/.35)}
-#preview div{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+#preview div{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+#preview b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #preview img{margin:auto;max-height:70dvh}
 svg{flex:none}
 [data-reply],#field #context button{min-height:24px;width:24px;height:24px;border-radius:50%;padding:0}
@@ -121,6 +124,7 @@ svg{flex:none}
 [data-body] ul,[data-body] ol{padding-inline-start:1.5em}
 #details [data-activity]:empty{display:none}
 #files:empty{display:none}
+#files small{padding:6px 9px;font-variant-numeric:tabular-nums}
 #files{display:flex;gap:4px;flex-wrap:wrap;padding:6px 6px 4px}
 .chip{display:flex;max-width:100%;padding-left:9px;align-items:center;border-radius:12px}
 .chip button:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
@@ -129,7 +133,7 @@ svg{flex:none}
 [hidden]{display:none!important}
 </style></head><body>
 ${GUEST_ROWS}
-<dialog id="preview" aria-labelledby="filename"><div><b id="filename"></b><button type="button" aria-label="Close preview">${icon("M6 6l12 12M18 6 6 18")}</button></div><section></section></dialog>
+<dialog id="preview" aria-labelledby="filename"><div><b id="filename"></b><a hidden>Download</a><button type="button" aria-label="Close preview">${icon("M6 6l12 12M18 6 6 18")}</button></div><section></section></dialog>
 <div id="page">
 <header><span hidden>Worktable</span>${GUEST_ICON}<div><h1 id="title">Opening invitation&hellip;</h1><small id="meta"></small></div>
 <details id="details"><summary aria-label="Thread info">${icon("M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v5 M12 8h.01", 19)}</summary><div><strong></strong><small></small><small data-activity></small></div></details></header>
@@ -160,7 +164,11 @@ const token=location.hash.slice(1);let key;
 const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node};
 const error=message=>$("#notice").textContent=message;
 const main=$("main"),join=$("#join"),write=$("#write"),box=$("textarea"),upload=$("#upload");
-let device,cursor,controller,requestId,view,recipient,replyId,privateMode,urls=[],refreshTimer,retry=2000;
+let device,cursor,controller,requestId,view,recipient,replyId,privateMode,urls=[],files=[],refreshTimer,retry=2000;
+// Opened files stay as they are when the conversation is drawn again.
+const opened=new Map();
+const isImage=name=>/\.(png|jpe?g|gif|webp)$/i.test(name),isText=name=>/\.(txt|csv|md)$/i.test(name);
+const sizeOf=bytes=>bytes<1048576?Math.ceil(bytes/1024)+" KB":(bytes/1048576).toFixed(1)+" MB";
 function explain(data){
  if(data.access==="view")return "View only";
  if(data.access==="participate")return "You can message the person who invited you.";
@@ -171,14 +179,17 @@ function clear(){
  main.replaceChildren();for(const url of urls)URL.revokeObjectURL(url);urls=[];
 }
 function stop(paused=false){
- document.body.classList.remove("joined");cursor=null;view=null;clear();
+ document.body.classList.remove("joined");cursor=null;view=null;clear();forget(()=>true);
  $("footer").hidden=true;join.hidden=true;$("#details").open=false;$("#context").hidden=true;
  closeActions();$("#preview").close();hidePicker();
  for(const node of document.querySelectorAll("#details strong,#details small,#meta,#excerpt,#reply-name,#personal span,#filename"))node.textContent="";
  $("#title").textContent="Shared thread";box.placeholder="";box.removeAttribute("aria-description");
  // Keep only the guest's unsent draft and its intended recipient during a pause.
  if(paused)return;
- recipient=replyId=undefined;privateMode=false;box.value="";upload.value="";$("#files").replaceChildren();requestId=null;
+ recipient=replyId=undefined;privateMode=false;box.value="";files=[];$("#files").replaceChildren();requestId=null;
+}
+function forget(gone){
+ for(const [id,file] of opened)if(gone(id)){if(file.url)URL.revokeObjectURL(file.url);nearby.unobserve(file.node);opened.delete(id)}
 }
 class ConnectionError extends Error {}
 async function call(op,fields={},signal){
@@ -200,22 +211,69 @@ async function call(op,fields={},signal){
  // fetch resolves on headers. The connection can also drop while reading.
  return res.json().catch(interrupted);
 }
-function attachment(parent,file){
- const button=el("button",file.name+" · "+Math.ceil(file.size/1024)+" KB");
- button.type="button";button.dataset.file="";parent.append(button);
- button.onclick=async()=>{
-  button.disabled=true;
-  try{
-   const {data}=await call("file",{id:file.id});
-   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
-   const type=/\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase();
-   const blob=new Blob([bytes],{type:type?"image/"+(type==="jpg"?"jpeg":type):"application/octet-stream"});
-   const url=URL.createObjectURL(blob);urls.push(url);
-   if(type){const img=el("img");img.alt=file.name;img.src=url;button.after(img)}
-   else if(/\.(txt|csv|md)$/i.test(file.name))button.after(el("pre",new TextDecoder().decode(bytes.slice(0,65536))));
-   const download=el("a","Download "+file.name);download.download=file.name;download.href=url;button.replaceWith(download);
-  }catch(e){button.disabled=false;error(e.message)}
+/** For requests that are safe to repeat: ride out a dropped connection. */
+async function steady(op,fields){
+ for(let tries=0;;tries++){
+  try{return await call(op,fields)}
+  catch(e){
+   if(!(e instanceof ConnectionError)||tries===3)throw e;
+   await new Promise(done=>setTimeout(done,1000*2**tries));
+  }
  }
+}
+async function receive(file){
+ const parts=[];let got=0;
+ while(got<file.size){
+  const {data}=await steady("file",{id:file.id,from:got});
+  const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+  if(!bytes.length)break;
+  parts.push(bytes);got+=bytes.length;
+ }
+ if(got!==file.size)throw Error("This file is unavailable.");
+ const type=isImage(file.name)?"image/"+file.name.split(".").pop().toLowerCase().replace("jpg","jpeg"):"application/octet-stream";
+ return new Blob(parts,{type});
+}
+// Photos load as they come near the screen, one at a time.
+let arriving=Promise.resolve();
+const nearby=new IntersectionObserver(entries=>{
+ for(const entry of entries)if(entry.isIntersecting){nearby.unobserve(entry.target);arriving=arriving.then(()=>entry.target.load?.(true))}
+},{rootMargin:"600px"});
+function attachment(parent,file){
+ let held=opened.get(file.id);
+ if(!held){
+  const button=el("button",file.name+" · "+sizeOf(file.size));
+  button.type="button";button.dataset.file="";
+  const node=el("div");node.append(button);
+  held={node};opened.set(file.id,held);
+  node.load=async quiet=>{
+   if(held.url||button.disabled||opened.get(file.id)!==held)return;
+   button.disabled=true;
+   try{
+    const blob=await receive(file);
+    if(opened.get(file.id)!==held)return;
+    const near=atEnd(140);
+    held.url=URL.createObjectURL(blob);
+    if(isImage(file.name)){
+     const photo=el("button"),img=el("img");photo.type="button";photo.dataset.photo="";
+     img.alt=file.name;img.src=held.url;photo.append(img);photo.onclick=()=>showFile(blob,file.name,true);
+     await img.decode();node.replaceChildren(photo);
+    }else{
+     const download=el("a","Download "+file.name);download.download=file.name;download.href=held.url;
+     node.replaceChildren(download);
+     if(isText(file.name))node.prepend(el("pre",await blob.slice(0,65536).text()));
+    }
+    if(near)scrollTo(0,document.body.scrollHeight);
+   }catch(e){
+    // A photo that can't be shown can still be saved.
+    if(held.url){
+     const download=el("a","Download "+file.name);download.download=file.name;download.href=held.url;node.replaceChildren(download);
+    }else if(!quiet)error(e.message);
+   }finally{button.disabled=false}
+  };
+  button.onclick=()=>node.load();
+  if(isImage(file.name))nearby.observe(node);
+ }
+ parent.append(held.node);
 }
 function appendContent(parent,part){
  if(typeof part==="string"){parent.append(document.createTextNode(part));return}
@@ -229,6 +287,7 @@ function appendContent(parent,part){
  for(const child of part.children)appendContent(node,child);
  parent.append(node);
 }
+const atEnd=margin=>innerHeight+scrollY>=document.body.scrollHeight-margin;
 const expiry=time=>new Date(time).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
 function draw(data){
  if(data.unchanged)return;
@@ -244,7 +303,7 @@ function draw(data){
   $("#meta").textContent=data.paused?"This thread will reopen automatically.":"This page will open when you’re approved.";
   return;
  }
- const first=!view,near=innerHeight+scrollY>=document.body.scrollHeight-140;
+ const first=!view,near=atEnd(140);
  document.body.classList.add("joined");view=data.view;
  $("#title").textContent=view.title;
  $("#details strong").textContent="With "+view.reviewer+" · Until "+expiry(view.expiresAt);
@@ -302,6 +361,8 @@ function draw(data){
   main.append(article);
   if(last&&post.at>Number(last)&&!unread)unread=article;
  }
+ const kept=new Set(view.posts.flatMap(post=>post.files.map(file=>file.id)));
+ forget(id=>!kept.has(id));
  for(const [name,state] of activity){
   const progress=$("#typing").content.firstElementChild.cloneNode(true);
   progress.setAttribute("aria-label","Show "+name+"’s progress");
@@ -312,11 +373,11 @@ function draw(data){
  $("#details [data-activity]").textContent=Array.from(activity,([name,state])=>name+(state==="working"?" is working":" is queued")).join(" · ");
  // Only choose a default for a fresh composer. An update must never
  // redirect an in-progress draft to another person or agent.
- if(first&&!box.value&&!upload.files.length&&!replyId){
+ if(first&&!box.value&&!files.length&&!replyId){
   privateMode=localStorage.getItem(key+":private")==="yes" ||
    (view.review==="off" && localStorage.getItem(key+":recipient")==="private");
   recipient=privateMode?undefined:directAgent()?.id;
- }else if(!box.value&&!upload.files.length&&!replyId&&!privateMode&&!recipient){
+ }else if(!box.value&&!files.length&&!replyId&&!privateMode&&!recipient){
   recipient=directAgent()?.id;
  }
  $("footer").hidden=false;write.hidden=view.access==="view";$("#readonly").hidden=!write.hidden;
@@ -324,7 +385,7 @@ function draw(data){
  if(first&&unread)unread.scrollIntoView();else if(near||first)scrollTo(0,document.body.scrollHeight);
  seen();
 }
-function seen(){if(view&&view.posts.length&&!document.hidden&&innerHeight+scrollY>=document.body.scrollHeight-80)localStorage.setItem(key+":seen",String(view.posts.at(-1).at))}
+function seen(){if(view&&view.posts.length&&!document.hidden&&atEnd(80))localStorage.setItem(key+":seen",String(view.posts.at(-1).at))}
 addEventListener("scroll",seen,{passive:true});
 function directAgent(){
  return view?.agents.find(agent=>agent.id===view.directAgentId);
@@ -443,15 +504,17 @@ const preview=$("#preview");
 let previewUrl;
 preview.querySelector("button").onclick=()=>preview.close();
 preview.onclose=()=>{if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;preview.querySelector("section").replaceChildren()};
-async function showFile(file){
- const content=preview.querySelector("section");
- $("#filename").textContent=file.name;
+async function showFile(file,name,save){
+ const content=preview.querySelector("section"),link=preview.querySelector("a");
+ $("#filename").textContent=name;
+ previewUrl=URL.createObjectURL(file);
+ link.hidden=!save;link.href=previewUrl;link.download=name;
  preview.showModal();
- if(/\.(png|jpe?g|gif|webp)$/i.test(file.name)){
-  const image=el("img");image.alt=file.name;previewUrl=URL.createObjectURL(file);image.src=previewUrl;content.append(image);
- }else if(/\.(txt|md|csv)$/i.test(file.name)){
+ if(isImage(name)){
+  const image=el("img");image.alt=name;image.src=previewUrl;content.append(image);
+ }else if(isText(name)){
   const text=el("pre");content.append(text);text.textContent=await file.slice(0,65536).text();
- }else content.append(el("p","Preview unavailable · "+Math.ceil(file.size/1024)+" KB"));
+ }else content.append(el("p","Preview unavailable · "+sizeOf(file.size)));
 }
 function closeActions(){
  $("#actions").hidden=true;$("#attach").setAttribute("aria-expanded","false");
@@ -467,23 +530,44 @@ $("#personal").onclick=()=>{
  if(box.disabled)return;
  preferPrivate(true);setRecipient(undefined);box.focus();
 };
-const ready=()=>{write.querySelector("[type=submit]").disabled=upload.disabled||!!(recipient&&!view?.agents.some(a=>a.id===recipient))||!!(replyId&&!view?.posts.some(p=>p.id===replyId))||(!box.value.trim()&&!upload.files.length)};
-upload.onchange=()=>{
- const list=$("#files");list.replaceChildren();requestId=null;
- for(const file of upload.files){
+const ready=()=>{write.querySelector("[type=submit]").disabled=upload.disabled||!!(recipient&&!view?.agents.some(a=>a.id===recipient))||!!(replyId&&!view?.posts.some(p=>p.id===replyId))||(!box.value.trim()&&!files.length)};
+function excess(){
+ const {files:count,bytes}=view?.attach??{files:5,bytes:4194304};
+ if(files.length>count||files.reduce((total,f)=>total+f.size,0)>bytes)return "Choose up to "+count+" files, "+bytes/1048576+" MB in all.";
+}
+function attachFiles(next){
+ const list=$("#files");files=next;list.replaceChildren();requestId=null;
+ for(const file of files){
   const chip=el("div");chip.className="chip";
   const remove=el("button","×");remove.type="button";remove.setAttribute("aria-label","Remove "+file.name);
-  remove.onclick=()=>{
-   if(upload.disabled)return;
-   const next=new DataTransfer();
-   for(const item of upload.files)if(item!==file)next.items.add(item);
-   upload.files=next.files;upload.onchange();
-  };
-  const open=el("button",file.name);open.type="button";open.onclick=()=>showFile(file);
+  remove.onclick=()=>{if(!upload.disabled)attachFiles(files.filter(item=>item!==file))};
+  const open=el("button",file.name);open.type="button";open.onclick=()=>showFile(file,file.name);
   chip.append(open,remove);list.append(chip);
  }
- ready();
+ error(excess()??"");ready();
+}
+upload.onchange=()=>{const more=Array.from(upload.files);upload.value="";attachFiles([...files,...more])};
+box.onpaste=event=>{
+ const more=Array.from(event.clipboardData?.files??[]);
+ if(!more.length||upload.disabled||view?.access==="view")return;
+ event.preventDefault();attachFiles([...files,...more]);
 };
+const base64=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]??"");reader.onerror=()=>reject(Error("Couldn’t read this file. Choose it again."));reader.readAsDataURL(blob)});
+/** Send the files ahead of their message, a piece at a time. The answer says
+ *  how much arrived, so sending again goes on from there. */
+async function sendAhead(id,piece){
+ const status=el("small");status.setAttribute("role","status");$("#files").append(status);
+ const total=files.reduce((sum,f)=>sum+f.size,0);let sent=0;
+ for(const [index,file] of files.entries()){
+  let at=0;
+  while(at<file.size){
+   status.textContent="Sending "+Math.floor((sent+at)/total*100)+"%";
+   at=(await steady("piece",{id,index,from:at,data:await base64(file.slice(at,at+piece))})).received;
+  }
+  sent+=file.size;
+ }
+ status.textContent="Sending…";
+}
 function resize(){
  const measure=$("#measure");
  measure.textContent=box.value+"\u200b";
@@ -501,17 +585,18 @@ join.onsubmit=write.onsubmit=async event=>{
    const joined=await call("join",{name:$("#name").value,password:$("#password").value||undefined});
    draw(joined);$("#password").value="";
   }else{
-   const files=Array.from(upload.files);
-   if(files.length>5||files.reduce((total,f)=>total+f.size,0)>4194304)throw Error("Choose up to 5 files totalling 4 MB.");
+   if(excess())throw Error(excess());
    if(!box.value.trim()&&!files.length)return;
    requestId??=crypto.randomUUID();
    const body=box.value,agent=recipient;hidePicker();closeActions();box.disabled=true;upload.disabled=true;
-   const payload=await Promise.all(files.map(async file=>({name:file.name,data:await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file)})})));
-   draw(await call("post",{id:requestId,body,agent,inReplyTo:replyId,files:payload}));
+   const attach=view.attach,message={id:requestId,body,agent,inReplyTo:replyId};
+   if(attach&&files.length)await sendAhead(requestId,attach.piece);
+   draw(await steady("post",attach?{...message,uploads:files.map(f=>({name:f.name,size:f.size}))}
+    :{...message,files:await Promise.all(files.map(async f=>({name:f.name,data:await base64(f)})))}));
    if(!view)return;
-   box.value="";box.oninput();upload.value="";upload.onchange();setRecipient(privateMode?undefined:directAgent()?.id);scrollTo(0,document.body.scrollHeight);
+   box.value="";box.oninput();attachFiles([]);setRecipient(privateMode?undefined:directAgent()?.id);scrollTo(0,document.body.scrollHeight);
   }
- }catch(e){error(e.message)}
+ }catch(e){error(e.message);$("#files small")?.remove()}
  finally{button.disabled=false;box.disabled=false;upload.disabled=false;ready();listen()}
 };
 (async()=>{try{

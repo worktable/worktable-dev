@@ -8,6 +8,7 @@ import { writtenInAppByPerson } from "./written-in-app.ts"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import {
+  THREAD_FILE_LIMIT,
   ThreadFileName,
   threadLifetimeChoice,
   messageAsks,
@@ -62,6 +63,13 @@ import {
   removeThreadUpload,
 } from "./thread-files.ts"
 import { stageUploadBody } from "./file-uploads.ts"
+import {
+  forgetGuestUploads,
+  guestUploads,
+  keepGuestPiece,
+  MESSAGE_FILE_BYTES,
+  PIECE_BYTES,
+} from "./thread-guest-uploads.ts"
 import { pinnedFileStream } from "./file-revision.ts"
 import { filesEnabled } from "./files-enabled.ts"
 import { readThread, threadsDir, threadTitleChosen } from "./thread-store.ts"
@@ -88,7 +96,8 @@ import {
 } from "./thread-guest-store.ts"
 
 const day = 86400000
-const fileLimit = 4 * 1024 * 1024
+/** What an older guest page sends and opens in one request. */
+const INLINE_FILE_BYTES = 4 * 1024 * 1024
 export const settings = z.object({
   access: z.enum(["view", "participate", "ask"]),
   review: z.enum(["both", "questions", "off"]),
@@ -98,7 +107,7 @@ export const settings = z.object({
 })
 export const passwordInput = z.string().min(8).max(128)
 export const guestInput = z.object({
-  op: z.enum(["read", "join", "post", "file", "wait"]),
+  op: z.enum(["read", "join", "post", "file", "piece", "wait"]),
   device: z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
   name: z
     .string()
@@ -116,8 +125,34 @@ export const guestInput = z.object({
     .array(z.object({ name: ThreadFileName, data: z.string().max(5600000) }))
     .max(5)
     .default([]),
+  /** Files already sent in pieces for this message, in order. */
+  uploads: z
+    .array(
+      z.object({
+        name: ThreadFileName,
+        size: z.number().int().nonnegative().max(MESSAGE_FILE_BYTES),
+      })
+    )
+    .max(THREAD_FILE_LIMIT)
+    .default([]),
+  /** A piece of a file: which of the message's files, where it starts. */
+  index: z
+    .number()
+    .int()
+    .min(0)
+    .max(THREAD_FILE_LIMIT - 1)
+    .optional(),
+  from: z.number().int().nonnegative().optional(),
+  data: z
+    .string()
+    .max(Math.ceil(PIECE_BYTES / 3) * 4)
+    .optional(),
   cursor: z.string().max(100).optional(),
 })
+function decoded(data: string) {
+  check(/^[a-zA-Z0-9+/]*={0,2}$/.test(data))
+  return Buffer.from(data, "base64")
+}
 export function canInvite(
   identity: TokenIdentity,
   location: ThreadLocation,
@@ -362,7 +397,9 @@ function postView(p: GuestQuestion): GuestPost {
     kind: p.kind,
     at: p.at,
     body: p.body,
-    files: filesEnabled() ? p.files : [],
+    files: filesEnabled()
+      ? p.files.map(({ id, name, size }) => ({ id, name, size }))
+      : [],
     inReplyTo: p.inReplyTo,
     activity: p.activity,
     agent: p.agent,
@@ -503,6 +540,15 @@ export function project(
       ? allowed[0]?.id
       : undefined
   const view: GuestView = {
+    ...(filesEnabled() && inv.access !== "view"
+      ? {
+          attach: {
+            files: THREAD_FILE_LIMIT,
+            bytes: MESSAGE_FILE_BYTES,
+            piece: PIECE_BYTES,
+          },
+        }
+      : {}),
     directAgentId,
     title: inv.title,
     reviewer: inviter,
@@ -559,33 +605,67 @@ export function project(
   return { view, panel }
 }
 
-export async function download(
+/** A file in the guest's conversation, wherever its only copy is. */
+export async function guestFile(inv: Invite, thread: Thread, id: string) {
+  const sent = inv.posts.flatMap((p) => p.files).find((f) => f.id === id)
+  if (sent && !sent.kept)
+    return {
+      file: sent,
+      read: async (from: number, to: number) =>
+        guestBytes(inv.id, id, from, to),
+    }
+  const found = await openThreadFile(
+    threadsDir(thread.location),
+    thread,
+    sent?.kept ?? id
+  )
+  check(found, "This file is unavailable.")
+  return {
+    file: found.file,
+    read: async (from: number, to: number) =>
+      Buffer.from(
+        await new Response(
+          pinnedFileStream(found.pinned, from, to)
+        ).arrayBuffer()
+      ),
+  }
+}
+
+/** What the guest's page asked for of a file: a piece, or all of a small one. */
+async function download(
   inv: Invite,
   thread: Thread,
   view: GuestView,
-  id?: string
+  id?: string,
+  from?: number
 ) {
   check(id && filesEnabled())
-  const file = view.posts.flatMap((p) => p.files).find((f) => f.id === id)
-  check(file)
-  if (inv.posts.some((p) => p.files.some((f) => f.id === id)))
-    return guestBytes(inv.id, id).toString("base64")
-  check(file.size <= fileLimit, "Ask the sender for a smaller file.")
-  const found = await openThreadFile(threadsDir(thread.location), thread, id)
-  check(found && found.file.name === file.name && found.file.size === file.size)
-  return Buffer.from(
-    await new Response(
-      pinnedFileStream(found.pinned, 0, file.size)
-    ).arrayBuffer()
-  ).toString("base64")
+  const shown = view.posts.flatMap((p) => p.files).find((f) => f.id === id)
+  check(shown)
+  check(
+    from !== undefined || shown.size <= INLINE_FILE_BYTES,
+    "Reload this page to open this file."
+  )
+  const { file, read } = await guestFile(inv, thread, id)
+  check(file.name === shown.name && file.size === shown.size)
+  const start = Math.min(from ?? 0, file.size)
+  const end =
+    from === undefined ? file.size : Math.min(start + PIECE_BYTES, file.size)
+  return (await read(start, end)).toString("base64")
 }
 
 function checkGuestFileQuota(inv: Invite, all: GuestQuestion[], bytes: number) {
-  const usage = (posts: GuestQuestion[]) =>
-    posts.reduce((sum, p) => sum + p.files.reduce((n, f) => n + f.size, 0), 0)
+  const usage = (posts: GuestQuestion[], held: boolean) =>
+    posts
+      .flatMap((p) => p.files)
+      .reduce((sum, f) => (held && f.kept ? sum : sum + f.size), bytes)
+  const mb = 1024 * 1024
   check(
-    usage(inv.posts) + bytes <= 32 * 1024 * 1024 &&
-      usage(all) + bytes <= 128 * 1024 * 1024,
+    // Only the private store has these, and it is small.
+    usage(inv.posts, true) <= 64 * mb &&
+      usage(all, true) <= 128 * mb &&
+      usage(inv.posts, false) <= 256 * mb &&
+      usage(all, false) <= 1024 * mb,
     "File storage is full. Send text instead."
   )
 }
@@ -629,10 +709,10 @@ export async function deliver(
             filesEnabled() && staged.length < 10,
             "Send fewer files together."
           )
-          const bytes = guestBytes(inv.id, file.id)
+          const bytes = guestBytes(inv.id, file.id, 0, file.size)
           const upload = await stageUploadBody(
             new Response(bytes),
-            fileLimit,
+            MESSAGE_FILE_BYTES,
             threadUploadAdmission(participant.id, bytes.length)
           )
           check(upload)
@@ -693,7 +773,18 @@ export async function deliver(
       p.decision = "sent"
       p.decidedAt = Date.now()
     }
-    await saveInvite(ns, inv)
+    // The thread has the files now, so the private store needn't.
+    const kept = threadFilesIn(forwarded.body)
+    const drop: string[] = []
+    for (const file of posts.flatMap((p) => p.files)) {
+      const at = kept.findIndex(
+        (f) => f.name === file.name && f.size === file.size
+      )
+      if (at < 0) continue
+      file.kept = kept.splice(at, 1)[0]!.id
+      drop.push(file.id)
+    }
+    await saveInvite(ns, inv, { drop })
   } finally {
     for (const id of staged) removeThreadUpload(participant.id, id)
   }
@@ -796,16 +887,32 @@ export async function visit(
     return { waiting: true, cursor: digest([inv.id, inv.version]) }
   const agents =
     inv.access === "ask" ? await eligibleAgents(identity, thread) : []
-  if (input.op === "post") {
+  if (input.op === "piece" || input.op === "post")
     check(
       inv.access !== "view" &&
         input.id &&
         z.string().uuid().safeParse(input.id).success
     )
+  const all = () => invites(ns, inv.thread).flatMap((i) => i.posts)
+  if (input.op === "piece") {
+    check(filesEnabled() && input.index !== undefined && input.data)
+    const bytes = decoded(input.data)
+    checkGuestFileQuota(inv, all(), (input.from ?? 0) + bytes.length)
+    return {
+      received: await keepGuestPiece(
+        inv.id,
+        input.id!,
+        input.index,
+        input.from ?? 0,
+        bytes
+      ),
+    }
+  }
+  if (input.op === "post") {
     const prior = inv.posts.find((p) => p.id === input.id)
     if (!prior) {
       check(
-        input.body.trim() || input.files.length,
+        input.body.trim() || input.files.length || input.uploads.length,
         "Write something or attach a file."
       )
       const agent = agents.find(
@@ -819,30 +926,32 @@ export async function visit(
           ),
           "This message is no longer shared."
         )
-      const files = input.files.map((f) => {
-        check(filesEnabled() && /^[a-zA-Z0-9+/]*={0,2}$/.test(f.data))
-        return {
-          id: "att_" + digest(randomUUID()).slice(0, 32),
-          bytes: Buffer.from(f.data, "base64"),
-          name: f.name,
-        }
-      })
+      check(filesEnabled() || !(input.files.length + input.uploads.length))
+      const sent = await guestUploads(
+        inv.id,
+        input.id!,
+        input.uploads.map((f) => f.size)
+      )
+      const files = [
+        ...input.files.map((f) => ({ name: f.name, bytes: decoded(f.data) })),
+        ...input.uploads.map((f, i) => ({ name: f.name, bytes: sent[i]! })),
+      ].map((f) => ({ ...f, id: "att_" + digest(randomUUID()).slice(0, 32) }))
       const bytes = files.reduce((n, f) => n + f.bytes.length, 0)
-      check(bytes <= fileLimit, "Attach up to 4 MB at a time.")
-      const all = invites(ns, inv.thread).flatMap((i) => i.posts)
+      check(bytes <= MESSAGE_FILE_BYTES, "Attach up to 25 MB at a time.")
+      const others = all()
       const recent = (p: GuestQuestion) => p.at > Date.now() - day
-      checkGuestFileQuota(inv, all, bytes)
+      checkGuestFileQuota(inv, others, bytes)
       check(
         inv.posts.filter(recent).length < 150 &&
-          all.filter(recent).length < 600 &&
+          others.filter(recent).length < 600 &&
           (!agent ||
             (inv.posts.filter((p) => p.request && recent(p)).length < 40 &&
-              all.filter((p) => p.request && recent(p)).length < 120 &&
+              others.filter((p) => p.request && recent(p)).length < 120 &&
               inv.posts.filter((p) => p.request && !p.decision).length < 20)),
         "Too many requests. Try again later."
       )
       inv.posts.push({
-        id: input.id,
+        id: input.id!,
         kind: "guest",
         name: inv.name!,
         body: input.body,
@@ -858,7 +967,8 @@ export async function visit(
           : {}),
       })
       validateAccess(inv, identity, thread)
-      await saveInvite(ns, inv, undefined, files)
+      await saveInvite(ns, inv, { files })
+      await forgetGuestUploads(inv.id)
     }
     const post = inv.posts.find((p) => p.id === input.id)!
     if (
@@ -875,7 +985,7 @@ export async function visit(
   const { view } = project(inv, thread, agents, activity)
   const data =
     input.op === "file"
-      ? await download(inv, thread, view, input.id)
+      ? await download(inv, thread, view, input.id, input.from)
       : undefined
   check(await visitorNamespaceStillCurrent(ns))
   validateAccess(inv, identity, thread)
@@ -1034,6 +1144,9 @@ export async function pendingGuestReviews(
     // so those entries disappear even before the next invitation update.
     const targets = reviewTargets(i)
     if (!targets.length) continue
+    const asked = i.waiting
+      ? undefined
+      : i.posts.find((p) => p.id === targets[0])
     const previous = grouped.get(i.thread)
     if (previous) {
       previous.guestReviews = (previous.guestReviews ?? 0) + targets.length
@@ -1053,7 +1166,10 @@ export async function pendingGuestReviews(
         id: "guest:" + i.id,
         name: (i.name ?? "Visitor") + " (guest)",
       },
-      excerpt: "Guest review",
+      excerpt: asked
+        ? asked.body.replace(/\s+/g, " ").trim().slice(0, 200) ||
+          asked.files.map((f) => f.name).join(", ")
+        : "Wants to join",
     })
   }
   return [...grouped.values()]

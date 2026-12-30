@@ -82,10 +82,9 @@ export function itemWords(
         actor: item.from,
         who: nameOf(item.from),
         place: item.threadTitle,
-        title: item.guestReviews
-          ? "A reply needs your review"
-          : (item.question?.questions[0]!.question ??
-            (item.excerpt || item.threadTitle)),
+        title:
+          item.question?.questions[0]!.question ??
+          (item.excerpt || item.threadTitle),
         opens: "Open Thread",
       }
     case "commentRequest":

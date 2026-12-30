@@ -26,12 +26,16 @@ const AWAY_MS = 15 * 60_000
 const RETRY_MS = [500, 1_000, 2_000, 5_000]
 /** A pause in the first typing, for an app that may ask about it. */
 const FIRST_PAUSE_MS = 1_500
+/** A pause without a Save, after one answer that looked like a person's. */
+const LONG_PAUSE_MS = 10_000
 /** Nobody reads a question and answers it sooner. */
 const ASKED_MS = 400
 /** Once an app is known to ask, only an answer as quick as a read's says no. */
 const SAME_MS = 100
 /** An answer this quick may be a slow connection's as well as a person's. */
 const UNSURE_MS = 1_200
+/** The same for a person who has just chosen Save and expects the question. */
+const UNSURE_AGAIN_MS = 800
 /** Longer than typing takes to save where nobody is asked. */
 const SLOW_MS = 2_000
 /** How long the person has to answer one. */
@@ -64,6 +68,8 @@ function newId(): string {
  * typing saves by itself, one slow answer alone doesn't end that.
  */
 let asks: boolean | null = null
+/** One slow answer may still be the connection's: a refusal or a second isn't. */
+let certain = false
 const watchers = new Set<() => void>()
 const changed = () => watchers.forEach((watcher) => watcher())
 
@@ -143,10 +149,14 @@ async function sendTyping(args: object): Promise<"sent" | "kept" | "lost"> {
   }
   changed()
   const answer = await change
-  if (answer === "refused") return asks ? "kept" : "lost"
+  if (answer === "refused") {
+    certain = true
+    return asks ? "kept" : "lost"
+  }
   // Maybe only slow: the next pause in the typing tells.
-  if (asks && !before && (before === false || Date.now() - sentAt < UNSURE_MS))
-    asks = null
+  const unsure = before ? UNSURE_AGAIN_MS : UNSURE_MS
+  if (asks && (before === false || Date.now() - sentAt < unsure)) asks = null
+  certain = before === true
   return answer
 }
 
@@ -347,11 +357,14 @@ class PanelSocket extends EventTarget {
     changed()
   }
 
-  /** Not where the app is known to ask: that waits for the person's Save. */
+  /** Not where the app is sure to ask: that waits for the person's Save. */
   #saveAtPause(): void {
     clearTimeout(this.#pause)
-    if (this.typed && asks === null)
-      this.#pause = setTimeout(() => void this.save(), FIRST_PAUSE_MS)
+    if (!this.typed || (asks && certain)) return
+    this.#pause = setTimeout(
+      () => void this.save(),
+      asks ? LONG_PAUSE_MS : FIRST_PAUSE_MS
+    )
   }
 
   /** What has the Doc that this page doesn't: a question, not a change. */
@@ -442,7 +455,16 @@ class PanelSocket extends EventTarget {
   async #last(): Promise<void> {
     await this.sent()
     // Hidden, the page itself stays and sends it when it is back.
-    if (this.typed && document.visibilityState !== "hidden") await this.save()
+    if (!this.typed || document.visibilityState === "hidden") return
+    await this.save()
+    // Declined, it has no page any more: Save stays in the header for it.
+    while (this.typed && this.readyState !== 3)
+      await new Promise<void>((resolve) => {
+        const stop = watchTyping(() => {
+          stop()
+          resolve()
+        })
+      })
   }
 
   close(code = 1000, reason = ""): void {

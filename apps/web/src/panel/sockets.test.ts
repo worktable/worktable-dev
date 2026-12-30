@@ -121,6 +121,12 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   answer.reject(new Error("Declined by the user."))
   await declined
   expect(saved).toEqual([])
+  // Leaving the page asks again. Declined, the text still waits for Save.
+  const left = state("waiting")
+  const closed = new Promise((resolve) => (socket.onclose = resolve))
+  socket.close()
+  await left
+  expect(saved).toEqual([])
 
   answer = Promise.withResolvers<void>()
   typing = answer.promise
@@ -130,6 +136,7 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   answer.resolve()
   expect(await done).toBe(true)
   expect({ calls, state: typingState() }).toEqual({ calls: 1, state: "none" })
+  await closed
   const read = new Y.Doc()
   for (const frame of saved.splice(0)) {
     const typed = Uint8Array.from(frame, (c) => c.charCodeAt(0))
@@ -138,24 +145,34 @@ it("asks the person once for all they typed, and keeps it when they decline", as
     Y.applyUpdate(read, typed.subarray(2 + size))
   }
   expect(read.getText("t").toString() === `One two${pasted}`).toBe(true)
+}, 10_000)
 
-  // That one came back at once, so typing saves by itself again, and one slow
-  // answer alone doesn't end that.
-  answer = Promise.withResolvers<void>()
+it("goes on saving by itself after one slow answer", async () => {
+  // The last Save came back at once: this app doesn't ask, or not any more.
+  const { typingState, watchTyping } = await import("./sockets")
+  const { socket, opened } = connect()
+  await opened
+  const answer = Promise.withResolvers<void>()
   typing = answer.promise
-  const slow = state("saving")
-  text.insert(0, "Slow. ")
+  const slow = new Promise<void>((resolve) => {
+    const stop = watchTyping(() => {
+      if (typingState() !== "saving") return
+      stop()
+      resolve()
+    })
+  })
+  const type = () => socket.send(new Uint8Array([43]))
+  type()
   await slow
   answer.resolve()
-  await state("none")
   const next = nextCall()
-  text.insert(0, "Next. ")
+  type()
   await next
   const closed = new Promise((resolve) => (socket.onclose = resolve))
   socket.close()
   await closed
   saved.length = 0
-}, 20_000)
+}, 10_000)
 
 it("saves what was typed just before a Doc closes", async () => {
   const { socket, opened } = connect()

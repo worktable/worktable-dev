@@ -261,6 +261,22 @@ const EARLIER_DEFAULT_TOKEN_SCOPES: readonly (readonly string[])[] = [
   ],
 ]
 
+/**
+ * What a sign-in through Worktable Cloud carries before the agent's own access
+ * narrows it: all content and nothing that administers the Worktable.
+ * Wildcards, so a new content tool is covered without signing in again.
+ */
+export const CLOUD_SIGN_IN_SCOPES: readonly string[] = [
+  "documents:*",
+  "docs:*",
+  "widgets:*",
+  "records:*",
+  "annotations:*",
+  "threads:*",
+  "search:read",
+  "workspace:export",
+]
+
 /** The scopes groups grant under a table, or null when the table lacks one of them. */
 function scopesForGroupsIn(
   table: PermissionGroupTable,
@@ -343,12 +359,16 @@ export function currentScopesForStored(scopes: readonly string[]): string[] {
 /**
  * The access a credential's scopes amount to. A token made with the default
  * scopes, as the CLI makes them, reads, edits and takes part in threads, so
- * it shows as Edit; it keeps its scopes until the owner picks a level.
+ * it shows as Edit; it keeps its scopes until the owner picks a level. So does
+ * an agent signed in through Cloud, which a Team keeps with all that sign-in
+ * carries.
  */
 export function accessForScopes(scopes: readonly string[]): AgentAccess {
   const groups = groupsForStoredScopes(scopes)
   if (groups) return accessForGroups(groups)
-  return isDefaultTokenScopes(scopes) ? "edit" : "custom"
+  return isDefaultTokenScopes(scopes) || sameScopes(scopes, CLOUD_SIGN_IN_SCOPES)
+    ? "edit"
+    : "custom"
 }
 
 /**

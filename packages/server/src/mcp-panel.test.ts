@@ -114,9 +114,12 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
       shown,
       key,
       load: (path: string) => ask("worktable_panel_load", { path }),
+      /** What the panel sends to be kept or asked, not saved. */
+      tell: (path: string, base64: string) => ask("worktable_panel_load", { path, method: "POST", base64 }),
       save: (method: string, path: string, body?: object) => ask("worktable_panel_save", { method, path, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) }),
       listen: (args: object) => ask("worktable_panel_listen", args),
       type: (args: object) => ask("worktable_panel_type", args),
+      request: (args: object) => call("worktable_panel_save", { key, ...args }),
     }
   }
   return { post, request, call, tools, panelTools, open }
@@ -196,6 +199,23 @@ it("saves what the person does as theirs, and nothing the panel isn't for", asyn
   expect(await docExists("launch", "plan")).toBe(true)
 })
 
+it("puts a picture too large for one call together again", async () => {
+  const panel = await (await app()).open()
+  const picture = Buffer.from(crypto.getRandomValues(new Uint8Array(50_000)))
+  const upload = crypto.randomUUID()
+  const part = (at: number) => picture.subarray(at * 20_000, (at + 1) * 20_000).toString("base64")
+  const save = () => panel.request({ method: "PUT", path: "/api/spaces/launch/documents/file?path=pictures/sky.png", headers: { "x-panel-upload": `${upload}/3` } })
+  // In any order, one of them twice, and never saved while one is missing.
+  await panel.tell(`/panel/keep?upload=${upload}&part=2`, part(2))
+  await panel.tell(`/panel/keep?upload=${upload}&part=0`, part(0))
+  expect((await save()).isError).toBe(true)
+  for (const at of [1, 0, 2, 1])
+    expect(await panel.tell(`/panel/keep?upload=${upload}&part=${at}`, part(at))).toEqual({ accepted: true })
+  expect((await save())._meta["worktable/panel"].status).toBe(201)
+  const answer = await panel.load("/api/spaces/launch/documents/file?path=pictures/sky.png")
+  expect(Buffer.from(answer.base64, "base64").equals(picture)).toBe(true)
+})
+
 it("never does more than its agent may", async () => {
   const panel = await (await app(["workspace:read", "documents:read", "docs:read", "annotations:read"])).open()
   expect((await panel.load(DOC)).status).toBe(200)
@@ -260,7 +280,8 @@ it("carries a Doc's typing both ways and gives an answer again until it arrives"
   // Not acknowledged, so the same frames come again.
   expect((await receive()).frames.slice(0, first.frames.length)).toEqual(first.frames)
   ack = first.seq
-  expect(await panel.type({ session, socket: "a", frames: [message((e) => syncProtocol.writeSyncStep1(e, doc))] })).toEqual({ accepted: true })
+  const tell = (frame: string) => panel.tell(`/panel/ask?session=${session}&socket=a`, frame)
+  expect(await tell(message((e) => syncProtocol.writeSyncStep1(e, doc)))).toEqual({ accepted: true })
   await receive()
   const find = (node: Y.XmlFragment | Y.XmlElement): Y.XmlText | undefined => {
     for (const child of node.toArray()) {
@@ -272,7 +293,17 @@ it("carries a Doc's typing both ways and gives an answer again until it arrives"
   const text = find(doc.getXmlFragment("document-store"))!
   const before = Y.encodeStateVector(doc)
   text.insert(text.length, " there")
-  expect(await panel.type({ session, socket: "a", frames: [Buffer.from([43]).toString("base64"), message((e) => syncProtocol.writeUpdate(e, Y.encodeStateAsUpdate(doc, before)))] })).toEqual({ accepted: true })
+  const typed = message((e) => syncProtocol.writeUpdate(e, Y.encodeStateAsUpdate(doc, before)))
+  // A chat app doesn't ask the person about a load, so none may change the Doc.
+  expect(await tell(typed)).toEqual({ accepted: false })
+  await yjsManager.flushPersist("launch", "rich")
+  expect(JSON.stringify(await readDoc("launch", "rich"))).not.toContain("Hello there")
+  // A large paste comes ahead in parts, and isn't called saved without them.
+  const upload = crypto.randomUUID()
+  const paste = () => panel.type({ session, socket: "a", frames: [Buffer.from([43]).toString("base64"), `ahead:${upload}/1`] })
+  expect(await paste()).toBeUndefined()
+  await panel.tell(`/panel/keep?upload=${upload}&part=0`, typed)
+  expect(await paste()).toEqual({ accepted: true })
   await yjsManager.flushPersist("launch", "rich")
   expect(JSON.stringify(await readDoc("launch", "rich"))).toContain("Hello there")
 

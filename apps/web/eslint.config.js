@@ -20,4 +20,18 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'crypto',
+          property: 'randomUUID',
+          message:
+            'Missing outside a secure context (LAN HTTP, some chat apps). Use randomUUID from @/lib/client-id.',
+        },
+      ],
+    },
+  },
 ])

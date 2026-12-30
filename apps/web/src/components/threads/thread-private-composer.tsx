@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import type { GuestInvitation } from "@worktable/types"
+import { randomUUID } from "@/lib/client-id"
 import { threadExcerpt } from "@/lib/thread-presentation"
 import { Composer } from "../composer"
 import type { GuestAction } from "./use-thread-guests"
@@ -37,7 +38,7 @@ export function PrivateComposer({
   const submit = async () => {
     if (!available || sending || !text.trim()) return
     setSending(true)
-    id.current ??= crypto.randomUUID()
+    id.current ??= randomUUID()
     try {
       if (
         await act("reply", inv, {

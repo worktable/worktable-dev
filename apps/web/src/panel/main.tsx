@@ -137,14 +137,12 @@ const router: AnyRouter = createRouter({
   scrollRestoration: true,
 }) as unknown as AnyRouter
 
+// The chat app's theme, before the first paint.
+const theme = loader.context().theme === "dark" ? "dark" : "light"
 try {
-  // The chat app's theme, before the first paint.
-  localStorage.setItem(
-    THEME_KEY,
-    loader.context().theme === "dark" ? "dark" : "light"
-  )
+  localStorage.setItem(THEME_KEY, theme)
 } catch {
-  /* The shell sets it after. */
+  /* Without storage the default below stands. */
 }
 document.body.classList.add("loaded")
 
@@ -178,7 +176,7 @@ loader.on("ui/notifications/tool-result", (result) => {
 
 view.render(
   <QueryClientProvider client={queryClient}>
-    <ThemeProvider storageKey={THEME_KEY}>
+    <ThemeProvider storageKey={THEME_KEY} defaultTheme={theme}>
       <PageMetaProvider>
         <RouterProvider router={router} />
       </PageMetaProvider>

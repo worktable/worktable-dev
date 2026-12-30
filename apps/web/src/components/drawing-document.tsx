@@ -23,6 +23,7 @@ import {
   writeDocumentSource,
   downloadDocumentSource,
 } from "@/lib/documents-api"
+import { randomUUID } from "@/lib/client-id"
 import { isEmbedded } from "@/lib/embedded"
 import { workspaceQueryOptions } from "@/lib/queries"
 import {
@@ -421,7 +422,7 @@ function DrawingEditor({
         void (async () => {
           try {
             const result = await writeDocumentSource(spaceId, {
-              path: `${documentPath}-copy-${crypto.randomUUID().slice(0, 8)}`,
+              path: `${documentPath}-copy-${randomUUID().slice(0, 8)}`,
               source: currentSource(),
               format: { id: QUICKDRAW_FORMAT, sourceVersion: 1 },
             })

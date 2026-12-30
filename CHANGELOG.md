@@ -37,6 +37,10 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Chat apps:** Worktable pages open and can be edited in T3 Code's phone app. T3 Code asks before each change, so the page keeps what you type and shows **Save**, which asks once for all of it.
+- **Chat apps:** A large picture put in a Doc is saved in apps that limit how much a page can send at once.
+- **Chat apps:** **Save a Copy** works when someone else changed the drawing you have open.
+- **HTML Docs:** In Safari, an HTML Doc that finishes loading before it connects still shows its Records and keeps its state.
 - **Agents (preview):** With preview tools on, an agent waiting for work gets a request another of its sessions gives back straight away. Now and then it only got it the next time it checked.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.

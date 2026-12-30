@@ -49,8 +49,8 @@ const READS: Rule[] = [
 const WRITES: Rule[] = [
   // Pictures put in a Doc.
   rule("PUT", `${SPACE}/documents/file`),
-  // A drawing, and going back to an earlier version of one.
-  rule("PUT", `${SPACE}/documents`),
+  // A drawing, a copy of one, and going back to an earlier version.
+  rule("POST|PUT", `${SPACE}/documents`),
   rule("POST", `${SPACE}/documents/(?:checkpoint|restore-version)`),
   rule("PUT", `${SPACE}/docs/.+`),
   rule("POST", `${SPACE}/docs/.+/convert(?:-to-markdown)?`),
@@ -212,6 +212,8 @@ export async function answerPanelRequest(
     headers?: Record<string, string>
     body?: string
     base64?: string
+    /** A body that came ahead in parts (uploads.ts). */
+    bytes?: Buffer<ArrayBuffer>
     part?: number
     /** For the server's own reading, which no app has to carry. */
     whole?: boolean
@@ -223,7 +225,10 @@ export async function answerPanelRequest(
     if (SENT_HEADERS.includes(name.toLowerCase())) headers.set(name, value)
   }
   const body =
-    input.base64 !== undefined ? Buffer.from(input.base64, "base64") : input.body
+    input.bytes ??
+    (input.base64 !== undefined
+      ? Buffer.from(input.base64, "base64")
+      : input.body)
   const response = await (
     await routes()
   ).fetch(

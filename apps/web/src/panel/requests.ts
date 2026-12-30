@@ -2,8 +2,15 @@
 // to ask Worktable from, only the agent's connection, so `fetch` to this
 // app's own paths goes through it. Any other address is left alone.
 
+import { randomUUID } from "@/lib/client-id"
 import { callPanel, loader } from "./host"
-import { fromBase64, toBase64, TOOLS, type PanelResponse } from "./wire"
+import {
+  CALL_BYTES,
+  fromBase64,
+  toBase64,
+  TOOLS,
+  type PanelResponse,
+} from "./wire"
 
 /** Reads that carry a body; everything else that isn't a GET is a change. */
 const READ_BY_POST =
@@ -20,10 +27,10 @@ let loads = 0
 const queued: (() => void)[] = []
 
 /** One read, in its turn, and asked again when it was turned away. */
-async function load(
+async function load<T = PanelResponse>(
   request: object,
   ...signals: (AbortSignal | null | undefined)[]
-): Promise<PanelResponse> {
+): Promise<T> {
   if (loads >= LOADS_AT_ONCE)
     await new Promise<void>((resolve) => queued.push(resolve))
   else loads++
@@ -32,7 +39,7 @@ async function load(
       // Nobody waits for it any more; the next one gets its turn.
       for (const signal of signals) signal?.throwIfAborted()
       try {
-        return await callPanel<PanelResponse>(TOOLS.load, request)
+        return await callPanel<T>(TOOLS.load, request)
       } catch (error) {
         const wait = LOAD_AGAIN_MS[tried]
         if (wait === undefined) throw error
@@ -63,13 +70,66 @@ export function ownPath(input: string | URL): string | null {
   }
 }
 
+const PART_BYTES = Math.floor(CALL_BYTES / 4) * 3
+
 async function bodyOf(
   body: BodyInit | null | undefined
 ): Promise<{ body?: string; base64?: string }> {
   if (body === null || body === undefined) return {}
   if (typeof body === "string") return { body }
-  const bytes = new Uint8Array(await new Response(body).arrayBuffer())
-  return { base64: toBase64(bytes) }
+  return {
+    base64: toBase64(new Uint8Array(await new Response(body).arrayBuffer())),
+  }
+}
+
+const encode = (text: string) => new TextEncoder().encode(text)
+
+/**
+ * Sends the parts of what is too large for one call, before the change that
+ * uses them, and answers what to call them there.
+ */
+export async function sendAhead(bytes: Uint8Array): Promise<string> {
+  const upload = randomUUID()
+  const count = Math.ceil(bytes.length / PART_BYTES)
+  const kept = await Promise.all(
+    Array.from({ length: count }, (_, part) =>
+      load<{ accepted: boolean }>({
+        path: `/panel/keep?upload=${upload}&part=${part}`,
+        method: "POST",
+        base64: toBase64(
+          bytes.subarray(part * PART_BYTES, (part + 1) * PART_BYTES)
+        ),
+      })
+    )
+  )
+  if (!kept.every(({ accepted }) => accepted))
+    throw new TypeError("This is too large to send from here")
+  return `${upload}/${count}`
+}
+
+async function save(
+  path: string,
+  method: string,
+  headers: Record<string, string>,
+  body: BodyInit | null | undefined
+): Promise<Response> {
+  const sent = await bodyOf(body)
+  // Written into the call, quotes and other letters take more room.
+  const size =
+    sent.base64?.length ?? encode(JSON.stringify(sent.body ?? "")).length
+  const whole = size <= CALL_BYTES
+  const upload = whole
+    ? undefined
+    : await sendAhead(
+        sent.base64 ? fromBase64(sent.base64) : encode(sent.body ?? "")
+      )
+  const answer = await callPanel<PanelResponse>(TOOLS.save, {
+    path,
+    method,
+    headers: upload ? { ...headers, "x-panel-upload": upload } : headers,
+    ...(whole ? sent : {}),
+  })
+  return responseOf(answer, [answer])
 }
 
 function responseOf(answer: PanelResponse, bodies: PanelResponse[]): Response {
@@ -123,18 +183,17 @@ async function ask(
   const read =
     method === "GET" ||
     (method === "POST" && READ_BY_POST.test(path.split("?")[0]!))
-  const request = { path, method, headers, ...(await bodyOf(body)) }
   if (!read) {
-    const change = callPanel<PanelResponse>(TOOLS.save, request)
+    const change = save(path, method, headers, body)
     saving.add(change)
     try {
-      const answer = await change
-      return responseOf(answer, [answer])
+      return await change
     } finally {
       saving.delete(change)
     }
   }
-  const first = answered(path) ?? (await load(request, signal))
+  const request = { path, method, headers, ...(await bodyOf(body)) }
+  const first = answered(path) ?? (await load<PanelResponse>(request, signal))
   // A large file comes in parts, all of one version of it.
   const stop = new AbortController()
   const rest = Array.from(

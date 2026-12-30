@@ -336,7 +336,7 @@ export async function listenForPanel(
  */
 export function typeFromPanel(
   person: PanelPerson,
-  input: { session: string; socket: string; frames: string[] }
+  input: { session: string; socket: string; frames: Uint8Array[] }
 ): boolean {
   const session = currentSession(person, input.session)
   const socket = session?.sockets.get(input.socket)
@@ -356,7 +356,7 @@ export function typeFromPanel(
         socket.client,
         socket.doc.spaceId,
         socket.doc.docPath,
-        new Uint8Array(Buffer.from(frame, "base64"))
+        new Uint8Array(frame)
       )
     } catch (error) {
       console.warn("[panel] refused a frame:", logError(error))
@@ -365,6 +365,22 @@ export function typeFromPanel(
     }
   }
   return !socket.closed
+}
+
+/**
+ * What a Doc's room has that the panel doesn't. Only that question: anything
+ * else a connection says could change the Doc, and is typing.
+ */
+export function askFromPanel(
+  person: PanelPerson,
+  input: { session: string; socket: string; frame: Uint8Array }
+): boolean {
+  const [kind, step] = input.frame
+  return (
+    kind === 0 &&
+    step === 0 &&
+    typeFromPanel(person, { ...input, frames: [input.frame] })
+  )
 }
 
 export function panelSessionCountForTests(): number {

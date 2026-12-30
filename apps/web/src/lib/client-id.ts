@@ -18,3 +18,18 @@ export function createClientId(prefix: string): string {
   ).join("")
   return `${normalizedPrefix}_${value}`
 }
+
+/**
+ * What `crypto.randomUUID()` answers, where that function is missing: a
+ * Worktable reached over plain LAN HTTP, and the panel in chat apps whose
+ * frame isn't a secure context (T3 Code's phone app).
+ */
+export function randomUUID(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(ID_BYTES))
+  // Version 4, and the variant every UUID library checks.
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
+    .replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")
+}

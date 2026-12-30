@@ -95,12 +95,16 @@ export function openOutside(url: string): void {
 /** No call is held this long, so one still open was lost on the way. */
 const LOST_AFTER_MS = 60_000
 
-export async function callPanel<T>(name: string, args: object): Promise<T> {
+export async function callPanel<T>(
+  name: string,
+  args: object,
+  lostAfter = LOST_AFTER_MS
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const lost = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () => reject(new TypeError("Worktable didn’t answer")),
-      LOST_AFTER_MS
+      lostAfter
     )
   })
   try {

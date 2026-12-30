@@ -169,6 +169,8 @@ function useValidation(validated: boolean): Promise<void> {
 
 /** An address fragment a reloaded page may open at. */
 const FRAME_HASH = /^#[^\s#]{1,255}$/
+/** How long after its load a frame's own announcement may still arrive. */
+const ANNOUNCED_WITHIN_MS = 500
 
 /** A key naming one frame to the page it loads, as the PDF viewer's does. */
 function newFrameKey(): string {
@@ -538,6 +540,7 @@ function WidgetDetailPage({
     let frameScripted = true
     let acceptingNavigationHandshake = true
     let observedInitialLoad = false
+    let unannounced: ReturnType<typeof setTimeout> | undefined
     let disposed = false
     const revokeFrameAuthority = () => {
       navigationToken = null
@@ -548,13 +551,22 @@ function WidgetDetailPage({
       setPendingLink(null)
     }
     const handleIframeLoad = () => {
-      acceptingNavigationHandshake = false
-      // The runtime announces itself before its frame finishes loading. A
-      // first load without this document's announcement was served for
-      // another path, after a move, or not at all: check this one again.
-      if (!observedInitialLoad && navigationToken === null) void recheckPage()
-      if (observedInitialLoad) revokeFrameAuthority()
+      clearTimeout(unannounced)
+      if (observedInitialLoad) {
+        revokeFrameAuthority()
+        return
+      }
       observedInitialLoad = true
+      if (navigationToken !== null) return
+      // The runtime announces itself before its frame finishes loading, but
+      // Safari can deliver that after the load. A first load still without
+      // this document's announcement was served for another path, after a
+      // move, or not at all: check this one again.
+      unannounced = setTimeout(() => {
+        if (navigationToken !== null) return
+        acceptingNavigationHandshake = false
+        void recheckPage()
+      }, ANNOUNCED_WITHIN_MS)
     }
     const handleApiRequest = async (event: MessageEvent) => {
       const iframeWindow = iframeRef.current?.contentWindow
@@ -826,6 +838,7 @@ function WidgetDetailPage({
     iframeElement?.addEventListener("load", handleIframeLoad)
     return () => {
       disposed = true
+      clearTimeout(unannounced)
       revokeFrameAuthority()
       window.removeEventListener("message", handleApiRequest)
       iframeElement?.removeEventListener("load", handleIframeLoad)

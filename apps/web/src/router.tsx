@@ -72,7 +72,7 @@ export function getRouter() {
     reloadWhenChunksAreGone();
     // After an update, the next navigation loads the new build in full.
     router.subscribe("onBeforeNavigate", ({ toLocation }) => {
-      if (claimServerBuildReload()) window.location.assign(toLocation.href);
+      if (claimServerBuildReload()) window.location.assign(toLocation.publicHref);
     });
   }
 

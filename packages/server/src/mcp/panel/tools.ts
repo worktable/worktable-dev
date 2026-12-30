@@ -317,8 +317,7 @@ export function registerPanelTools(
       if (!person) return REFUSED
       const upload = args.headers?.[UPLOAD_HEADER]
       const bytes = upload ? takeUpload(person, upload) : undefined
-      // Said as a failure, so the page keeps what it was to save.
-      if (bytes === null) return mkErr("Part of it didn't arrive. Try again.")
+      if (bytes === null) return PART_MISSING
       return forPanel(
         await answer(person, "save", { ...args, ...(bytes ? { bytes } : {}) }, extra.signal)
       )
@@ -362,13 +361,23 @@ export function registerPanelTools(
     async (args) => {
       const person = await personFor(args.key)
       if (!person) return REFUSED
-      return forPanel({ accepted: typeFromPanel(person, args) })
+      const frames = args.frames.map((frame) =>
+        frame.startsWith(AHEAD)
+          ? takeUpload(person, frame.slice(AHEAD.length))
+          : Buffer.from(frame, "base64")
+      )
+      if (!frames.every((frame) => frame !== null)) return PART_MISSING
+      return forPanel({ accepted: typeFromPanel(person, { ...args, frames }) })
     }
   )
 }
 
 /** Names the parts a change's body came in (uploads.ts). */
 const UPLOAD_HEADER = "x-panel-upload"
+/** Before the same name, in place of a frame of typing. */
+const AHEAD = "ahead:"
+/** Said as a failure, so the page keeps what it was to save. */
+const PART_MISSING = mkErr("Part of it didn't arrive. Try again.")
 
 /** What the panel asks for itself, under `/panel/`. None of it is a change. */
 async function panelAnswer(
@@ -382,7 +391,7 @@ async function panelAnswer(
       accepted: askFromPanel(person, {
         session: query.get("session") ?? "",
         socket: query.get("socket") ?? "",
-        frame: body,
+        frame: Buffer.from(body, "base64"),
       }),
     }
   if (what === "keep")

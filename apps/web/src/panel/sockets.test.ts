@@ -6,6 +6,8 @@ import * as Y from "yjs"
 // again.
 
 type Args = {
+  path?: string
+  base64?: string
   frames?: string[]
   open?: { socket: string }[]
   close?: string[]
@@ -13,6 +15,7 @@ type Args = {
 }
 const events = new EventTarget()
 const saved: string[] = []
+const ahead: string[] = []
 const known = new Set<string>()
 let typing = Promise.resolve()
 let wake: (() => void) | undefined
@@ -23,12 +26,18 @@ let asked = () => {}
 const nextCall = () => new Promise<void>((resolve) => (asked = resolve))
 
 async function call(name: string, args: Args) {
-  if (name === "worktable_panel_load") return { meta: page("now") }
+  if (JSON.stringify(args).length > 256 * 1024) throw new Error("Message too large.")
+  if (name === "worktable_panel_load") {
+    const part = args.path!.match(/^\/panel\/keep\?.*part=(\d+)$/)?.[1]
+    if (part) ahead[Number(part)] = atob(args.base64!)
+    return { meta: part ? { accepted: true } : page("now") }
+  }
   if (name === "worktable_panel_type") {
     asked()
     await typing
     if (known.size === 0) return { meta: { accepted: false } }
-    saved.push(...args.frames!.map(atob))
+    for (const frame of args.frames!)
+      saved.push(frame.startsWith("ahead:") ? ahead.splice(0).join("") : atob(frame))
     return { meta: { accepted: true } }
   }
   asked()
@@ -91,7 +100,10 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   await opened
   const doc = new Y.Doc()
   doc.on("update", (update: Uint8Array) => {
-    socket.send(new Uint8Array([0, 2, update.length, ...update]))
+    const size = []
+    let rest = update.length
+    for (; rest >= 0x80; rest >>= 7) size.push((rest & 0x7f) | 0x80)
+    socket.send(new Uint8Array([0, 2, ...size, rest, ...update]))
     socket.send(new Uint8Array([43]))
   })
   const text = doc.getText("t")
@@ -102,7 +114,9 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   text.insert(0, "One")
   await asking
   text.insert(3, " two")
-  text.insert(7, " three")
+  // More than the app takes in one call.
+  const pasted = " three".repeat(50_000)
+  text.insert(7, pasted)
   const declined = state("waiting")
   answer.reject(new Error("Declined by the user."))
   await declined
@@ -118,10 +132,12 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   expect({ calls, state: typingState() }).toEqual({ calls: 1, state: "none" })
   const read = new Y.Doc()
   for (const frame of saved.splice(0)) {
-    const [kind, step, , ...update] = Array.from(frame, (c) => c.charCodeAt(0))
-    if (kind === 0 && step === 2) Y.applyUpdate(read, new Uint8Array(update))
+    const typed = Uint8Array.from(frame, (c) => c.charCodeAt(0))
+    if (typed[0] !== 0) continue
+    const size = typed.subarray(2).findIndex((byte) => byte < 0x80) + 1
+    Y.applyUpdate(read, typed.subarray(2 + size))
   }
-  expect(read.getText("t").toString()).toBe("One two three")
+  expect(read.getText("t").toString() === `One two${pasted}`).toBe(true)
   socket.close()
 })
 

@@ -33,6 +33,8 @@ export const TOOLS = {
 export const CALL_BYTES = 240_000
 /** How much of a call bytes take, sent as base64. */
 export const callBytes = (length: number) => Math.ceil(length / 3) * 4 + 3
+/** Before the name of a frame whose parts went ahead; never in base64. */
+export const AHEAD = "ahead:"
 
 export function toBase64(bytes: Uint8Array): string {
   let binary = ""

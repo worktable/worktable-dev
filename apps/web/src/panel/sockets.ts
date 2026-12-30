@@ -8,7 +8,9 @@
 
 import { randomUUID } from "@/lib/client-id"
 import { callPanel } from "./host"
+import { sendAhead } from "./requests"
 import {
+  AHEAD,
   callBytes,
   CALL_BYTES,
   fromBase64,
@@ -140,6 +142,13 @@ async function sendTyping(args: object): Promise<"sent" | "kept" | "lost"> {
   if (answer !== "refused") return answer
   return asks ? "kept" : "lost"
 }
+
+/** A frame too large to share a call: its parts go ahead (requests.ts). */
+const isLarge = (frame: Uint8Array) =>
+  callBytes(frame.length) > CALL_BYTES / 2
+
+const written = async (frame: Uint8Array) =>
+  isLarge(frame) ? AHEAD + (await sendAhead(frame)) : toBase64(frame)
 
 /** The change in a frame that carries one, without its own heading. */
 function updateIn(frame: Uint8Array): Uint8Array | null {
@@ -376,28 +385,30 @@ class PanelSocket extends EventTarget {
         ...this.#frames,
       ]
     let left = this.#frames.length
+    let kept = false
     // Also while it closes: leaving a page mustn't lose its last words.
     while (this.#frames.length > 0 && this.readyState !== 3) {
       if (asks && left <= 0) break
       const frames = this.#frames.splice(0, this.#fitting())
       left -= frames.length
-      const sent = await sendTyping({
-        session,
-        socket: this.#id,
-        frames: frames.map(toBase64),
-      })
+      const sent = await Promise.all(frames.map(written)).then(
+        (frames) => sendTyping({ session, socket: this.#id, frames }),
+        () => (asks ? "kept" : "lost")
+      )
       if (sent === "lost") {
         this.#lose()
         break
       }
       if (sent === "kept") {
+        kept = true
         this.#frames.unshift(...frames)
         break
       }
     }
     // Here, not after: a frame written meanwhile starts a new round.
     this.#sending = null
-    this.typed = this.#frames.some(([kind]) => kind === INTENT)
+    this.typed =
+      (kept && this.typed) || this.#frames.some(([kind]) => kind === INTENT)
     changed()
   }
 
@@ -405,7 +416,7 @@ class PanelSocket extends EventTarget {
   #fitting(): number {
     let bytes = 0
     const over = this.#frames.findIndex((frame, at) => {
-      bytes += callBytes(frame.length)
+      if (!isLarge(frame)) bytes += callBytes(frame.length)
       return at === 500 || (at > 0 && bytes > CALL_BYTES)
     })
     return over < 0 ? this.#frames.length : over

@@ -336,7 +336,7 @@ export async function listenForPanel(
  */
 export function typeFromPanel(
   person: PanelPerson,
-  input: { session: string; socket: string; frames: string[] }
+  input: { session: string; socket: string; frames: Uint8Array[] }
 ): boolean {
   const session = currentSession(person, input.session)
   const socket = session?.sockets.get(input.socket)
@@ -356,7 +356,7 @@ export function typeFromPanel(
         socket.client,
         socket.doc.spaceId,
         socket.doc.docPath,
-        new Uint8Array(Buffer.from(frame, "base64"))
+        new Uint8Array(frame)
       )
     } catch (error) {
       console.warn("[panel] refused a frame:", logError(error))
@@ -373,9 +373,9 @@ export function typeFromPanel(
  */
 export function askFromPanel(
   person: PanelPerson,
-  input: { session: string; socket: string; frame: string }
+  input: { session: string; socket: string; frame: Uint8Array }
 ): boolean {
-  const [kind, step] = Buffer.from(input.frame, "base64")
+  const [kind, step] = input.frame
   return (
     kind === 0 &&
     step === 0 &&

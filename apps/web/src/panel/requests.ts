@@ -5,7 +5,6 @@
 import { randomUUID } from "@/lib/client-id"
 import { callPanel, loader } from "./host"
 import {
-  callBytes,
   CALL_BYTES,
   fromBase64,
   toBase64,
@@ -75,18 +74,21 @@ const PART_BYTES = Math.floor(CALL_BYTES / 4) * 3
 
 async function bodyOf(
   body: BodyInit | null | undefined
-): Promise<{ body?: string; base64?: string; upload?: string }> {
+): Promise<{ body?: string; base64?: string }> {
   if (body === null || body === undefined) return {}
-  // Written into the call, quotes and other letters take more room.
-  if (typeof body === "string" && body.length < CALL_BYTES / 6) return { body }
-  const bytes = new Uint8Array(await new Response(body).arrayBuffer())
-  if (callBytes(bytes.length) > CALL_BYTES)
-    return { upload: await sendAhead(bytes) }
-  return { base64: toBase64(bytes) }
+  if (typeof body === "string") return { body }
+  return {
+    base64: toBase64(new Uint8Array(await new Response(body).arrayBuffer())),
+  }
 }
 
-/** The parts of a body too large for one call, before the change itself. */
-async function sendAhead(bytes: Uint8Array): Promise<string> {
+const encode = (text: string) => new TextEncoder().encode(text)
+
+/**
+ * Sends the parts of what is too large for one call, before the change that
+ * uses them, and answers what to call them there.
+ */
+export async function sendAhead(bytes: Uint8Array): Promise<string> {
   const upload = randomUUID()
   const count = Math.ceil(bytes.length / PART_BYTES)
   const kept = await Promise.all(
@@ -111,12 +113,21 @@ async function save(
   headers: Record<string, string>,
   body: BodyInit | null | undefined
 ): Promise<Response> {
-  const { upload, ...sent } = await bodyOf(body)
+  const sent = await bodyOf(body)
+  // Written into the call, quotes and other letters take more room.
+  const size =
+    sent.base64?.length ?? encode(JSON.stringify(sent.body ?? "")).length
+  const whole = size <= CALL_BYTES
+  const upload = whole
+    ? undefined
+    : await sendAhead(
+        sent.base64 ? fromBase64(sent.base64) : encode(sent.body ?? "")
+      )
   const answer = await callPanel<PanelResponse>(TOOLS.save, {
     path,
     method,
     headers: upload ? { ...headers, "x-panel-upload": upload } : headers,
-    ...sent,
+    ...(whole ? sent : {}),
   })
   return responseOf(answer, [answer])
 }

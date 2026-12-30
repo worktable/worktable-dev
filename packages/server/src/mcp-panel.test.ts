@@ -298,7 +298,12 @@ it("carries a Doc's typing both ways and gives an answer again until it arrives"
   expect(await tell(typed)).toEqual({ accepted: false })
   await yjsManager.flushPersist("launch", "rich")
   expect(JSON.stringify(await readDoc("launch", "rich"))).not.toContain("Hello there")
-  expect(await panel.type({ session, socket: "a", frames: [Buffer.from([43]).toString("base64"), typed] })).toEqual({ accepted: true })
+  // A large paste comes ahead in parts, and isn't called saved without them.
+  const upload = crypto.randomUUID()
+  const paste = () => panel.type({ session, socket: "a", frames: [Buffer.from([43]).toString("base64"), `ahead:${upload}/1`] })
+  expect(await paste()).toBeUndefined()
+  await panel.tell(`/panel/keep?upload=${upload}&part=0`, typed)
+  expect(await paste()).toEqual({ accepted: true })
   await yjsManager.flushPersist("launch", "rich")
   expect(JSON.stringify(await readDoc("launch", "rich"))).toContain("Hello there")
 

@@ -141,7 +141,7 @@ export function postThreadReply(
   threadId: string,
   input: {
     body: string
-    privateToAgent?: true
+    privateToAgent?: boolean
     attachmentIds?: string[]
     idempotencyKey: string
     /** A participant to ask, where the reply names no identity. */

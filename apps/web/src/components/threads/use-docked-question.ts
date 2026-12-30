@@ -88,5 +88,5 @@ export function useDockedQuestion(
       openId ? undocked.filter((message) => message.id !== openId) : undocked,
     [undocked, openId]
   )
-  return { questions, messages: shown, undocked }
+  return { questions, messages: shown, undocked, askedIn: openId }
 }

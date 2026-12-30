@@ -163,6 +163,8 @@ export interface PostThreadInput {
   /** Internal only. Never inferred from an author's words or a client field. */
   guestDelivery?: ThreadMessage["guestDelivery"]
   guestAudience?: string
+  /** Written where the thread's guests are named, so it is for them too. */
+  forGuests?: true
   /**
    * The newest message the writer has read in the thread (preview). Others
    * having written since refuses the post with what they wrote.
@@ -741,6 +743,7 @@ export async function postThreadMessageWithStored(
     }
     const replay = findThreadAppendRetry(existing, {
       guestAudience: input.guestAudience,
+      forGuests: input.forGuests,
       author: actor,
       authorIdentityId: input.authorIdentityId,
       to: input.to,
@@ -935,6 +938,7 @@ export async function postThreadMessageWithStored(
           toRoom: actor.kind === "human" && configuredMcpSurface() === "preview",
           guestDelivery: input.guestDelivery,
           guestAudience: input.guestAudience,
+          forGuests: input.forGuests,
           writtenInApp: !input.guestDelivery && writtenInAppByPerson(identity),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
@@ -1093,13 +1097,14 @@ export async function postThreadMessageWithStored(
       identityId: answer.identityId,
     })
   }
-  // Pin an automatic publication to the actual posted version, even if the
-  // guest is offline. A private-store failure leaves the answer held.
-  if (actor.kind === "agent" && (result.thread.guestAudience || result.thread.messages.some(m => m.guestDelivery))) {
-    await import("./thread-guests.ts").then(module =>
-      module.recordGuestAnswer(result.thread, result.message)
-    ).catch(() => {})
-  }
+  // Guests of a shared thread see what is said in it from here on. A
+  // private-store failure leaves the message unshared, never overshared.
+  if (result.created)
+    await import("./thread-guests.ts")
+      .then((module) =>
+        module.shareWithGuests(identity, result.thread, result.message)
+      )
+      .catch(() => {})
   const resultLocation = threadLocation(result.thread)
   // Its author's place is at least its own message (preview).
   if (configuredMcpSurface() === "preview")

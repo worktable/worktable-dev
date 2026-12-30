@@ -255,7 +255,9 @@ export default function ShareDialog(props: Props) {
                 <p>The guest will see this message and its files.</p>
               </>
             ) : (
-              <p>No new messages to share since this invitation started.</p>
+              <p>
+                Nothing left to share with {sharing.inv.name ?? "this guest"}.
+              </p>
             )}
           </Body>
           <Footer>
@@ -605,6 +607,9 @@ function InviteForm({
     )
   const agentName =
     panel.agents.length === 1 ? panel.agents[0]!.name : "Selected agents"
+  const outdated = panel.agents.flatMap((agent) =>
+    agent.outdated && options.agents.includes(agent.id) ? agent.name : []
+  )
   const invalid =
     (options.access === "ask" && !options.agents.length) ||
     (locked && (!existing?.password || !!password) && password.length < 8) ||
@@ -713,6 +718,15 @@ function InviteForm({
                       </div>
                     </div>
                   )}
+                  {outdated.length > 0 && (
+                    <div className="flex gap-2 rounded-xl bg-surface-inset p-3 text-xs leading-relaxed">
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                      <p>
+                        Update the Worktable plugin on {outdated.join(" and ")}.
+                        Messages from guests wait until then.
+                      </p>
+                    </div>
+                  )}
                   {options.review === "off" ? (
                     <div className="flex gap-2 rounded-xl bg-surface-inset p-3 text-xs leading-relaxed">
                       <TriangleAlert className="mt-0.5 size-4 shrink-0" />
@@ -769,6 +783,9 @@ function InviteForm({
                     Include earlier messages and files
                   </label>
                 )}
+                <p className="text-xs text-muted-foreground">
+                  The guest sees new messages, except the ones you mark private.
+                </p>
               </div>
             )}
             <Disclosure

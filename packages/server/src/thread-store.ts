@@ -122,6 +122,8 @@ export class ThreadError extends Error {
 
 export interface AppendThreadMessageInput {
   guestAudience?: string
+  /** Written where the thread's guests are named, so it is for them too. */
+  forGuests?: true
   guestDelivery?: ThreadMessage["guestDelivery"]
   /** Only new threads accept an explicit creation title. */
   title?: string
@@ -1251,7 +1253,9 @@ function sameMessageIntent(
     message.authorMemberId === input.author.id &&
     message.authorIdentityId === intent.authorIdentityId &&
     message.body === input.body &&
+    // Kept private by what it answers, it was sent without an audience.
     (input.author.kind !== "human" ||
+      (input.guestAudience === undefined && !input.forGuests) ||
       thread.guestAudience?.[message.id] === input.guestAudience) &&
     (message.sequence !== 1 || titleState(thread)?.creationTitle === input.title) &&
     ((message.inReplyTo === replyTarget &&
@@ -1868,11 +1872,14 @@ export async function appendThreadMessage(
       named.members.find((member) => member.id === repliedTo?.authorMemberId)
         ?.kind === "agent"
     // One answer can cover several asks. Any private source keeps the
-    // entire answer out of guest history, including a mixed direct turn.
-    let audience = input.guestAudience
-    if (input.author.kind === "agent" && named.guestAudience &&
-      [replyTargetId, ...alsoAnswers].some((id) => id && named.guestAudience?.[id] === "private"))
-      audience = "private"
+    // entire answer out of guest history, including a mixed direct turn. So
+    // does a person's, unless the composer said guests would see it: the
+    // Inbox and other apps don't name them.
+    const audience = !input.forGuests && [replyTargetId, ...alsoAnswers].some(
+      (id) => id && named.guestAudience?.[id] === "private"
+    )
+      ? "private"
+      : input.guestAudience
     const next: Thread = {
       ...named,
       ...(audience ? { guestAudience: { ...named.guestAudience, [message.id]: audience } } : {}),

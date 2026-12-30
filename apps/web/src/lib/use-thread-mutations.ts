@@ -212,7 +212,7 @@ export function useThreadMutations(location: ThreadLocation) {
       mutationFn: (input: {
         threadId: string
         body: string
-        privateToAgent?: true
+        privateToAgent?: boolean
         attachmentIds?: string[]
         idempotencyKey: string
         notifyIdentityIds?: string[]

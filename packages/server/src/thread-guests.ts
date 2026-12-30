@@ -49,11 +49,14 @@ import {
   listThreadParticipantsForDisplay,
   postThreadMessageWithStored,
 } from "./thread-service.ts"
-import { getThreadActivities } from "./thread-delivery-store.ts"
+import {
+  agentsWithoutGuests,
+  getThreadActivities,
+  GUEST_MESSAGE_WAITS,
+} from "./thread-delivery-store.ts"
 import {
   threadFilesIn,
   openThreadFile,
-  openThreadUpload,
   keepThreadUpload,
   threadUploadAdmission,
   removeThreadUpload,
@@ -199,6 +202,7 @@ export async function eligibleAgents(identity: TokenIdentity, thread: Thread) {
     ? new Map([...(await participantsByKey())].map(([key, p]) => [p.id, key]))
     : null
   const agents: GuestAgent[] = []
+  const guestless = await agentsWithoutGuests()
   for (const candidate of thread.identities) {
     if (
       candidate.status !== "active" ||
@@ -220,7 +224,11 @@ export async function eligibleAgents(identity: TokenIdentity, thread: Thread) {
         continue
       }
     } else if (isHosted()) continue
-    agents.push({ id: candidate.id, name: candidate.name })
+    agents.push({
+      id: candidate.id,
+      name: candidate.name,
+      ...(guestless.has(candidate.memberId) ? { outdated: true } : {}),
+    })
   }
   return agents
 }
@@ -313,16 +321,27 @@ function eligibleHistory(thread: Thread) {
         if (ask.respondedBy) previous.add(ask.respondedBy)
   return thread.messages.filter((m) => !previous.has(m.id))
 }
+/** What the guest hasn't seen and the inviter may still share, newest first. */
 export function candidates(inv: Invite, thread: Thread) {
-  const anchor = thread.messages.findIndex((m) => m.id === inv.anchor)
-  const newer = new Set(thread.messages.slice(anchor + 1).map((m) => m.id))
   return eligibleHistory(thread)
-    .filter((m) => newer.has(m.id) && !inv.history[m.id])
+    .filter((m) => !shows(inv, m))
     .reverse()
     .map((m) => ({ ...ordinaryPost(thread, m), version: version(m) }))
 }
+/** Whether this message of the thread is on the guest's page as it now reads. */
+function shows(inv: Invite, m: ThreadMessage) {
+  const decision = inv.answers[m.id]
+  const hash = version(m)
+  return (
+    inv.history[m.id] === hash ||
+    (decision?.decision === "released" && decision.version === hash)
+  )
+}
 function version(m: ThreadMessage) {
   return digest([m.id, m.authorIdentityId, m.body, m.createdAt])
+}
+function writtenByPerson(thread: Thread, m: ThreadMessage) {
+  return thread.members.find((a) => a.id === m.authorMemberId)?.kind === "human"
 }
 function ordinaryPost(thread: Thread, m: ThreadMessage): GuestPost {
   return {
@@ -330,10 +349,7 @@ function ordinaryPost(thread: Thread, m: ThreadMessage): GuestPost {
     name:
       thread.identities.find((i) => i.id === m.authorIdentityId)?.name ??
       "Member",
-    kind:
-      thread.members.find((a) => a.id === m.authorMemberId)?.kind === "agent"
-        ? "agent"
-        : "person",
+    kind: writtenByPerson(thread, m) ? "person" : "agent",
     at: Date.parse(m.createdAt),
     body: m.body,
     files: filesEnabled() ? threadFilesIn(m.body) : [],
@@ -355,37 +371,54 @@ function postView(p: GuestQuestion): GuestPost {
   }
 }
 
+/** The inviter as the thread names them, not as the installation's owner. */
+function inviterName(inv: Invite, thread: Thread) {
+  const people = thread.members.filter((m) => m.kind === "human")
+  return people.length === 1
+    ? (thread.identities.find((i) => i.memberId === people[0]!.id)?.name ??
+        people[0]!.name)
+    : inv.owner.name
+}
+
 /** Both the preview and the live visitor are built from the same allowlist. */
 export function project(
   inv: Invite,
   thread: Thread,
   agents: GuestAgent[],
-  activity: ThreadActivity[] = [],
-  recording?: string
+  activity: ThreadActivity[] = []
 ) {
   const allowed = agents.filter(
     (a) => inv.access === "ask" && inv.agents.includes(a.id)
   )
+  const inviter = inviterName(inv, thread)
   const messages = new Map(thread.messages.map((m) => [m.id, m]))
-  const origins = new Map<string, string[]>()
   const mentions = mentionAsksByMessage(thread)
-  for (const message of thread.messages)
-    for (const ask of messageAsks(thread, message, mentions)) {
-      if (ask.respondedBy)
-        origins.set(ask.respondedBy, [
-          ...(origins.get(ask.respondedBy) ?? []),
-          message.id,
-        ])
-    }
+  const progress = (message: string, agent: string) =>
+    activity.find((a) => a.messageId === message && a.identityId === agent)
   const published = new Map<string, GuestPost>()
   for (const m of thread.messages) {
-    if (!thread.guestAudience?.[m.id] && inv.history[m.id] === version(m))
-      published.set(m.id, ordinaryPost(thread, m))
+    if (thread.guestAudience?.[m.id] || !shows(inv, m)) continue
+    const post = ordinaryPost(thread, m)
+    // A late share is new to the guest. Put it after intervening messages
+    // and after their last-read timestamp, even when the answer is older.
+    post.at = inv.answers[m.id]?.at ?? post.at
+    if (post.kind === "person")
+      for (const ask of messageAsks(thread, m, mentions)) {
+        const state = progress(m.id, ask.identityId)?.state
+        if (ask.status !== "open" || !state || state === "failed") continue
+        post.agent = thread.identities.find(
+          (i) => i.id === ask.identityId
+        )?.name
+        post.activity =
+          state === "working" || state === "receiving" ? "working" : "queued"
+        if (post.activity === "working") break
+      }
+    published.set(m.id, post)
   }
   if (inv.note)
     published.set(inv.id, {
       id: inv.id,
-      name: inv.owner.name,
+      name: inviter,
       kind: "person",
       body: inv.note,
       at: inv.createdAt,
@@ -393,6 +426,7 @@ export function project(
     })
   const posts: GuestQuestion[] = inv.posts.map((item) => {
     const p = { ...item }
+    if (p.kind === "person") p.name = inviter
     const source = p.forwarded ? messages.get(p.forwarded) : undefined
     if (p.kind === "person" && p.forwarded) {
       if (
@@ -407,7 +441,7 @@ export function project(
     if (p.request) {
       p.status =
         p.decision === "declined"
-          ? "Kept between you and " + inv.owner.name
+          ? "Kept between you and " + inviter
           : !source
             ? "Awaiting review"
             : undefined
@@ -418,48 +452,30 @@ export function project(
         const answer = ask?.respondedBy
           ? messages.get(ask.respondedBy)
           : undefined
-        const state = activity.find(
-          (a) => a.messageId === source.id && a.identityId === p.request
-        )?.state
-        if (!ask || ask.status === "withdrawn" || state === "failed")
+        const current = progress(source.id, p.request)
+        if (!ask || ask.status === "withdrawn" || current?.state === "failed")
           p.status = "Couldn’t get a reply"
+        else if (current?.error?.code === GUEST_MESSAGE_WAITS)
+          p.status = "Waiting for " + (p.agent ?? "the agent")
         else
           p.activity =
-            state === "working" || state === "receiving" ? "working" : "queued"
+            current?.state === "working" || current?.state === "receiving"
+              ? "working"
+              : "queued"
         if (answer && thread.guestAudience?.[answer.id] === "private") {
           delete p.activity
         } else if (answer && answer.authorIdentityId === p.request) {
           const hash = version(answer)
           const decision = inv.answers[answer.id]
-          const auto =
-            recording === answer.id &&
-            !decision &&
-            p.review !== "both" &&
-            inv.review !== "both" &&
-            allowed.some((a) => a.id === p.request) &&
-            thread.messages[thread.messages.indexOf(answer) - 1]?.id ===
-              source.id &&
-            origins.get(answer.id)?.length === 1 &&
-            (source.guestDelivery?.guestId === inv.id ||
-              thread.guestAudience?.[source.id] === inv.id) &&
-            (!answer.inReplyTo || answer.inReplyTo === source.id)
-          const choice =
-            decision?.version === hash
-              ? decision.decision
-              : auto
-                ? "released"
-                : undefined
-          p.reply = { id: answer.id, version: hash, decision: choice }
+          p.reply = {
+            id: answer.id,
+            version: hash,
+            decision:
+              decision?.version === hash ? decision.decision : undefined,
+          }
           // Finish the guest's progress indicator without announcing an unpublished answer.
           delete p.status
           delete p.activity
-          if (choice === "released") {
-            const shared = ordinaryPost(thread, answer)
-            // A late share is new to the guest. Put it after intervening messages
-            // and after their last-read timestamp, even when the answer is older.
-            if (decision) shared.at = decision.at
-            published.set(answer.id, shared)
-          }
         }
       }
     }
@@ -489,11 +505,11 @@ export function project(
   const view: GuestView = {
     directAgentId,
     title: inv.title,
-    reviewer: inv.owner.name,
+    reviewer: inviter,
     access: inv.access,
     review: inv.review,
     expiresAt: effectiveExpiresAt(inv, currentSharingPolicy())!,
-    agents: allowed,
+    agents: allowed.map(({ id, name }) => ({ id, name })),
     posts: [...published.values()].sort((a, b) => a.at - b.at),
   }
   const {
@@ -508,10 +524,22 @@ export function project(
     review,
     expiresAt,
   } = inv
+  // What the guest wasn't shown since they were invited, for the inviter to
+  // share: an answer waiting on them, or said while sharing was paused. An
+  // answer to the guest's own question is on that question.
+  const invitedAt = thread.messages.findIndex((m) => m.id === inv.anchor)
+  const solo = thread.members.filter((m) => m.kind === "human").length === 1
+  const unseen = eligibleHistory(thread).filter(
+    (m) =>
+      !shows(inv, m) &&
+      inv.answers[m.id]?.decision !== "private" &&
+      (inv.awaiting?.[m.id] ||
+        (solo && thread.messages.indexOf(m) > invitedAt)) &&
+      !posts.some((p) => p.reply?.id === m.id)
+  )
   const panel: GuestInvitation = {
     id,
     joined: !!inv.device && !inv.waiting,
-    directAgentId,
     createdAt,
     paused,
     approveJoin,
@@ -526,6 +554,7 @@ export function project(
     password: !!inv.passwordHash,
     ended: ended(inv),
     posts,
+    held: unseen.map((m) => ({ id: m.id, version: version(m) })),
   }
   return { view, panel }
 }
@@ -559,117 +588,6 @@ function checkGuestFileQuota(inv: Invite, all: GuestQuestion[], bytes: number) {
       usage(all) + bytes <= 128 * 1024 * 1024,
     "File storage is full. Send text instead."
   )
-}
-
-// A normal owner send is addressed to the invitation the composer showed.
-// Conversation-only messages stay in the visitor store. A shared question
-// enters the source thread as the owner and follows the same release rules
-// as an approved guest question.
-export async function sendOwnerMessage(
-  ns: Namespace,
-  inv: Invite,
-  identity: TokenIdentity,
-  thread: Thread,
-  view: GuestView,
-  input: {
-    key: string
-    body: string
-    agent?: string
-    attachmentIds: string[]
-    inReplyTo?: string
-  }
-) {
-  check(
-    inv.device && inv.name && !inv.waiting && inv.access !== "view",
-    "This person can no longer receive messages."
-  )
-  check(
-    input.agent === view.directAgentId,
-    "The audience changed. Review your message before sending."
-  )
-  const id = digest([inv.id, input.key])
-  if (inv.posts.some((p) => p.id === id)) return thread
-  const attached = threadFilesIn(input.body)
-  check(
-    (!attached.length || filesEnabled()) &&
-      attached.length === input.attachmentIds.length &&
-      attached.every((f) => input.attachmentIds.includes(f.id)),
-    "Attach the files again before sharing."
-  )
-  check(
-    attached.reduce((size, f) => size + f.size, 0) <= fileLimit,
-    "Share up to 4 MB at a time."
-  )
-  const post: GuestQuestion = {
-    id,
-    kind: "person",
-    name: inv.owner.name,
-    body: input.body,
-    at: Date.now(),
-    files: [],
-    inReplyTo: view.posts.find((p) => p.id === input.inReplyTo)?.id,
-  }
-  const agent = view.agents.find((a) => a.id === input.agent)
-  if (agent) {
-    const { message } = await postThreadMessageWithStored(identity, {
-      location: inv.location,
-      threadId: inv.thread,
-      body: input.body,
-      idempotencyKey: "shared-" + id,
-      guestAudience: inv.id,
-      responseIdentityId: agent.id,
-      notifyIdentityIds: [],
-      inReplyTo: thread.messages.find((m) => m.id === post.inReplyTo)?.id,
-      responseTo: null,
-    })
-    ;(inv.deliveries ??= {})[message.id] = version(message)
-    inv.posts.push({
-      ...post,
-      body: "",
-      agent: agent.name,
-      request: agent.id,
-      review: inv.review,
-      forwarded: message.id,
-      decision: "sent",
-    })
-    await saveInvite(ns, inv)
-    return readThread(inv.location, inv.thread)
-  }
-  if (attached.length)
-    checkGuestFileQuota(
-      inv,
-      invites(ns, inv.thread).flatMap((i) => i.posts),
-      attached.reduce((size, f) => size + f.size, 0)
-    )
-  const files: { id: string; bytes: Buffer }[] = []
-  const participant = attached.length
-    ? (await resolveParticipant(identity)).participant
-    : undefined
-  for (const file of attached) {
-    const upload =
-      participant && (await openThreadUpload(participant.id, file.id))
-    check(
-      upload &&
-        upload.fileName === file.name &&
-        upload.pinned.size === file.size,
-      "Attach the files again before sharing."
-    )
-    const bytes = Buffer.from(
-      await new Response(
-        pinnedFileStream(upload.pinned, 0, file.size)
-      ).arrayBuffer()
-    )
-    check(bytes.length === file.size)
-    files.push({ id: file.id, bytes })
-    post.files.push(file)
-    post.body = post.body.replace(threadFileMarkdown(file), "").trim()
-  }
-  validateAccess(inv, identity, thread)
-  inv.posts.push(post)
-  await saveInvite(ns, inv, undefined, files)
-  if (participant)
-    for (const file of files) await removeThreadUpload(participant.id, file.id)
-  return thread
 }
 
 export async function deliver(
@@ -953,9 +871,7 @@ export async function visit(
       thread = await readThread(inv.location, inv.thread)
     }
   }
-  const activity = inv.posts.some((p) => p.forwarded)
-    ? await getThreadActivities(thread.location, thread.id)
-    : []
+  const activity = await getThreadActivities(thread.location, thread.id)
   const { view } = project(inv, thread, agents, activity)
   const data =
     input.op === "file"
@@ -979,53 +895,113 @@ export async function endThreadInvitations(thread: Thread) {
   })
 }
 
-export async function recordGuestAnswer(
+/**
+ * What is said in a shared thread, its guests see: what the inviter writes,
+ * and what agents answer them or the guest. Decided once, as it is posted, so
+ * a later change of access never shows more than was meant at the time.
+ *
+ * Private messages, other people's messages and other guests' exchanges stay
+ * out. An agent's answer waits for the inviter while they review replies, or
+ * when it may carry something the guest wasn't shown.
+ */
+export async function shareWithGuests(
+  identity: Pick<TokenIdentity, "agent" | "principal">,
   thread: Thread,
   message: ThreadMessage
 ) {
+  if (
+    message.guestDelivery ||
+    thread.guestAudience?.[message.id] ||
+    !labEnabled("sharedThreads") ||
+    !guestDatabase()
+  )
+    return
   const ns = await visitorCommentNamespace()
+  if (!invites(ns, thread.id).some((inv) => !inv.closed)) return
+  const byAgent = !writtenByPerson(thread, message)
+  const author = participantKey(identity)
   const mentions = mentionAsksByMessage(thread)
-  if (thread.guestAudience?.[message.id] === "private") return
-  const targets = new Set<string>()
-  for (const m of thread.messages) {
-    const guest = m.guestDelivery?.guestId ?? thread.guestAudience?.[m.id]
-    if (
-      guest &&
-      guest !== "private" &&
-      messageAsks(thread, m, mentions).some(
-        (ask) => ask.respondedBy === message.id
+  const at = thread.messages.findIndex((m) => m.id === message.id)
+  const before = thread.messages.slice(0, at)
+  const answered = byAgent
+    ? before.filter((m) =>
+        messageAsks(thread, m, mentions).some(
+          (ask) => ask.respondedBy === message.id
+        )
       )
-    )
-      targets.add(guest)
-  }
-  if (!targets.size) return
+    : []
+  const people = thread.members.filter((m) => m.kind === "human").length
   await serialized(thread.id, async () => {
     for (const inv of invites(ns, thread.id)) {
+      if (ended(inv) || inv.answers[message.id] || inv.awaiting?.[message.id])
+        continue
+      // An invitation made while this was being posted starts after it.
+      if (!before.some((m) => m.id === inv.anchor)) continue
+      const share = () => {
+        inv.answers[message.id] = {
+          version: version(message),
+          decision: "released",
+          at: Date.parse(message.createdAt),
+        }
+      }
+      if (!byAgent) {
+        if (inv.paused || author !== inv.personKey) continue
+        share()
+        await saveInvite(ns, inv)
+        continue
+      }
+      const asked = (m: ThreadMessage) =>
+        inv.posts.find((p) => p.forwarded === m.id && p.request)
+      // Another guest's question, or another member's, is not this guest's.
       if (
-        !targets.has(inv.id) ||
-        ended(inv) ||
-        inv.answers[message.id] ||
-        inv.awaiting?.[message.id]
+        answered.length
+          ? answered.some((m) =>
+              m.guestDelivery
+                ? m.guestDelivery.guestId !== inv.id
+                : people > 1 && !shows(inv, m) && !asked(m)
+            )
+          : people > 1
       )
         continue
-      let agents: GuestAgent[] = []
+      let agents: GuestAgent[] | undefined
       try {
         const owner = reviewer(inv)
-        validateAccess(inv, owner, thread)
-        agents = await eligibleAgents(owner, thread)
+        await runWithTeamIdentity(owner, async () => {
+          validateAccess(inv, owner, thread)
+          agents = await eligibleAgents(owner, thread)
+        })
       } catch {
-        /* Keep it for review. */
+        /* Keep it for the inviter. */
       }
-      const { panel } = project(inv, thread, agents, [], message.id)
-      const post = panel.posts.find((p) => p.reply?.id === message.id)
-      if (!post?.reply) continue
-      if (post.reply.decision === "released")
-        inv.answers[message.id] = {
-          version: post.reply.version,
-          decision: "released",
-          at: Date.now(),
-        }
-      else (inv.awaiting ??= {})[message.id] = post.id
+      // What it follows on from: what it answers, or for a message that
+      // answers nothing, the last thing the inviter said.
+      const follows = answered.length
+        ? answered
+        : before.filter((m) => writtenByPerson(thread, m)).slice(-1)
+      const since = before.indexOf(follows[0]!)
+      const shown = (id: string) => {
+        const m = before.find((item) => item.id === id)
+        return !!m && (shows(inv, m) || !!asked(m))
+      }
+      if (
+        agents &&
+        !(inv.access === "ask" && inv.review === "both") &&
+        follows.every((m) => {
+          const question = asked(m)
+          return question && !shows(inv, m)
+            ? question.kind === "person" ||
+                (question.review !== "both" &&
+                  inv.agents.includes(question.request!) &&
+                  agents!.some((a) => a.id === question.request))
+            : shows(inv, m)
+        }) &&
+        (!message.inReplyTo || shown(message.inReplyTo)) &&
+        !before
+          .slice(since)
+          .some((m) => thread.guestAudience?.[m.id] === "private")
+      )
+        share()
+      else (inv.awaiting ??= {})[message.id] = message.id
       await saveInvite(ns, inv)
     }
   })

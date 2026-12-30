@@ -126,6 +126,11 @@ interface DeliveryFile {
    */
   turnParticipants?: string[]
   /**
+   * Agents whose runtime last claimed without saying it can tell a guest from
+   * its owner. A guest's message waits until one says so.
+   */
+  guestlessParticipants?: string[]
+  /**
    * When records from before turns were converted (convertOnce). A file
    * without it is converted before its first change; an older release drops
    * it, so upgrading again converts what that release wrote.
@@ -525,6 +530,7 @@ async function parseFile(): Promise<DeliveryFile> {
       canonicalRevisions?: Record<string, number>
       commentParticipants?: string[]
       turnParticipants?: string[]
+      guestlessParticipants?: string[]
       convertedAt?: string
       deliveries: Array<
         | DeliveryRecord
@@ -539,6 +545,7 @@ async function parseFile(): Promise<DeliveryFile> {
       canonicalRevisions: stored.canonicalRevisions ?? {},
       commentParticipants: stored.commentParticipants ?? [],
       turnParticipants: stored.turnParticipants ?? [],
+      guestlessParticipants: stored.guestlessParticipants ?? [],
       ...(stored.convertedAt ? { convertedAt: stored.convertedAt } : {}),
       deliveries: stored.deliveries.map((delivery) =>
         "location" in delivery
@@ -572,6 +579,7 @@ interface DeliveryReadState {
   deliveries: readonly DeliveryRecord[]
   commentParticipants: ReadonlySet<string>
   turnParticipants: ReadonlySet<string>
+  guestlessParticipants: ReadonlySet<string>
   lookup: ThreadActivityLookup
   /** Names this reading of the state; a later reading has a higher one. */
   version: number
@@ -623,7 +631,12 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
   // Taken before the file is read, so readings that overlap are ordered by
   // when each read it, not by when each finished.
   const version = nextStateVersion()
-  const { deliveries, commentParticipants, turnParticipants } = await parseFile()
+  const {
+    deliveries,
+    commentParticipants,
+    turnParticipants,
+    guestlessParticipants,
+  } = await parseFile()
   // The server keeps one timer for session leases; after a restart it comes
   // back from the leases on file, before anything is written.
   if (startedAt !== undefined && !sessionLapseTimer)
@@ -636,6 +649,7 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
     deliveries,
     commentParticipants: new Set(commentParticipants),
     turnParticipants: new Set(turnParticipants),
+    guestlessParticipants: new Set(guestlessParticipants),
     lookup: activityLookup(deliveries),
     version,
   }
@@ -993,7 +1007,7 @@ function riding(record: DeliveryRecord): boolean {
  * An earlier version marked the whole turn, with GUEST_MESSAGES_UNSUPPORTED:
  * those are offered again, and only the guest's are marked here.
  */
-const GUEST_MESSAGE_WAITS = "GUEST_MESSAGE_WAITS"
+export const GUEST_MESSAGE_WAITS = "GUEST_MESSAGE_WAITS"
 
 /**
  * A guest's message this agent's connector was offered and can't take. It
@@ -2748,6 +2762,16 @@ export async function claimThreadDelivery(
       file.turnParticipants = turnTakers.filter((id) => id !== participantId)
       learned = true
     }
+    const guestless = (file.guestlessParticipants ??= [])
+    if (!options.guestMessages && !guestless.includes(participantId)) {
+      guestless.push(participantId)
+      learned = true
+    } else if (options.guestMessages && guestless.includes(participantId)) {
+      file.guestlessParticipants = guestless.filter(
+        (id) => id !== participantId
+      )
+      learned = true
+    }
     // Turns whose lease ran out are settled first, by the one retry rule.
     exhausted.push(
       ...settleLapsed(file, participantId, nowMs, {
@@ -3409,6 +3433,11 @@ export async function takesComments(participantId: string): Promise<boolean> {
   if (!commentTakers || !readStateTrusted())
     return (await readDeliveryState()).commentParticipants.has(participantId)
   return commentTakers.has(participantId)
+}
+
+/** Agents whose connector is too old to be handed a guest's message. */
+export async function agentsWithoutGuests(): Promise<ReadonlySet<string>> {
+  return (await readDeliveryState()).guestlessParticipants
 }
 
 /** How far each of an agent's comment deliveries has got, by request. */

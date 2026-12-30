@@ -5,6 +5,8 @@ export type GuestReview = "both" | "questions" | "off"
 export interface GuestAgent {
   id: string
   name: string
+  /** Its connector is too old to be handed a guest's message. */
+  outdated?: boolean
 }
 export interface GuestSettings {
   access: GuestAccess
@@ -50,13 +52,14 @@ export interface GuestInvitation extends GuestSettings {
   name?: string
   waiting?: boolean
   joined?: boolean
-  directAgentId?: string
   password: boolean
   paused: boolean
   ended: boolean
   createdAt: number
   note: string
   posts: GuestQuestion[]
+  /** Messages since the invitation the guest hasn't been shown. */
+  held: Array<{ id: string; version: string }>
 }
 export interface GuestPanel {
   invitations: GuestInvitation[]

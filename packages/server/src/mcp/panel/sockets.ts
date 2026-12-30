@@ -367,6 +367,22 @@ export function typeFromPanel(
   return !socket.closed
 }
 
+/**
+ * What a Doc's room has that the panel doesn't. Only that question: anything
+ * else a connection says could change the Doc, and is typing.
+ */
+export function askFromPanel(
+  person: PanelPerson,
+  input: { session: string; socket: string; frame: string }
+): boolean {
+  const [kind, step] = Buffer.from(input.frame, "base64")
+  return (
+    kind === 0 &&
+    step === 0 &&
+    typeFromPanel(person, { ...input, frames: [input.frame] })
+  )
+}
+
 export function panelSessionCountForTests(): number {
   return sessions.size
 }

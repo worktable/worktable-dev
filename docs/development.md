@@ -186,6 +186,16 @@ records the panel's own tools, and `check:tool-surface` holds them still too.
   one the agent works in. Every other tool, `worktable_show` included, is
   therefore marked for the agent only, and apps refuse a panel that calls it.
 
+Apps differ in what they allow a panel, and none says so. Write for the
+strictest rather than for one by name, and let the panel find out what it can:
+
+- The frame may not be a secure context (no `crypto.randomUUID` or clipboard)
+  and may refuse all storage (`localStorage`, IndexedDB).
+- A call may carry 256 KB at most, so a larger body goes ahead in parts.
+- An app may ask the person before every tool call that isn't marked read-only.
+  Opening a page must make none. Typing then waits for one Save
+  (`sockets.ts`), and nothing marked read-only may change content.
+
 An app that connects with an MCP revision before 2026-07-28 keeps the panel
 through a session id. Worktable Link does not carry it, so Cloud says the same
 in each request it sends on.

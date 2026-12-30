@@ -13,7 +13,7 @@ import {
   MessageCirclePlus,
   type LucideIcon,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { Button } from "@worktable/ui/components/button"
 import { Toaster, toast } from "@worktable/ui/components/sonner"
 import { PageHeaderActions } from "@/components/page-header-actions"
@@ -34,6 +34,7 @@ import {
   type HostContext,
 } from "./host"
 import { current } from "./links"
+import { saveTyping, typingState, watchTyping } from "./sockets"
 
 function useHostContext(): HostContext {
   const [context, setContext] = useState(() => ({ ...loader.context() }))
@@ -103,6 +104,29 @@ async function loadCommentBox(): Promise<void> {
   }
 }
 
+/** For an app that asks about every change, one question for all of them. */
+function SaveButton() {
+  const state = useSyncExternalStore(watchTyping, typingState)
+  if (state === "none") return null
+  return (
+    <Button
+      size="sm"
+      className="mx-1 shrink-0"
+      disabled={state === "saving"}
+      // The person goes on typing after it.
+      onPointerDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() =>
+        void saveTyping().then((saved) => {
+          if (!saved) toast.error("Your changes aren’t saved yet.")
+        })
+      }
+    >
+      Save
+    </Button>
+  )
+}
+
 /** The app around a page in the panel: one row, then the page. */
 export function PanelShell() {
   const router = useRouter()
@@ -169,6 +193,7 @@ export function PanelShell() {
         <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-medium">
           {title}
         </h1>
+        <SaveButton />
         <PageHeaderActions isMobile={isMobile} inPanel />
         {canAddToChat() ? (
           <HeaderButton

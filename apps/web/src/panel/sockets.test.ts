@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, expect, it } from "bun:test"
+import * as Y from "yjs"
 
-// The panel's sockets over a slow connection to the server, and its requests
-// when a chat is opened again.
+// The panel's sockets over a slow connection to the server and in an app that
+// asks the person about each change, and its requests when a chat is opened
+// again.
 
 type Args = {
   frames?: string[]
@@ -74,6 +76,46 @@ const connect = () => {
   return { socket, opened }
 }
 const bytes = (text: string) => new TextEncoder().encode(text)
+
+it("asks the person once for all they typed, and keeps it when they decline", async () => {
+  const { saveTyping, typingState } = await import("./sockets")
+  const { socket, opened } = connect()
+  await opened
+  const doc = new Y.Doc()
+  doc.on("update", (update: Uint8Array) => {
+    socket.send(new Uint8Array([0, 2, update.length, ...update]))
+    socket.send(new Uint8Array([43]))
+  })
+  const text = doc.getText("t")
+  let answer = Promise.withResolvers<void>()
+  typing = answer.promise
+  const first = nextCall()
+  text.insert(0, "One")
+  await first
+  // Reading goes on meanwhile, which is how the panel can tell.
+  await Bun.sleep(500)
+  text.insert(3, " two")
+  text.insert(7, " three")
+  answer.reject(new Error("Declined by the user."))
+  await Bun.sleep(10)
+  expect({ saved, state: typingState() }).toEqual({ saved: [], state: "waiting" })
+
+  answer = Promise.withResolvers<void>()
+  typing = answer.promise
+  let calls = 0
+  asked = () => calls++
+  const done = saveTyping()
+  answer.resolve()
+  expect(await done).toBe(true)
+  expect({ calls, state: typingState() }).toEqual({ calls: 1, state: "none" })
+  const read = new Y.Doc()
+  for (const frame of saved.splice(0)) {
+    const [kind, step, , ...update] = Array.from(frame, (c) => c.charCodeAt(0))
+    if (kind === 0 && step === 2) Y.applyUpdate(read, new Uint8Array(update))
+  }
+  expect(read.getText("t").toString()).toBe("One two three")
+  socket.close()
+})
 
 it("saves what was typed just before a Doc closes", async () => {
   const { socket, opened } = connect()

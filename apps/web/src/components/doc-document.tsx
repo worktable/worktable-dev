@@ -1773,7 +1773,9 @@ function BlockNoteDocPage({
     const idbProvider = new IndexeddbPersistence(cacheKey, ydoc)
     idbRef.current = idbProvider
 
-    idbProvider.on("synced", () => {
+    const connect = () => {
+      // Left before the storage answered.
+      if (ydocRef.current !== ydoc) return
       // Send the version/hash we currently show so the server can flag this
       // connection as stale if the doc changed underneath us.
       const base = provenanceRef.current
@@ -1837,7 +1839,11 @@ function BlockNoteDocPage({
 
       setProvider(p)
       setCollabDoc(ydoc)
-    })
+    }
+    idbProvider.on("synced", connect)
+    // Without storage, as in some chat apps' frames, nothing was kept from
+    // before: the Doc comes from the server alone.
+    void idbProvider._db.catch(connect)
 
     const handleVisibility = () => {
       const ws = wsProviderRef.current

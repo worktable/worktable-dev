@@ -26,6 +26,14 @@ export const TOOLS = {
   type: "worktable_panel_type",
 } as const
 
+/**
+ * What one call may carry, in characters. No app says; the least any was seen
+ * to take is 256 KB (T3 Code), the call's own wrapping included.
+ */
+export const CALL_BYTES = 240_000
+/** How much of a call bytes take, sent as base64. */
+export const callBytes = (length: number) => Math.ceil(length / 3) * 4 + 3
+
 export function toBase64(bytes: Uint8Array): string {
   let binary = ""
   for (let at = 0; at < bytes.length; at += 0x8000)

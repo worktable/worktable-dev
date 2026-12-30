@@ -41,7 +41,8 @@ import {
 } from "./api.ts"
 import { panelBuild, panelCode, panelCodeFor, panelCodePart } from "./page.ts"
 import { isPanelKey, panelKey, panelPerson, type PanelPerson } from "./person.ts"
-import { listenForPanel, typeFromPanel } from "./sockets.ts"
+import { askFromPanel, listenForPanel, typeFromPanel } from "./sockets.ts"
+import { keepPart, takeUpload } from "./uploads.ts"
 
 const Worktable = z
   .string()
@@ -284,7 +285,12 @@ export function registerPanelTools(
       if (!person) return REFUSED
       const own = /^\/panel\/([^?]+)(?:\?(.*))?$/s.exec(args.path)
       if (own) {
-        const found = await panelAnswer(person, own[1]!, new URLSearchParams(own[2]))
+        const found = await panelAnswer(
+          person,
+          own[1]!,
+          new URLSearchParams(own[2]),
+          args.base64
+        )
         return found ? forPanel(found) : mkErr("Worktable was updated. Try again.")
       }
       return forPanel({
@@ -309,7 +315,13 @@ export function registerPanelTools(
     async (args, extra) => {
       const person = await personFor(args.key)
       if (!person) return REFUSED
-      return forPanel(await answer(person, "save", args, extra.signal))
+      const upload = args.headers?.[UPLOAD_HEADER]
+      const bytes = upload ? takeUpload(person, upload) : undefined
+      // Said as a failure, so the page keeps what it was to save.
+      if (bytes === null) return mkErr("Part of it didn't arrive. Try again.")
+      return forPanel(
+        await answer(person, "save", { ...args, ...(bytes ? { bytes } : {}) }, extra.signal)
+      )
     }
   )
 
@@ -355,12 +367,33 @@ export function registerPanelTools(
   )
 }
 
-/** What the panel's loader asks for itself, under `/panel/`. */
+/** Names the parts a change's body came in (uploads.ts). */
+const UPLOAD_HEADER = "x-panel-upload"
+
+/** What the panel asks for itself, under `/panel/`. None of it is a change. */
 async function panelAnswer(
   person: PanelPerson,
   what: string,
-  query: URLSearchParams
+  query: URLSearchParams,
+  body = ""
 ): Promise<object | null> {
+  if (what === "ask")
+    return {
+      accepted: askFromPanel(person, {
+        session: query.get("session") ?? "",
+        socket: query.get("socket") ?? "",
+        frame: body,
+      }),
+    }
+  if (what === "keep")
+    return {
+      accepted: keepPart(
+        person,
+        query.get("upload") ?? "",
+        Number(query.get("part") ?? NaN),
+        body
+      ),
+    }
   if (what === "answers") {
     const page = Object.fromEntries(query) as PageArgs
     const target = await findTarget(person, page)
@@ -396,6 +429,7 @@ async function answer(
     headers?: Record<string, string>
     body?: string
     base64?: string
+    bytes?: Buffer<ArrayBuffer>
     part?: number
     whole?: boolean
   },

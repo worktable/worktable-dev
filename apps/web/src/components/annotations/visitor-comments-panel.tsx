@@ -27,6 +27,7 @@ import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { annotationQueryKeys } from "@/lib/annotations-queries"
+import { randomUUID } from "@/lib/client-id"
 import { HttpError } from "@/lib/http"
 import { refreshLive } from "@/lib/live-refresh"
 import { RelativeTime } from "@/lib/time"
@@ -122,7 +123,7 @@ function sendLabel(name: string | null): string {
 }
 
 function newRequestId(): string {
-  return crypto.randomUUID().replaceAll("-", "")
+  return randomUUID().replaceAll("-", "")
 }
 
 export function VisitorCommentsPanel({

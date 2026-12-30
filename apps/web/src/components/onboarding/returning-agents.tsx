@@ -23,6 +23,7 @@ const FAMILY_PLATFORM: Record<AppFamily, AgentPlatformId> = {
   chatgpt: "chatgpt",
   claude: "claude",
   grok: "grok-bot",
+  muse: "muse",
 }
 
 // Settings → Agents' rows, in size, type and highlight.

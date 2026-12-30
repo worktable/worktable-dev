@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
 import { appOfFamily, useAppChoices, type AppChoice } from "@/lib/app-choices"
 import { listAgentConnections } from "@/lib/agent-connections-api"
-import { CLAUDE_MARKETPLACE } from "@/lib/agent-app-steps"
+import { CLAUDE_MARKETPLACE, musePrompt } from "@/lib/agent-app-steps"
 import { fetchJSON } from "@/lib/http"
 import { getConnection } from "@/lib/system-api"
 import { AUTO_REPLY_PROMPT, CopyLine } from "./auto-reply"
@@ -13,29 +13,35 @@ import { WORK_CHAT_HINT } from "./auto-reply-paste"
 import { ExternalButton, StatusLine, StepSkeleton } from "./setup-parts"
 import { SetupStep } from "./setup-step"
 
-export type ChatApp = "chatgpt" | "claude"
+export type ChatApp = "chatgpt" | "claude" | "muse"
 
 const ADD_APP: Record<ChatApp, string> = {
   chatgpt: "Add the Worktable app in ChatGPT",
   claude: "Add the Worktable plugin in Claude",
+  muse: "Connect Worktable in Muse",
 }
 
 const APP_NAME: Record<ChatApp, string> = {
   chatgpt: "ChatGPT",
   claude: "Claude",
+  muse: "Muse",
 }
 
 const OPEN_APP: Record<ChatApp, { label: string; href: string }> = {
   chatgpt: { label: "Open ChatGPT", href: "https://chatgpt.com/" },
   claude: { label: "Open Claude", href: "https://claude.ai/" },
+  muse: { label: "Open Muse", href: "https://muse.ai/" },
 }
 
 /** How to add the official app, with a button that opens it. */
 export function AddOfficialApp({
   app,
+  cloudOrigin,
   waiting = false,
 }: {
   app: ChatApp
+  /** The Cloud Muse signs in to. */
+  cloudOrigin: string | undefined
   /** Shows that Worktable waits for the app to sign in. */
   waiting?: boolean
 }) {
@@ -49,6 +55,14 @@ export function AddOfficialApp({
             add Worktable and sign in.
           </p>
           <CopyLine text={CLAUDE_MARKETPLACE} mono />
+        </>
+      ) : app === "muse" ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Paste this into a chat with Muse. Sign in with the link it gives
+            you.
+          </p>
+          {cloudOrigin ? <CopyLine text={musePrompt(cloudOrigin)} /> : null}
         </>
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -149,7 +163,14 @@ export function OfficialAppSteps({
         complete={added}
       >
         {added || !ready ? null : (
-          <AddOfficialApp app={app} waiting={waiting} />
+          <AddOfficialApp
+            app={app}
+            // The Cloud that answered is the one the app signs in to.
+            cloudOrigin={
+              choices.data ? new URL(choices.data.appsUrl).origin : undefined
+            }
+            waiting={waiting}
+          />
         )}
       </SetupStep>
       {app === "chatgpt" &&

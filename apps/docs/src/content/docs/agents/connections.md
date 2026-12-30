@@ -494,10 +494,11 @@ See [Grok Bot routines](https://prod.cursor.com/help/grok-bot/routines) and
 
 ## Chat apps
 
-For local or self-hosted Worktable, choose ChatGPT or Claude in
+For local or self-hosted Worktable, choose ChatGPT, Claude or Muse in
 **Settings → Agents → Add Agent**.
 Turn on [Worktable Link](/guides/remote-access/#worktable-link) with **Set Up**,
-then add the official Worktable app in ChatGPT or Claude. Turning Link on there
+then add the official Worktable app in ChatGPT or Claude, or
+[connect Muse](#muse). Turning Link on there
 makes the app work in this Worktable: one already connected moves here, and the
 next one added starts here.
 
@@ -505,7 +506,7 @@ ChatGPT and Claude can open a Worktable page beside the conversation, where you
 read it, edit it and comment on it. Ask to see a page, such as "Show me the
 launch plan in Worktable". When the agent makes you a new page, it opens it.
 
-To move ChatGPT, Claude or Grok to another of your Worktables, use Cloud's
+To move ChatGPT, Claude, Grok or Muse to another of your Worktables, use Cloud's
 [Apps page](https://app.worktable.cloud/gateway/worktables/apps).
 
 ChatGPT answers comments and messages on its own once it works in this
@@ -513,10 +514,37 @@ Worktable and you paste the prompt from **Copy Prompt** into a Work chat, on
 chatgpt.com or in the desktop app with Work and Cloud selected. Auto-reply
 shows On when ChatGPT is watching.
 
+### Muse
+
+Muse is Meta's personal agent. It connects from a chat: choose Muse in
+**Settings → Agents → Add Agent**, copy the line, and paste it into a chat with
+Muse. Muse opens the setup page the line names, gives you a link to sign in to
+Worktable, saves the connection, and checks it. It can then use the same tools
+as your other agents, with the access you choose.
+
+Muse asks if you want Auto-reply. If you say yes, it sets up its own computer to
+check for comments and messages every 15 seconds, and answers them in Worktable.
+A job every 5 minutes keeps that computer on. **Settings → Agents** shows
+Auto-reply as On while Muse is checking. To turn it off, tell Muse.
+
+To turn it on later, open Muse in **Settings → Agents** and paste the prompt
+shown under Auto-reply.
+
+Muse Code, Meta's terminal agent, connects on its own. For Worktable Cloud:
+
+```sh
+muse mcp add worktable --url https://app.worktable.cloud/api/mcp
+muse mcp login worktable
+```
+
+### Claude Desktop
+
 Claude Desktop on macOS, on this computer, uses the downloadable `.mcpb`
 extension. Open it in Claude, approve installation, and enter the endpoint and
 any token Worktable shows. Worktable Cloud uses a remote OAuth connection
 instead.
+
+### Other clients
 
 For other clients, use the configuration shown in Settings. A provider running
 remotely cannot reach `localhost` on your computer; it needs a protected remote

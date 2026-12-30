@@ -6,7 +6,8 @@
 // subscription (mcp-events.ts), a session waiting right now (pending-wait.ts,
 // Claude Code, Codex CLI, and ChatGPT Desktop),
 // or an agent Worktable calls (OpenClaw, Hermes), or a cloud task Worktable
-// fires for Claude (cloud-task-runtime.ts). A Grok Bot's comes from its own
+// fires for Claude (cloud-task-runtime.ts), or Cloud's subscription for a
+// Muse whose own computer checks it. A Grok Bot's comes from its own
 // status, which the list already carries. Agents with none of these see
 // what's waiting the next time someone uses them.
 
@@ -16,7 +17,7 @@ import {
   type AgentConnection,
   type AutoReply,
 } from "@worktable/types"
-import { cloudAgentPage, routedAgents } from "./cloud-routed-agents.ts"
+import { cloudAgentPage, museSetupPage, routedAgents } from "./cloud-routed-agents.ts"
 import { readCloudTasks, type CloudTask } from "./cloud-task-store.ts"
 import { mcpModernEraEnabled } from "./mcp/surface.ts"
 import {
@@ -54,8 +55,18 @@ export async function withAutoReply(
         })
     : null
   const cloud = claude ? await cloudKept() : null
+  const muses = connections.some(
+    (connection) => agentConnectionPlatform(connection) === "muse"
+  )
+    ? await cloudAutoReplyAgents()
+        .then((all) => new Set(all.keys()))
+        .catch(() => {
+          console.error("[Worktable] Cloud Auto-reply could not be read")
+          return null
+        })
+    : null
   return connections.map((connection) => {
-    const autoReply = autoReplyFor(connection, { modern, watching, tasks, cloud })
+    const autoReply = autoReplyFor(connection, { modern, watching, tasks, cloud, muses })
     return autoReply ? { ...connection, autoReply } : connection
   })
 }
@@ -96,6 +107,7 @@ function autoReplyFor(
     watching: Awaited<ReturnType<typeof watchingParticipants>> | null
     tasks: Map<string, CloudTask> | null
     cloud: Map<string, { on: boolean; url: string }> | null
+    muses: Set<string> | null
   }
 ): AutoReply | undefined {
   // Left from WorkOS Agent Registration (retired): it can't connect, so it
@@ -117,6 +129,13 @@ function autoReplyFor(
     }
   if (known.modern && id && isWaiting(id))
     return { kind: "session", state: "on" }
+  // Muse's own computer checks with Cloud, which subscribes here for it only
+  // while it checks. The person turns it on in Muse.
+  if (platform === "muse") {
+    const setupUrl = museSetupPage()
+    if (!known.muses || !setupUrl) return undefined
+    return { kind: "chat", state: id && known.muses.has(id) ? "on" : "off", setupUrl }
+  }
   // Kept on Cloud for all its Worktables: set up there, not here. Until it
   // is, a task set up here before still answers, and shows as it is.
   const cloud = platform === "claude" && id ? known.cloud?.get(id) : undefined

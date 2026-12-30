@@ -57,6 +57,7 @@ export const ANALYTICS_CLIENTS = [
   "cursor",
   "grok",
   "hermes",
+  "muse",
   "openclaw",
   "other",
 ] as const
@@ -70,6 +71,7 @@ export const ANALYTICS_CLIENT_NAMES: Readonly<Record<AnalyticsClient, string>> =
     cursor: "Cursor",
     grok: "Grok",
     hermes: "Hermes",
+    muse: "Muse",
     openclaw: "OpenClaw",
     other: "Other",
   }

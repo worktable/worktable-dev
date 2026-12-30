@@ -51,38 +51,48 @@ const THEME_STYLE = {
   dark: `<style>${rules("dark")}</style>`,
 }
 const FIXED_COLOR =
-  /(?:fill|stroke|stop-color|color|background)\s*[=:]\s*(?:["']\s*)?(?!none\b|transparent\b|inherit\b|currentColor\b|var\(|url\()[#a-z]/i
+  /(?:fill|stroke|stop-color|color|background|(?:^|[^\w-])--[\w-]+)\s*[=:]\s*(?:["']\s*)?(?!none\b|transparent\b|inherit\b|currentColor\b|var\(|url\()[#a-z]/i
 
 // HTML's names that agents reach for and XML doesn't have.
-const ENTITIES: Record<string, string> = {
-  nbsp: "\u00a0",
-  rarr: "→",
-  larr: "←",
-  uarr: "↑",
-  darr: "↓",
-  harr: "↔",
-  times: "×",
-  deg: "°",
-  middot: "·",
-  bull: "•",
-  hellip: "…",
-  ndash: "–",
-  mdash: "—",
-  plusmn: "±",
-  asymp: "≈",
-  le: "≤",
-  ge: "≥",
-}
+const ENTITIES = new Map(
+  Object.entries({
+    nbsp: "\u00a0",
+    rarr: "→",
+    larr: "←",
+    uarr: "↑",
+    darr: "↓",
+    harr: "↔",
+    times: "×",
+    deg: "°",
+    middot: "·",
+    bull: "•",
+    hellip: "…",
+    ndash: "–",
+    mdash: "—",
+    plusmn: "±",
+    asymp: "≈",
+    le: "≤",
+    ge: "≥",
+  })
+)
 
-const escaped = (value: string) =>
-  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
-const decoded = (value: string) =>
-  value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&")
+/**
+ * Text such as "TV & shelf" isn't XML, and an image with one stray ampersand
+ * shows nothing at all. CDATA says what it means.
+ */
+const repaired = (value: string) =>
+  value.replace(
+    /<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|&(#\d+;|#x[\da-f]+;|\w+;)?/gi,
+    (match, entity?: string) => {
+      if (match[0] === "<") return match
+      if (!entity) return "&amp;"
+      if (/^(?:amp|lt|gt|quot|apos);$/.test(entity)) return match
+      if (entity[0] !== "#")
+        return ENTITIES.get(entity.slice(0, -1)) ?? "&amp;" + entity
+      const code = Number(entity.slice(1, -1).replace(/^x/i, "0x"))
+      return code >= 32 || [9, 10, 13].includes(code) ? match : ""
+    }
+  )
 
 /**
  * Whether every tag in the drawing closes, in order, with its attributes
@@ -135,7 +145,7 @@ export function svgPicture(
 
   const attributes = new Map<string, string>()
   for (const [, name, double, single] of root[1]!.matchAll(
-    /(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+    /\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
   ))
     attributes.set(name!, double ?? single ?? "")
 
@@ -177,24 +187,23 @@ export function svgPicture(
   if (!attributes.has("font-family") && !/font-family/.test(style))
     attributes.set("font-family", "system-ui, sans-serif")
 
-  const body = text
-    .slice(root[0].length)
-    // Text such as "TV & shelf" isn't XML, and an image with one stray
-    // ampersand shows nothing at all.
-    .replace(/&(#\d+;|#x[\da-f]+;|\w+;)?/gi, (match, entity?: string) => {
-      if (!entity) return "&amp;"
-      if (entity[0] === "#" || /^(?:amp|lt|gt|quot|apos);$/.test(entity))
-        return match
-      return ENTITIES[entity.slice(0, -1)] ?? "&amp;" + entity
-    })
+  const body = repaired(text.slice(root[0].length))
   if (!isWhole(body)) return null
   const markup = `<svg ${[...attributes]
-    .map(([name, value]) => `${name}="${escaped(decoded(value))}"`)
+    .map(([name, value]) => {
+      const quoted = repaired(value).replace(/"/g, "&quot;")
+      return `${name}="${quoted.replace(/</g, "&lt;")}"`
+    })
     .join(" ")}>${THEME_STYLE[paper ? "light" : theme]}${body}`
-  return {
-    markup,
-    src: "data:image/svg+xml," + encodeURIComponent(markup),
-    width: Math.round(width),
-    height: Math.round(height),
+  try {
+    return {
+      markup,
+      src: "data:image/svg+xml," + encodeURIComponent(markup),
+      width: Math.round(width),
+      height: Math.round(height),
+    }
+  } catch {
+    // Half of a character that takes two, such as an emoji cut short.
+    return null
   }
 }

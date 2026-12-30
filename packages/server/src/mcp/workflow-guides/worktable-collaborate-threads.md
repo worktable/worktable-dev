@@ -35,7 +35,7 @@ When `worktable_ask` is listed, use it whenever your reply would ask a person so
 
 When a layout, a sketch or a chart says it better than words, draw it. A fenced code block labeled `svg` shows as a picture in Docs and in messages. Use `mermaid` for flowcharts and other boxes joined by arrows. Never draw with text characters: lines shift in another font and wrap on a phone.
 
-- Give the `<svg>` a `viewBox` about 640 wide, a `<title>` that says what it shows, and text of 14 or larger so it reads on a phone.
+- Give the `<svg>` a `viewBox` about 480 wide, a `<title>` that says what it shows, and text of 16 or larger so it reads on a phone.
 - Leave out a background and use colors that suit light and dark: `currentColor`, and `var(--muted-foreground)`, `var(--border)`, `var(--muted)`, `var(--primary)` with `var(--primary-foreground)` for text on it, `var(--success)`, `var(--warning)`, `var(--destructive)`, and `var(--chart-1)` to `var(--chart-5)`. A drawing with any other color is put on white paper.
 - Label parts and measurements in the drawing, and check that labels don't overlap or run past the edge.
 - It is only a picture: links, scripts, and outside images or fonts don't work in it. For something people click, make an HTML Doc.

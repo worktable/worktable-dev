@@ -45,11 +45,9 @@ const OPENER = "button[data-opens-image]"
 const openerOf = (image: Element) =>
   image.closest(".worktable-code-drawing")?.querySelector(OPENER)
 const imageOf = (opener: Element) =>
-  viewableImage(
-    opener
-      .closest(".worktable-code-drawing")
-      ?.querySelector("img[data-viewable]") ?? null
-  )
+  opener
+    .closest(".worktable-code-drawing")
+    ?.querySelector<HTMLImageElement>("img[data-viewable]")
 
 type Target = { image: HTMLImageElement; top: number; right: number }
 

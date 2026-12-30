@@ -7,6 +7,10 @@ export function isSvgLanguage(language: unknown): boolean {
 export function svgPictureWords(source: string): string {
   return source
     .replace(
+      /<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)/g,
+      (_, words: string) => words.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    )
+    .replace(
       /<style\b[\s\S]*?(?:<\/style>|$)|<!--[\s\S]*?(?:-->|$)|<[^>]*(?:>|$)/gi,
       " "
     )
@@ -24,7 +28,7 @@ export function svgPictureAlt(source: string): string {
   const root = /<svg\b[^>]*/i.exec(source)?.[0] ?? ""
   const title = svgPictureWords(
     /<title\b[^>]*>?([\s\S]*?)(?:<\/title>|$)/i.exec(source)?.[1] ??
-      /\baria-label\s*=\s*"([^"]*)"/i.exec(root)?.[1] ??
+      /\baria-label\s*=\s*("[^"]*"|'[^']*')/i.exec(root)?.[1]!.slice(1, -1) ??
       ""
   )
   return title.slice(0, 200) || "Picture"
@@ -39,7 +43,7 @@ export function markdownPlainText(markdown: string): string {
   return markdown
     // A drawing reads as what it shows. Its source may be cut short.
     .replace(
-      /^[ \t>]*(```+|~~~+)[ \t]*svg\b.*\n([\s\S]*?)(?:^[ \t>]*\1.*$|$(?![\s\S]))/gim,
+      /^[ \t>]*(```+|~~~+)[ \t]*svg(?:[ \t].*)?\r?\n([\s\S]*?)(?:^[ \t>]*\1.*$|$(?![\s\S]))/gim,
       (_, _fence, source) => svgPictureAlt(source)
     )
     // Codes such as `&#62;` are themselves inside code, and back at the end.

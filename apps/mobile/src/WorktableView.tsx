@@ -1,5 +1,6 @@
 import { noteRecent, readdressRecent } from "./recent"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { TabCover } from "./tabs"
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   BackHandler,
   Platform,
@@ -17,6 +18,7 @@ import { Directory, File, Paths } from "expo-file-system"
 import Check from "lucide-react-native/icons/check"
 import CloudOff from "lucide-react-native/icons/cloud-off"
 import Ellipsis from "lucide-react-native/icons/ellipsis"
+import FolderOpen from "lucide-react-native/icons/folder-open"
 import LinkIcon from "lucide-react-native/icons/link"
 import Maximize from "lucide-react-native/icons/maximize"
 import Minimize from "lucide-react-native/icons/minimize"
@@ -117,6 +119,12 @@ export function WorktableView({
   const [menu, setMenu] = useState(false)
   const [full, setFull] = useState(false)
   useFullScreen(full && focused)
+  const coverTabs = useContext(TabCover)
+  useEffect(() => {
+    if (!focused || !(full || overlay)) return
+    coverTabs(true)
+    return () => coverTabs(false)
+  }, [coverTabs, focused, full, overlay])
   const [history, setHistory] = useState(false)
   const [error, setError] = useState(false)
   const [file, setFile] = useState<{
@@ -254,8 +262,8 @@ export function WorktableView({
   const { fontScale } = useWindowDimensions()
   const size = Platform.OS === "ios" ? Math.min(2, fontScale) : 1
   const actions = header?.actions ?? []
-  // The bar has room for a title and two actions. The menu has them all.
-  const inBar = actions.filter(({ prominent }) => prominent).slice(0, 2)
+  // The bridge sends selection, primary and secondary in priority order.
+  const inBar = actions.filter(({ prominent }) => prominent).slice(0, 1)
   const rest = actions.filter((action) => !inBar.includes(action))
   const inMenu = [...rest].sort((a, b) => rank(a) - rank(b))
   const at = placeOf(address.current)
@@ -270,6 +278,12 @@ export function WorktableView({
       .filter(Boolean)
       .join(" / ")
   const link = !settings && !error
+  const canOpen = !overlay && !error && !!(place || inMenu.length || link)
+  useEffect(() => {
+    nav.setOptions({
+      gestureEnabled: !(full || (embedded ? overlay : history)),
+    })
+  }, [nav, full, embedded, overlay, history])
   const run = (action: WebAction) => tell({ type: "action", id: action.id })
   const bar = !full && (embedded || !shown || error)
   return (
@@ -277,12 +291,8 @@ export function WorktableView({
       {bar && (
         <View style={{ zIndex: 1 }}>
           <Top
-            title={header?.title ?? title ?? (settings ? "Settings" : "")}
-            sub={
-              [where, header?.status].filter(Boolean).join(" · ") || undefined
-            }
-            hint={place && "Opens " + where}
-            onPress={place && (() => toSpace(nav, place, at.folder))}
+            title={header?.title ?? title ?? (settings ? "Settings" : "Page")}
+            onPress={canOpen ? () => setMenu(true) : undefined}
             back={back}
             right={
               error ? null : (
@@ -297,15 +307,6 @@ export function WorktableView({
                       onPress={() => run(action)}
                     />
                   ))}
-                  {(inMenu.length > 0 || link) && (
-                    <Action
-                      compact
-                      icon={Ellipsis}
-                      label="More"
-                      disabled={overlay}
-                      onPress={() => setMenu(true)}
-                    />
-                  )}
                 </View>
               )
             }
@@ -409,15 +410,34 @@ export function WorktableView({
       )}
       {!full && foot}
       {menu && (
-        <Sheet title={header?.title ?? title} close={() => setMenu(false)}>
-          <Choice
-            icon={LinkIcon}
-            label="Copy Link"
-            onPress={() => {
-              setMenu(false)
-              void setStringAsync(origin + address.current)
-            }}
-          />
+        <Sheet
+          title={header?.title ?? title}
+          sub={
+            [!place && where, header?.status].filter(Boolean).join(" · ") ||
+            undefined
+          }
+          close={() => setMenu(false)}
+        >
+          {place && (
+            <Choice
+              icon={FolderOpen}
+              label={where || place.title}
+              onPress={() => {
+                setMenu(false)
+                toSpace(nav, place, at.folder)
+              }}
+            />
+          )}
+          {link && (
+            <Choice
+              icon={LinkIcon}
+              label="Copy Link"
+              onPress={() => {
+                setMenu(false)
+                void setStringAsync(origin + address.current)
+              }}
+            />
+          )}
           {header?.format === "worktable.html" && (
             <Choice
               icon={Maximize}

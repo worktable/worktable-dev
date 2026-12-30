@@ -44,7 +44,7 @@ import { Busy, Failure } from "./states"
 import { Swipe } from "./Swipe"
 import { Action, Empty, layout as s, sheetGone, Top, useColors } from "./ui"
 
-export type ItemNav = Pick<Nav, "push" | "popTo" | "getState" | "isFocused">
+export type ItemNav = Parameters<typeof useFollow>[0]
 
 /** Lets something go without answering it. */
 export function useLetGo() {
@@ -98,6 +98,7 @@ export function carrying(nav: ItemNav, id: string): ItemNav {
 /** The Inbox one thing at a time: what is answered makes way for the next. */
 export function ItemScreen({ route, navigation }: Screen<"Item">) {
   const pending = usePending()
+  const c = useColors()
   const { rows } = pending
   const [id, show] = useState(route.params.id)
   // Back from a Doc, which says what comes next.
@@ -143,7 +144,13 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
     <>
       <Top
         title="Inbox"
-        sub={rows.length > 1 ? `${at + 1} of ${rows.length}` : undefined}
+        right={
+          rows.length > 1 && (
+            <Text style={[s.detail, { color: c.muted, marginRight: 10 }]}>
+              {at + 1} of {rows.length}
+            </Text>
+          )
+        }
         back={() => navigation.goBack()}
       />
       {row ? (

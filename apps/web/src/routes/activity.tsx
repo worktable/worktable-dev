@@ -164,7 +164,7 @@ function ActivityPage() {
     <div className="mx-auto max-w-3xl px-4 py-8 sm:px-8 lg:py-10">
       <h1
         data-page-title
-        className="mb-5 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-[2rem]"
+        className="mb-5 font-sans text-3xl font-semibold tracking-tight text-foreground sm:text-[2rem]"
       >
         Activity
       </h1>

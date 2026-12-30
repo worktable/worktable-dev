@@ -1,4 +1,4 @@
-import { StyleSheet, useWindowDimensions } from "react-native"
+import { Platform, StyleSheet, useWindowDimensions } from "react-native"
 import { wordOf } from "./letters"
 import { font } from "./theme"
 
@@ -46,20 +46,20 @@ export const layout = StyleSheet.create({
   /** The greeting, and the first words of a screen with nothing else on it. */
   display: {
     includeFontPadding: false,
-    fontFamily: font.display,
+    fontFamily: font.strong,
     fontSize: 26,
     lineHeight: 33,
     letterSpacing: -0.3,
   },
-  /** The name of a place, in its bar. */
+  /** Standalone titles and large previews. */
   place: {
     includeFontPadding: false,
-    fontFamily: font.display,
+    fontFamily: font.strong,
     fontSize: 21,
     lineHeight: 28,
     letterSpacing: -0.2,
   },
-  /** A part of a page. */
+  /** The navigation title or a section heading. */
   heading: {
     includeFontPadding: false,
     fontFamily: font.strong,
@@ -94,7 +94,6 @@ export const layout = StyleSheet.create({
     minHeight: 54,
     flexDirection: "row",
     alignItems: "center",
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   /** A row people tap. */
   item: {
@@ -117,8 +116,8 @@ export const layout = StyleSheet.create({
   // ── Controls ──
   /** The least a finger needs. */
   target: {
-    minHeight: 44,
-    minWidth: 44,
+    minHeight: Platform.OS === "android" ? 48 : 44,
+    minWidth: Platform.OS === "android" ? 48 : 44,
     alignItems: "center",
     justifyContent: "center",
   },

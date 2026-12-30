@@ -24,12 +24,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   type ComponentType,
 } from "react"
 import type { CSSProperties, ReactNode } from "react"
 import {
   createRootRouteWithContext,
-  Link,
   Outlet,
   useRouterState,
   useRouter,
@@ -38,6 +38,8 @@ import {
 } from "@tanstack/react-router"
 import type { QueryClient } from "@tanstack/react-query"
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query"
+import { Dialog } from "@base-ui/react/dialog"
+import { useOverlaySidebar } from "@/hooks/use-overlay-sidebar"
 import { PanelLeft, PanelRight, Search } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
 import { THEME_SHELL_COLORS } from "@worktable/ui/theme"
@@ -82,7 +84,7 @@ import {
 } from "@/hooks/use-page-lifecycle"
 import { Breadcrumb } from "@/components/breadcrumb"
 import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
-import { PageMenu } from "@/components/page-menu"
+import { MobileLeading, PageMenu } from "@/components/page-menu"
 import { TraceProfiler } from "@/components/trace-profiler"
 import { onBrowserLogout } from "@/lib/auth-events"
 import { rendererPreloads } from "@/lib/document-renderers"
@@ -308,38 +310,46 @@ function MobileSidebarOverlay({
   open: boolean
   onClose: () => void
 }) {
-  // Lock body scroll when open
+  const router = useRouter()
+  const navigating = useRef(false)
   useEffect(() => {
-    if (open) {
-      document.body.style.overflow = "hidden"
-    } else {
-      document.body.style.overflow = ""
-    }
-    return () => {
-      document.body.style.overflow = ""
-    }
-  }, [open])
-
+    if (!open) return
+    navigating.current = false
+    return router.subscribe("onBeforeNavigate", () => {
+      navigating.current = true
+    })
+  }, [open, router])
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        data-slot="mobile-navigation-backdrop"
-        className={`navigation-backdrop fixed inset-0 z-40 transition-opacity duration-200 ${
-          open ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
-        onClick={onClose}
-      />
-      {/* Drawer (slides from right) — stable shell surface */}
-      <div
-        data-slot="mobile-navigation-drawer"
-        className={`navigation-drawer fixed inset-y-0 right-0 z-50 w-[min(21rem,calc(100vw-2.5rem))] transform overflow-hidden transition-transform duration-200 ease-out ${
-          open ? "translate-x-0" : "translate-x-full"
-        }`}
-      >
-        <AppSidebarWhenQuiet />
-      </div>
-    </>
+    <Dialog.Root
+      open={open}
+      onOpenChangeComplete={(shown) => {
+        // Keep focus in the modal until the page is interactive again.
+        if (!shown && navigating.current) {
+          document
+            .querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+            ?.focus({ preventScroll: true })
+        }
+      }}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      {/* The sidebar also owns search, including when the drawer is closed. */}
+      <Dialog.Portal keepMounted>
+        <Dialog.Backdrop
+          data-slot="mobile-navigation-backdrop"
+          className="navigation-backdrop fixed inset-0 z-40 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none"
+        />
+        <Dialog.Popup
+          aria-label="Navigation"
+          data-slot="mobile-navigation-drawer"
+          inert={!open}
+          className="navigation-drawer fixed inset-y-0 right-0 z-50 w-[min(21rem,calc(100vw-2.5rem))] overflow-hidden transition-transform duration-200 ease-out outline-none data-ending-style:translate-x-full data-starting-style:translate-x-full motion-reduce:transition-none"
+        >
+          <AppSidebarWhenQuiet />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }
 
@@ -357,7 +367,8 @@ function MobileSidebarToggle({ onClick }: { onClick: () => void }) {
       aria-label={label}
       title={label}
       data-perf="sidebar-toggle"
-      className="relative size-8 shrink-0 text-muted-foreground hover:text-foreground"
+      aria-haspopup="dialog"
+      className="relative size-11 shrink-0 text-muted-foreground hover:text-foreground"
     >
       <PanelRight className="size-4" />
       {updateAvailable ? (
@@ -383,9 +394,8 @@ function SearchButton() {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
-  const { open } = useSidebar()
-  const isMobile = useIsMobile()
-  if (open && !isMobile) return null
+  const { open, overlay } = useSidebar()
+  if (open && !overlay) return null
   return (
     <Button
       variant="ghost"
@@ -479,7 +489,21 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
     select: (s) => s.location.pathname === "/login",
   })
   const isMobile = useIsMobile()
-  const [sidebarOpen, setSidebarOpen] = useState(!isMobile)
+  // Desktop sidebar drag-resize; width persists across sessions.
+  const sidebarResize = useResizable({
+    edge: "right",
+    defaultSize: 320,
+    minSize: 220,
+    maxSize: 480,
+    storageKey: "worktable-sidebar-width",
+  })
+
+  const [panelWidth, setPanelWidth] = useState(0)
+  const overlay = useOverlaySidebar(sidebarResize.size, panelWidth)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [docked, setDocked] = useState(true)
+  const sidebarOpen = overlay ? drawerOpen : docked
+  const setSidebarOpen = overlay ? setDrawerOpen : setDocked
   const [workspaceChanged, setWorkspaceChanged] = useState(false)
   useEffect(() => {
     const reset = () => setWorkspaceChanged(true)
@@ -555,42 +579,28 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
 
   const workspace = workspaceQuery.data
 
-  // Close sidebar on mobile when route changes
+  // Automatic collapse never changes the desktop preference.
   useEffect(() => {
-    if (!isMobile) return
-
-    const unsubscribe = router.subscribe("onBeforeNavigate", () => {
-      setSidebarOpen(false)
-    })
-
-    return unsubscribe
-  }, [isMobile, router])
-
-  // When switching between mobile/desktop, adjust sidebar default
-  useEffect(() => {
-    setSidebarOpen(!isMobile)
-  }, [isMobile])
+    if (!overlay) return
+    const unsubscribe = router.subscribe("onBeforeNavigate", () =>
+      setDrawerOpen(false)
+    )
+    return () => {
+      unsubscribe()
+      setDrawerOpen(false)
+    }
+  }, [overlay, router])
 
   const toggle = useCallback(() => {
     setSidebarOpen((prev) => !prev)
-  }, [])
-
-  // Desktop sidebar drag-resize; width persists across sessions.
-  const sidebarResize = useResizable({
-    edge: "right",
-    defaultSize: 320,
-    minSize: 220,
-    maxSize: 480,
-    storageKey: "worktable-sidebar-width",
-  })
+  }, [setSidebarOpen])
 
   // Published as a CSS variable on the root layout div for fixed-position UI
   // (e.g. the doc sync pill) that must clear the sidebar but renders too deep
   // in the tree to receive it as a prop. Declarative on purpose: an effect
   // mutating <html> style raced the prerendered shell's hydration and made
   // React discard client state on recovery.
-  const effectiveSidebarWidth =
-    !isMobile && sidebarOpen ? sidebarResize.size : 0
+  const effectiveSidebarWidth = !overlay && sidebarOpen ? sidebarResize.size : 0
 
   // Print always renders on white (see print.css); strip the dark class for
   // the duration of the print job. BlockNote themes off its container's
@@ -634,13 +644,19 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
     }
   }, [])
 
-  const mainScrollRef = useScrollFade<HTMLElement>(8, { top: false })
+  const mainScrollRef = useScrollFade<HTMLElement>()
 
   // Document metadata updates the header repeatedly during opening. It should
   // not rebuild the whole navigation tree or invalidate its sidebar context.
   const sidebarCtx = useMemo(
-    () => ({ open: sidebarOpen, setOpen: setSidebarOpen, toggle }),
-    [sidebarOpen, toggle]
+    () => ({
+      open: sidebarOpen,
+      setOpen: setSidebarOpen,
+      toggle,
+      overlay,
+      setPanelWidth,
+    }),
+    [sidebarOpen, setSidebarOpen, toggle, overlay]
   )
 
   // The login page renders bare, outside the sidebar/header chrome. Keep all
@@ -689,8 +705,9 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
             <RouteLoadingBar />
 
             {/* Desktop sidebar — glass pane level 1 */}
-            {!isMobile && (
+            {!overlay && (
               <aside
+                inert={!sidebarOpen}
                 className={`desktop-sidebar-surface relative shrink-0 overflow-hidden border-r border-sidebar-border print:hidden ${
                   sidebarResize.isResizing
                     ? ""
@@ -711,7 +728,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
             overflow for the collapse animation) so the grab strip can
             straddle the border instead of sitting on top of the sidebar's
             overlay scrollbar. */}
-            {!isMobile && sidebarOpen && (
+            {!overlay && sidebarOpen && (
               <ResizeHandle
                 {...sidebarResize.handleProps}
                 aria-label="Resize sidebar"
@@ -721,7 +738,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
             )}
 
             {/* Mobile sidebar */}
-            {isMobile && (
+            {overlay && (
               <MobileSidebarOverlay
                 open={sidebarOpen}
                 onClose={() => setSidebarOpen(false)}
@@ -735,7 +752,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
                 <header
                   data-tauri-drag-region="deep"
                   data-worktable-app-header
-                  className="glass sticky top-0 z-30 flex shrink-0 items-center gap-3 border-b border-border/60 px-3 transition-[padding-left] duration-300 ease-in-out select-none sm:pr-4 print:hidden"
+                  className="glass sticky top-0 z-30 flex shrink-0 items-center gap-0 px-1 transition-[padding-left] duration-300 ease-in-out select-none md:gap-3 md:pr-4 md:pl-3 print:hidden max-md:[&>button]:size-11 max-md:[&>button]:p-0"
                   style={{
                     background: "oklch(from var(--background) l c h / 0.75)",
                     paddingTop: "env(safe-area-inset-top, 0px)",
@@ -745,7 +762,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
                   {/* Desktop sidebar toggle, and search while the sidebar is
                     closed. Grouped closer than the header's gap, so the space
                     between the two icons matches the space before the text. */}
-                  {!isMobile && (
+                  {!overlay && (
                     <div className="flex shrink-0 items-center gap-1">
                       <Button
                         variant="ghost"
@@ -760,16 +777,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
                     </div>
                   )}
 
-                  {/* Logo icon (mobile only) */}
-                  {isMobile && (
-                    <Link
-                      to="/"
-                      aria-label="Worktable home"
-                      className="flex items-center"
-                    >
-                      <WorktableAppIcon className="size-7" />
-                    </Link>
-                  )}
+                  {isMobile && <MobileLeading />}
 
                   {/* Breadcrumb */}
                   <div className="min-w-0 flex-1">
@@ -779,9 +787,9 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
 
                   <PageHeaderActions isMobile={isMobile} />
 
-                  {isMobile && <SearchButton />}
+                  {overlay && <SearchButton />}
                   {/* Mobile hamburger on the right */}
-                  {isMobile && <MobileSidebarToggle onClick={toggle} />}
+                  {overlay && <MobileSidebarToggle onClick={toggle} />}
                 </header>
               </TraceProfiler>
 
@@ -791,6 +799,7 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
                 <RecentColumn />
                 <main
                   ref={mainScrollRef}
+                  tabIndex={-1}
                   data-scroll-restoration-id="main"
                   className="scroll-fade min-w-0 flex-1 overflow-y-auto"
                   style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}

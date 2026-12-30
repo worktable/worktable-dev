@@ -47,7 +47,7 @@ function FullRecordPage() {
   })
   const mutations = useRecordMutations(spaceId, collectionId)
   const [deleteTarget, setDeleteTarget] = useState<RecordFile | null>(null)
-  const scrollRef = useScrollFade<HTMLDivElement>(8, { top: false })
+  const scrollRef = useScrollFade<HTMLDivElement>()
   const toCollection = (replace: boolean) =>
     void navigate({
       to: "/spaces/$spaceId/records/$",

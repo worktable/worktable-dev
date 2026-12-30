@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react"
 import { FlatList, Text, View } from "react-native"
+import { renderPageScroll } from "./PageScroll"
 import MessagesSquare from "lucide-react-native/icons/messages-square"
 import Plus from "lucide-react-native/icons/plus"
 import type { ThreadListItem } from "../../../packages/types/src/threads"
@@ -29,7 +30,7 @@ import {
   useSpaces,
   type Conversation,
 } from "./session"
-import { Busy, Failure, listStyle, Notice, Refresh } from "./states"
+import { Busy, Failure, createListStyle, Notice, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import { Actions } from "./actions"
 import { nextThreadDraft } from "./drafts"
@@ -399,7 +400,7 @@ export function Threads({
   )
   const { menu, sheet } = useThreadMenu(archived)
   const list = useRef<FlatList<ThreadListItem>>(null)
-  useScrollTop("Threads", list)
+  useScrollTop("Threads", list, !space && !choose)
   const seen = useMemo(
     () => threadsInView(q.data?.threads ?? [], view),
     [q.data, view]
@@ -442,12 +443,13 @@ export function Threads({
   return (
     <>
       <FlatList
+        renderScrollComponent={renderPageScroll}
         ref={list}
         data={shown}
         ItemSeparatorComponent={FaceDivider}
         keyExtractor={(item) => item.id}
         refreshControl={<Refresh {...pull} />}
-        contentContainerStyle={listStyle}
+        contentContainerStyle={createListStyle}
         ListHeaderComponent={
           <>
             {head}

@@ -180,7 +180,7 @@ export function MarkdownViewer({
   filesAt,
 }: MarkdownViewerProps) {
   const router = useRouter()
-  const fade = useScrollFade<HTMLDivElement>(8, { top: false })
+  const fade = useScrollFade<HTMLDivElement>()
   const paneWidth = usePaneWidth<HTMLDivElement>()
   const scrollRoot = useRef<HTMLDivElement | null>(null)
   const article = useRef<HTMLElement>(null)
@@ -366,11 +366,10 @@ export function MarkdownViewer({
   )
   return (
     <div className="flex h-full flex-col">
-      {/* Scrollable content area with scroll fade (matches BlockNote editor) */}
       <div
         ref={scrollRef}
         data-document-scroll-root
-        className="scroll-fade h-full w-full flex-1 overflow-auto"
+        className="scroll-fade-bottom worktable-reading-scroll h-full w-full flex-1 overflow-auto"
       >
         <DataTooltips rootRef={scrollRoot} />
         <article

@@ -78,11 +78,7 @@ export function SwipeTabs<Tab extends string>({
       <View
         accessibilityRole="tablist"
         accessibilityLabel={label}
-        style={{
-          flexDirection: "row",
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderColor: c.line,
-        }}
+        style={{ flexDirection: "row" }}
       >
         {tabs.map((tab, i) => (
           <Pressable

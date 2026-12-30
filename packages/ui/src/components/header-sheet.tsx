@@ -65,8 +65,6 @@ function HeaderSheetContent({
         anchor={anchor}
         side="bottom"
         align="start"
-        // Cover the header's bottom border with the sheet's own edge.
-        sideOffset={-1}
         collisionPadding={0}
         className="header-sheet-positioner z-40 outline-none"
       >

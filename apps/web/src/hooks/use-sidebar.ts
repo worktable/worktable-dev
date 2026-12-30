@@ -2,6 +2,8 @@ import { createContext, useContext } from "react";
 
 export interface SidebarContextValue {
   open: boolean;
+  overlay: boolean;
+  setPanelWidth?: (width: number) => void;
   setOpen: (open: boolean) => void;
   toggle: () => void;
 }

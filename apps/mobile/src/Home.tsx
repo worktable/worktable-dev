@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, type ComponentRef } from "react"
 import { AppState, ScrollView, Text, View } from "react-native"
+import { PageScroll } from "./PageScroll"
 import { useIsFocused } from "@react-navigation/native"
 import FileText from "lucide-react-native/icons/file-text"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
@@ -18,7 +19,7 @@ import {
   useRead,
   useSpaces,
 } from "./session"
-import { Busy, Failure, listStyle, Refresh } from "./states"
+import { Busy, Failure, createListStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   edge,
@@ -160,10 +161,10 @@ export function Home({
   const pins = (home.data.pins ?? []).filter((pin) => spaces.has(pin.spaceId))
   const { total } = pending
   return (
-    <ScrollView
+    <PageScroll
       ref={list}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={listStyle}
+      contentContainerStyle={createListStyle}
       refreshControl={<Refresh {...pull} />}
     >
       <Text
@@ -251,6 +252,6 @@ export function Home({
         onPress={() => nav.push("Notes")}
       />
       {sheet}
-    </ScrollView>
+    </PageScroll>
   )
 }

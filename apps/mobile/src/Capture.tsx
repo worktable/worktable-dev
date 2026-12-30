@@ -1,13 +1,8 @@
 import { useEffect, useState } from "react"
-import {
-  BackHandler,
-  Image,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native"
+import { BackHandler, Image, Pressable, Text, View } from "react-native"
+import { PageScroll } from "./PageScroll"
 import { Alert } from "./alert"
+import { useIsFocused } from "@react-navigation/native"
 import ImagePlus from "lucide-react-native/icons/image-plus"
 import StickyNote from "lucide-react-native/icons/sticky-note"
 import Trash2 from "lucide-react-native/icons/trash-2"
@@ -75,7 +70,9 @@ export function Capture({
       { text: "Discard", style: "destructive", onPress: close },
     ])
   }
+  const focused = useIsFocused()
   useEffect(() => {
+    if (!focused) return
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
       cancel()
       return true
@@ -132,7 +129,6 @@ export function Capture({
     <View style={s.fill}>
       <Top
         title={item ? "Private Note" : "New Note"}
-        sub="On this phone"
         back={cancel}
         right={
           item && !dirty ? (
@@ -151,13 +147,14 @@ export function Capture({
           )
         }
       />
-      <ScrollView
+      <PageScroll
         contentContainerStyle={[
           s.inset,
           { flexGrow: 1, gap: 16, paddingTop: 10 },
         ]}
         keyboardShouldPersistTaps="handled"
       >
+        <Text style={[s.small, { color: c.muted }]}>On this phone</Text>
         {photo && (
           <View>
             <Pressable
@@ -217,7 +214,7 @@ export function Capture({
           placeholder="What’s on your mind?"
           placeholderTextColor={c.muted}
         />
-      </ScrollView>
+      </PageScroll>
       {!!problem && (
         <Text
           accessibilityRole="alert"

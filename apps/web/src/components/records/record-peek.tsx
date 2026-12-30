@@ -444,7 +444,7 @@ function RecordDetailHeader({
 }) {
   return (
     <header className={cn("shrink-0", surface === "page" ? "px-5 pb-8 pt-6 sm:px-8 lg:px-10" : "px-4 pb-6 pt-3")}>
-      <div data-page-toolbar={surface === "page" || undefined} className="mb-5 flex min-h-9 items-center justify-between gap-3">
+      <div data-page-toolbar={surface === "page" || undefined} className="mb-5 flex min-h-9 items-center justify-between gap-3 max-sm:gap-1 max-sm:[&_button]:size-11">
         <div className="flex min-w-0 items-center gap-1">
           {navigation ? (
             <>
@@ -454,15 +454,15 @@ function RecordDetailHeader({
               <Button variant="ghost" size="icon-sm" onClick={navigation.onNext} disabled={!navigation.onNext} aria-label="Next record">
                 <ChevronRight className="size-4" />
               </Button>
-              <span className="ml-1 whitespace-nowrap font-mono text-[11px] text-muted-foreground">{navigation.position} of {navigation.total}</span>
+              <span className="ml-1 truncate font-mono text-[11px] text-muted-foreground">{navigation.position} of {navigation.total}</span>
             </>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {surface === "rail" && (
-            <Button nativeButton={false} variant="ghost" size="sm" render={<Link to="/spaces/$spaceId/records/$collectionId/$recordId" params={{ spaceId, collectionId: record.collectionId, recordId: record.id }} />} aria-label="Open full record page">
+            <Button nativeButton={false} variant="ghost" size="sm" render={<Link to="/spaces/$spaceId/records/$collectionId/$recordId" params={{ spaceId, collectionId: record.collectionId, recordId: record.id }} />} aria-label="Open full record page" className="max-sm:size-11 max-sm:p-0">
               <Maximize2 className="size-4" />
-              Open
+              <span className="max-sm:sr-only">Open</span>
             </Button>
           )}
           <RecordActionsMenu record={record} actions={actions} />
@@ -475,7 +475,7 @@ function RecordDetailHeader({
       </div>
 
       <div className={cn("max-w-3xl", surface === "page" && "pt-2")}>
-        <div className={cn("font-display text-[1.8rem] leading-[1.08] tracking-[-0.02em] text-foreground", surface === "page" && "text-4xl sm:text-5xl")}>
+        <div className={cn("font-sans text-[1.8rem] leading-[1.08] tracking-[-0.02em] text-foreground", surface === "page" && "text-4xl sm:text-5xl")}>
           {titleColumn ? <DetailFieldValue spaceId={spaceId} column={titleColumn} record={record} onCommitField={actions.onCommitField} editingEnabled title /> : <h1>{recordTitle(record, schema)}</h1>}
         </div>
       </div>

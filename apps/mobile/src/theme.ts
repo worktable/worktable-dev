@@ -96,6 +96,5 @@ export function useColors() {
 export const font = {
   medium: "GeneralMedium",
   strong: "GeneralSemibold",
-  display: "Fraunces",
   mono: "JetBrainsMono",
 }

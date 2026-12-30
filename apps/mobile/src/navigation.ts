@@ -1,4 +1,5 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
+import type { TabsNav } from "./tabs"
 import { Alert } from "./alert"
 import { openLink } from "./links"
 import { threadList, useSession, type Conversation, type Item } from "./session"
@@ -7,10 +8,10 @@ import type { Page, Note, Row } from "./model"
 /** The views of one Space. */
 export type SpaceTab = "latest" | "files" | "threads"
 export type Routes = {
-  Start: { page?: Page } | undefined
-  /** No id yet: a thread whose first message, `job`, is on its way. */
+  Start: undefined
   /** One thing in the Inbox, and from there the ones after it. */
   Item: { id: string; jump?: number }
+  /** No id yet: a thread whose first message, `job`, is on its way. */
   Conversation: Conversation & { note?: Note; job?: string; jump?: number }
   /** `inbox` is the Inbox item it was opened from, finished from here too. */
   Web: { path: string; title?: string; inbox?: string }
@@ -32,7 +33,11 @@ export function open(nav: Pick<Nav, "push">, item: Item) {
 }
 
 /** Opens a Space or a folder, or goes back to it when that is where Back goes. */
-export function toSpace(nav: Nav, row: Row, folder = "") {
+export function toSpace(
+  nav: Pick<Nav, "getState" | "goBack" | "push">,
+  row: Row,
+  folder = ""
+) {
   const { routes } = nav.getState()
   const last = routes.at(-2)
   const params = last?.params as Routes["Space"] | undefined
@@ -79,7 +84,28 @@ export function nameOf(cache: QueryClient, path: string) {
   )
 }
 
-export function useDestination(nav: Pick<Nav, "push" | "popTo" | "getState">) {
+/** Leave the source path intact when a link switches destinations. */
+export function openTab(
+  nav: Pick<Nav, "getParent" | "popTo" | "goBack" | "getState">,
+  page: Exclude<Page, "Notes">,
+  closeSearch = false
+) {
+  const parent = nav.getParent<TabsNav>()
+  if (!parent) return
+  const { routes, index } = parent.getState()
+  if (routes[index]?.name === page) {
+    // A link from outside the app must never discard a private note.
+    if (!nav.getState().routes.some((route) => route.name === "Capture"))
+      nav.popTo("Start")
+  } else {
+    if (closeSearch) nav.goBack()
+    parent.jumpTo(page)
+  }
+}
+
+type LinkNav = Pick<Nav, "push" | "popTo" | "getState" | "getParent" | "goBack">
+
+export function useDestination(nav: LinkNav) {
   const cache = useQueryClient()
   return (path: string, title?: string) => {
     const dest = destination(path)
@@ -113,7 +139,7 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo" | "getState">) {
         break
       }
       case "tab":
-        nav.popTo("Start", { page: dest.page })
+        openTab(nav, dest.page)
         break
       case "space": {
         const spaces = cache.getQueryData(["spaces"])
@@ -148,9 +174,7 @@ export function useDestination(nav: Pick<Nav, "push" | "popTo" | "getState">) {
 }
 
 /** Opens what a message or a question links to. */
-export function useFollow(
-  nav: Pick<Nav, "push" | "popTo" | "getState" | "isFocused">
-) {
+export function useFollow(nav: LinkNav & Pick<Nav, "isFocused">) {
   const { origin } = useSession()
   const visit = useDestination(nav)
   return (path: string, title?: string) => {

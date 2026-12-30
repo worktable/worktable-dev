@@ -10,6 +10,7 @@ import {
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { DocumentStatus } from "./components/document-status"
+import { useScrollFade } from "./hooks/use-scroll-fade"
 import { codeLanguageName } from "./lib/code-language"
 import { NumberedList } from "./lib/numbered-list"
 import { COPY_ICON, WRAP_ICON } from "./lib/code-icons"
@@ -613,6 +614,7 @@ export function DocumentReadingPreview({
    */
   titlePlaceholder?: string
 }) {
+  const scrollRef = useScrollFade<HTMLDivElement>()
   // Keep the opening preview bounded even for thousands of blocks. The full
   // editor still receives the complete document through collaboration.
   const budget: Budget = {
@@ -701,8 +703,10 @@ export function DocumentReadingPreview({
   return h(
     "div",
     {
+      ref: scrollRef,
       "data-document-preview": true,
-      className: "relative h-full overflow-auto bg-background",
+      className:
+        "scroll-fade-bottom worktable-reading-scroll relative h-full overflow-auto bg-background",
     },
     h(
       "article",

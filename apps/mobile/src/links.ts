@@ -10,23 +10,33 @@ export type PendingLink = { url: string }
 // launch intent, and remounting the navigator must not replay a consumed link.
 export function useIncomingLink() {
   const [pending, set] = useState<PendingLink>()
+  const [ready, setReady] = useState(false)
   useEffect(() => {
     let initial = true
     const listener = Linking.addEventListener("url", ({ url }) => {
       initial = false
       set({ url })
+      setReady(true)
     })
+    // A slow native request must not hold the login screen or a saved
+    // workspace indefinitely. A late link still opens on the active tab.
+    const timeout = setTimeout(() => setReady(true), 250)
     void Linking.getInitialURL()
       .then((url) => {
         if (initial && url) set({ url })
       })
       .catch(() => {})
+      .finally(() => {
+        clearTimeout(timeout)
+        if (initial) setReady(true)
+      })
     return () => {
+      clearTimeout(timeout)
       initial = false
       listener.remove()
     }
   }, [])
-  return { pending, set }
+  return { pending, set, ready }
 }
 
 export function browser(url: string) {

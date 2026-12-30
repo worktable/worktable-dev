@@ -92,14 +92,17 @@ export default function SpaceThreads({ spaceId }: { spaceId: string }) {
   }
   return (
     <div>
-      <ThreadViewSelect
-        value={filter}
-        onChange={(view: ThreadListView) => {
-          if (view !== "archived") setFilter(view)
-        }}
-        archive={false}
-        className="mb-3 w-full"
-      />
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ThreadViewSelect
+          value={filter}
+          onChange={(view: ThreadListView) => {
+            if (view !== "archived") setFilter(view)
+          }}
+          archive={false}
+          className="min-w-0 flex-1"
+        />
+        {shown.length > 0 && newThread}
+      </div>
       {shown.length === 0 ? (
         <EmptyPlace
           icon={MessageCircle}

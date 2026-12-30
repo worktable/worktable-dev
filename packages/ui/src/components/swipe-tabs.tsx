@@ -111,6 +111,18 @@ export function SwipeTabs({
   })
 
   const fade = useScrollFadeX<HTMLDivElement>()
+  // The pinned bar draws the fade under its names. Keep the page mask off
+  // them without matching the whole tab subtree on each frame of a swipe.
+  useLayoutEffect(() => {
+    if (panes || locked) return
+    const main = bar.current?.closest<HTMLElement>("main.scroll-fade")
+    if (!main) return
+    main.style.setProperty("--sf-top-size", "0px")
+    return () => {
+      main.style.removeProperty("--sf-top-size")
+    }
+  }, [panes, locked])
+
   const stripRef = useCallback(
     (node: HTMLDivElement | null) => {
       strip.current = node
@@ -408,8 +420,9 @@ export function SwipeTabs({
     >
       <div
         ref={bar}
+        data-sticky-tabs={!panes && !locked ? "" : undefined}
         className={cn(
-          "flex h-11 shrink-0 items-center shadow-[inset_0_-1px_var(--border)]",
+          "flex h-11 shrink-0 items-center",
           panes ? "pe-3" : "sticky top-0 z-20 -mx-4 bg-background",
           locked && "hidden"
         )}

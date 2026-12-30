@@ -11,12 +11,23 @@ import {
 import { Alert } from "./alert"
 import {
   NavigationContainer,
+  getFocusedRouteNameFromRoute,
+  StackActions,
+  useIsFocused,
   DefaultTheme,
   DarkTheme,
 } from "@react-navigation/native"
 import { createNativeStackNavigator } from "@react-navigation/native-stack"
 import { useFonts } from "expo-font"
-import { Fraunces_600SemiBold } from "@expo-google-fonts/fraunces/600SemiBold"
+import {
+  createNativeBottomTabNavigator,
+  type NativeBottomTabIcon,
+} from "@react-navigation/bottom-tabs/unstable"
+import { SafeAreaView as ScreenArea } from "react-native-screens/experimental"
+import { TabCover, TopContext, type Destinations } from "./tabs"
+import { useStill } from "./motion"
+import type { Page } from "./model"
+import { tabs } from "./bars"
 import { JetBrainsMono_500Medium } from "@expo-google-fonts/jetbrains-mono/500Medium"
 import { StatusBar } from "expo-status-bar"
 import {
@@ -27,7 +38,7 @@ import {
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
 import { useInRoom } from "./KeyboardRoom"
-import { Clock, Foot, Notices } from "./Notice"
+import { Clock, Notices } from "./Notice"
 import { Safe } from "./states"
 import {
   device,
@@ -37,12 +48,19 @@ import {
   savedOrigin,
   savedWorkspace,
 } from "./device"
-import { originFor, webLink, worktableName } from "./model"
+import {
+  destination,
+  incomingPath,
+  originFor,
+  webLink,
+  worktableName,
+} from "./model"
 import { Session } from "./live"
 import { browser, useIncomingLink } from "./links"
 import { Action, Brand, layout as s, useColors } from "./ui"
 import {
   useSession,
+  usePending,
   type Workspace,
   refresh,
   scopeOf,
@@ -120,7 +138,7 @@ function NoteScreen({ route, navigation }: Screen<"Capture">) {
       finish={() => {
         refresh(cache, "notes")
         if (origin) navigation.popTo("Notes")
-        else navigation.popTo("Start", { page: "Notes" })
+        else navigation.popTo("Start")
       }}
       useInThread={
         origin && item
@@ -131,8 +149,189 @@ function NoteScreen({ route, navigation }: Screen<"Capture">) {
   )
 }
 
+type Shell = ReturnType<typeof useIncomingLink>
+type FlowProps = {
+  incoming: Shell["pending"]
+  setLink: Shell["set"]
+  disconnect: () => void
+}
+
+const NativeTabs = createNativeBottomTabNavigator<Destinations>()
+const symbols = {
+  Home: "house",
+  Inbox: "tray",
+  Threads: "bubble.left.and.bubble.right",
+  Spaces: "square.stack.3d.up",
+} as const
+
+function tabIcon(page: keyof Destinations): NativeBottomTabIcon {
+  return Platform.OS === "ios"
+    ? { type: "sfSymbol", name: symbols[page] }
+    : { type: "image", source: { uri: "wt_tab_" + page.toLowerCase() } }
+}
+
+function DestinationsView(props: FlowProps) {
+  const { origin } = useSession()
+  const pending = usePending()
+  const c = useColors()
+  const still = useStill()
+  const [cover, setCover] = useState(false)
+  const [tops] = useState(() => new Map<Page, () => void>())
+  const [initial] = useState<keyof Destinations>(() => {
+    const path = props.incoming && incomingPath(props.incoming.url, origin)
+    if (!path) return "Home"
+    const target = destination(path)
+    if (target?.kind === "tab") return target.page
+    if (target?.kind === "thread") return "Threads"
+    if (
+      target?.kind === "space" ||
+      (target?.kind === "page" && path.startsWith("/spaces/"))
+    )
+      return "Spaces"
+    return "Home"
+  })
+  if (!origin) return <Flow page="Notes" {...props} />
+  return (
+    <TabCover.Provider value={setCover}>
+      <TopContext.Provider value={tops}>
+        <NativeTabs.Navigator
+          initialRouteName={initial}
+          backBehavior="firstRoute"
+          screenOptions={({ route }) => {
+            const screen = getFocusedRouteNameFromRoute(route)
+            const task =
+              screen === "New" ||
+              screen === "Capture" ||
+              screen === "Destination" ||
+              screen === "Search"
+            return {
+              headerShown: false,
+              lazy: true,
+              animation: still ? "none" : "fade",
+              tabBarIcon: tabIcon(route.name),
+              tabBarBadge:
+                route.name === "Inbox" && pending.total > 0
+                  ? pending.total
+                  : undefined,
+              tabBarLabelVisibilityMode: "labeled",
+              tabBarActiveTintColor: c.focus,
+              tabBarInactiveTintColor: c.muted,
+              tabBarActiveIndicatorColor: c.selected,
+              tabBarStyle: {
+                backgroundColor: c.raised,
+                display: task || cover ? "none" : "flex",
+              },
+              // ScreenArea already accounts for the native bar, including on iOS 26.
+              overrideScrollViewContentInsetAdjustmentBehavior: false,
+              tabBarRepeatedPressBehavior: {
+                scrollToTop: false,
+                popToTop: false,
+              },
+            }
+          }}
+          screenListeners={({ navigation, route }) => ({
+            tabPress: () => {
+              if (!navigation.isFocused()) return
+              const stack = navigation
+                .getState()
+                .routes.find((r) => r.key === route.key)?.state
+              if (stack?.index && stack.key)
+                navigation.dispatch({
+                  ...StackActions.popToTop(),
+                  target: stack.key,
+                })
+              else tops.get(route.name)?.()
+            },
+          })}
+        >
+          {tabs.map(([page]) => (
+            <NativeTabs.Screen key={page} name={page}>
+              {() => <Flow page={page} {...props} />}
+            </NativeTabs.Screen>
+          ))}
+        </NativeTabs.Navigator>
+      </TopContext.Provider>
+    </TabCover.Provider>
+  )
+}
+
+/** A tab owns its entire path. Only the active tab consumes an incoming link. */
+function Flow({
+  page,
+  disconnect,
+  incoming,
+  setLink,
+}: FlowProps & { page: Page }) {
+  const c = useColors()
+  const active = useIsFocused()
+  return (
+    <ScreenArea edges={{ bottom: true }}>
+      <Stack.Navigator
+        screenLayout={({ navigation, children }) => (
+          <Safe back={navigation.canGoBack() ? navigation.goBack : undefined}>
+            {children}
+          </Safe>
+        )}
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: c.paper },
+          // An iPhone asks the screen for its clock's color, not <StatusBar>.
+          ...(Platform.OS === "ios" && {
+            statusBarStyle: c.dark ? "light" : "dark",
+          }),
+        }}
+      >
+        <Stack.Screen name="Start">
+          {(props) => (
+            <Browse
+              {...props}
+              disconnect={disconnect}
+              page={page}
+              incoming={active ? incoming : undefined}
+              setLink={setLink}
+            />
+          )}
+        </Stack.Screen>
+        <Stack.Screen
+          name="Conversation"
+          component={ConversationView}
+          options={({ route }) => ({
+            // A swipe on a message replies to it. Going back starts at the edge.
+            fullScreenGestureEnabled: false,
+            // A new thread carries on where it was written.
+            ...(route.params.job && { animation: "none" }),
+          })}
+        />
+        <Stack.Screen
+          name="Item"
+          component={ItemScreen}
+          // A swipe goes to the one before. Going back starts at the edge.
+          options={{ fullScreenGestureEnabled: false }}
+        />
+        <Stack.Screen name="Notes" component={NotesScreen} />
+        <Stack.Screen name="Activity" component={Activity} />
+        <Stack.Screen name="Space" component={Space} />
+        <Stack.Screen name="Archived" component={Archived} />
+        <Stack.Screen
+          name="Capture"
+          component={NoteScreen}
+          options={{ gestureEnabled: false }}
+        />
+        <Stack.Screen name="Destination" component={Destination} />
+        <Stack.Screen
+          name="Search"
+          component={Search}
+          options={{ animation: "fade" }}
+        />
+        <Stack.Screen name="New" component={NewThread} />
+        <Stack.Screen name="Web" component={Web} />
+      </Stack.Navigator>
+    </ScreenArea>
+  )
+}
+
 function Phone() {
-  const { pending, set: setLink } = useIncomingLink()
+  const { pending, set: setLink, ready } = useIncomingLink()
   const fallback =
     pending && webLink(pending.url) ? (
       <Action
@@ -257,7 +456,10 @@ function Phone() {
     )
   if (!connection && retrying && initial)
     return (
-      <View style={[s.fill, s.center, { backgroundColor: c.paper }]}>
+      <SafeAreaView
+        edges={["bottom"]}
+        style={[s.fill, s.center, { backgroundColor: c.paper }]}
+      >
         <Brand />
         <Text style={[s.place, { color: c.ink }]}>Can’t reach Worktable</Text>
         <Text style={[s.body, { color: c.muted }]}>
@@ -285,11 +487,14 @@ function Phone() {
           disabled={busy}
           onPress={() => setConnection(disconnected)}
         />
-      </View>
+      </SafeAreaView>
     )
   if (!connection)
     return (
-      <View style={[s.fill, { backgroundColor: c.paper }]}>
+      <SafeAreaView
+        edges={["bottom"]}
+        style={[s.fill, { backgroundColor: c.paper }]}
+      >
         <ScrollView
           contentContainerStyle={{
             flexGrow: 1,
@@ -397,9 +602,11 @@ function Phone() {
             />
           </View>
         </ScrollView>
-      </View>
+      </SafeAreaView>
     )
 
+  // A saved session can be ready before the launch URL chooses its tab.
+  if (!ready) return null
   const preset = c.dark ? DarkTheme : DefaultTheme
   return (
     <Session
@@ -420,65 +627,11 @@ function Phone() {
           },
         }}
       >
-        <Stack.Navigator
-          screenLayout={({ navigation, children }) => (
-            <Safe back={navigation.canGoBack() ? navigation.goBack : undefined}>
-              {children}
-            </Safe>
-          )}
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: c.paper },
-            // An iPhone asks the screen for its clock's color, not <StatusBar>.
-            ...(Platform.OS === "ios" && {
-              statusBarStyle: c.dark ? "light" : "dark",
-            }),
-          }}
-        >
-          <Stack.Screen name="Start">
-            {(props) => (
-              <Browse
-                {...props}
-                disconnect={disconnect}
-                incoming={pending}
-                setLink={setLink}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen
-            name="Conversation"
-            component={ConversationView}
-            options={({ route }) => ({
-              // A swipe on a message replies to it. Going back starts at the edge.
-              fullScreenGestureEnabled: false,
-              // A new thread carries on where it was written.
-              ...(route.params.job && { animation: "none" }),
-            })}
-          />
-          <Stack.Screen
-            name="Item"
-            component={ItemScreen}
-            // A swipe goes to the one before. Going back starts at the edge.
-            options={{ fullScreenGestureEnabled: false }}
-          />
-          <Stack.Screen name="Notes" component={NotesScreen} />
-          <Stack.Screen name="Activity" component={Activity} />
-          <Stack.Screen name="Space" component={Space} />
-          <Stack.Screen name="Archived" component={Archived} />
-          <Stack.Screen
-            name="Capture"
-            component={NoteScreen}
-            options={{ gestureEnabled: false }}
-          />
-          <Stack.Screen name="Destination" component={Destination} />
-          <Stack.Screen
-            name="Search"
-            component={Search}
-            options={{ animation: "fade" }}
-          />
-          <Stack.Screen name="New" component={NewThread} />
-          <Stack.Screen name="Web" component={Web} />
-        </Stack.Navigator>
+        <DestinationsView
+          disconnect={disconnect}
+          incoming={pending}
+          setLink={setLink}
+        />
       </NavigationContainer>
       {connection.origin && <WarmWeb />}
       <Notices />
@@ -489,14 +642,16 @@ export default function App() {
   const c = useColors()
   const inRoom = useInRoom()
   const [ready, error] = useFonts({
-    Fraunces: Fraunces_600SemiBold,
     JetBrainsMono: JetBrainsMono_500Medium,
     GeneralMedium: require("../fonts/GeneralSans-Medium.otf"),
     GeneralSemibold: require("../fonts/GeneralSans-Semibold.otf"),
   })
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <SafeAreaView style={[s.fill, { backgroundColor: c.paper }]}>
+      <SafeAreaView
+        edges={["top", "left", "right"]}
+        style={[s.fill, { backgroundColor: c.paper }]}
+      >
         <StatusBar style={c.dark ? "light" : "dark"} />
         {/* Android's own activity makes room for the keyboard, and so does a
             page in a KeyboardRoom. */}
@@ -513,7 +668,6 @@ export default function App() {
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
-      <Foot />
       <Clock />
     </SafeAreaProvider>
   )

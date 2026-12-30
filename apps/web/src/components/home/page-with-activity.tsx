@@ -63,7 +63,7 @@ export function PageWithActivity({
   wide?: boolean
   children: ReactNode
 }) {
-  const scrollRef = useScrollFade<HTMLDivElement>(8, { top: false })
+  const scrollRef = useScrollFade<HTMLDivElement>()
   // The panel matches other side panels, with more room on wide screens.
   const panelWidth = useMediaQuery("(min-width: 1600px)") ? 448 : 384
   // Both placements stay in the layout; only the visible one loads.

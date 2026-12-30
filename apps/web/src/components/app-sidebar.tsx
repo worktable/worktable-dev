@@ -613,8 +613,7 @@ const SpaceSection = memo(function SpaceSection({
 }) {
   const { navigation, update } = usePersonalNavigation()
   const pinned = navigation?.pins.includes(space.id) ?? false
-  const isMobile = useIsMobile()
-  const { setOpen } = useSidebar()
+  const { overlay: isMobile, setOpen } = useSidebar()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const router = useRouter()
@@ -3050,8 +3049,7 @@ export function AppSidebar() {
   const currentSpaceId = useRouterState({
     select: (s) => s.location.pathname.match(/^\/spaces\/([^/]+)/)?.[1] ?? null,
   })
-  const isMobile = useIsMobile()
-  const { setOpen } = useSidebar()
+  const { overlay: isMobile, setOpen } = useSidebar()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [newSpace, setNewSpace] = useState<{ groupId: string | null } | null>(

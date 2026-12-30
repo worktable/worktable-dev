@@ -1,18 +1,18 @@
 import { useMemo, useState, type ReactNode } from "react"
 import {
   FlatList,
-  ScrollView,
+  Platform,
   Text,
   View,
   type FlatListProps,
 } from "react-native"
+import { PageScroll, renderPageScroll } from "./PageScroll"
 import { useIsFocused } from "@react-navigation/native"
 import AlertTriangle from "lucide-react-native/icons/triangle-alert"
 import Database from "lucide-react-native/icons/database"
 import FileText from "lucide-react-native/icons/file-text"
 import Folder from "lucide-react-native/icons/folder"
 import FolderOpen from "lucide-react-native/icons/folder-open"
-import Plus from "lucide-react-native/icons/plus"
 import SearchIcon from "lucide-react-native/icons/search"
 import SearchX from "lucide-react-native/icons/search-x"
 import type { HomeFeed } from "../../../packages/types/src/activity"
@@ -50,7 +50,7 @@ import { CreateSheet } from "./Create"
 import { DocSheet, useDocMenu } from "./DocSheet"
 import { RequestCard } from "./Inbox"
 import type { Row } from "./model"
-import type { Nav, Screen, SpaceTab } from "./navigation"
+import { toSpace, type Nav, type Screen, type SpaceTab } from "./navigation"
 import {
   spaceFeed,
   useFresh,
@@ -60,11 +60,12 @@ import {
   useSpaces,
 } from "./session"
 import { SpaceSheet } from "./SpaceSheet"
-import { Busy, Failure, listStyle, Refresh } from "./states"
+import { Busy, Failure, createListStyle, Refresh } from "./states"
 import { SwipeTabs } from "./SwipeTabs"
 import { Threads } from "./Threads"
 import {
   Action,
+  CreateButton,
   docIcon,
   Empty,
   Find,
@@ -162,9 +163,9 @@ function LatestTab({ row, nav, contents, menu }: Place) {
     )
   if (!documents.data || !feed.data) return <Busy round />
   return (
-    <ScrollView
+    <PageScroll
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={listStyle}
+      contentContainerStyle={createListStyle}
       refreshControl={<Refresh {...pull} />}
     >
       {!!waiting.length && (
@@ -254,7 +255,7 @@ function LatestTab({ row, nav, contents, menu }: Place) {
           body="What you and your agents make shows up here."
         />
       )}
-    </ScrollView>
+    </PageScroll>
   )
 }
 
@@ -272,9 +273,10 @@ function FileList<T>(
   const { pull, empty, ...list } = props
   return (
     <FlatList
+      renderScrollComponent={renderPageScroll}
       {...list}
-      {...pull}
-      contentContainerStyle={listStyle}
+      refreshControl={<Refresh {...pull} />}
+      contentContainerStyle={createListStyle}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       ItemSeparatorComponent={IconDivider}
@@ -656,35 +658,33 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
       holder: !!node?.format,
     }
   }, [documents, folder, settings])
+  const composing = !folder && tab === "threads"
+  const create = (
+    <CreateButton
+      thread={composing}
+      onPress={() => (composing ? nav.push("New", { space }) : show("create"))}
+    />
+  )
+  const find = Platform.OS === "android" && !folder && tab !== "files" && (
+    <Action
+      compact
+      icon={SearchIcon}
+      label="Search This Space"
+      onPress={() => nav.push("Search", { space, threads: composing })}
+    />
+  )
+  const parent = folder.split("/").slice(0, -2)
   return (
     <>
       <Top
-        place
         leading={folder ? undefined : <SpaceIcon row={row} size={30} />}
         title={folder ? title : row.title}
-        sub={folder ? row.title : undefined}
-        menu
         onPress={() => show(folder ? "folder" : "space")}
         back={() => nav.goBack()}
         right={
           <>
-            <Action
-              compact
-              icon={SearchIcon}
-              label="Search This Space"
-              onPress={() =>
-                nav.push("Search", {
-                  space,
-                  threads: !folder && tab === "threads",
-                })
-              }
-            />
-            <Action
-              compact
-              icon={Plus}
-              label="Create"
-              onPress={() => show("create")}
-            />
+            {find}
+            {Platform.OS === "ios" && create}
           </>
         }
       />
@@ -714,6 +714,7 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
           ]}
         />
       )}
+      {Platform.OS === "android" && create}
       {doc.sheet}
       {sheet === "space" && (
         <SpaceSheet row={row} nav={nav} close={hide} gone={leave} />
@@ -721,6 +722,11 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
       {sheet === "folder" && (
         <DocSheet
           row={folderRow(row, folder.slice(0, -1), title, holder)}
+          parent={{
+            name: [row.title, ...parent.map(folderLabel)].join(" / "),
+            open: () =>
+              toSpace(nav, row, parent.length ? parent.join("/") + "/" : ""),
+          }}
           close={hide}
           gone={leave}
           moved={({ spaceId, path }) =>

@@ -249,7 +249,7 @@ export function RecentList() {
 export function RecentPage() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8">
-      <h1 className="mb-4 font-display text-2xl font-semibold text-foreground">Recent</h1>
+      <h1 className="mb-4 font-sans text-2xl font-semibold text-foreground">Recent</h1>
       <RecentItems variant="page" />
     </div>
   )

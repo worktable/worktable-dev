@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react"
-import { SectionList, Text, View } from "react-native"
+import { ActionSheetIOS, Platform, SectionList, Text, View } from "react-native"
+import { renderPageScroll } from "./PageScroll"
+import { useIsFocused } from "@react-navigation/native"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import Clock3 from "lucide-react-native/icons/clock-3"
 import Database from "lucide-react-native/icons/database"
@@ -74,7 +76,7 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
     getNextPageParam: (page) => page.nextCursor,
     staleTime: Infinity,
   })
-  useFresh(feed, true)
+  useFresh(feed, useIsFocused())
   const pull = usePull(q)
   const agents = useRead<{ agents: ActivityActor[] }>(
     "activity/agents" + (space ? "?spaceId=" + encodeURIComponent(space) : ""),
@@ -120,6 +122,37 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
       })
   }
 
+  const choices = (entry: ActivityEntry) =>
+    acts(
+      { icon: Database, label: "Open", run: () => open(entry) },
+      {
+        // The web shows each change, and puts back the ones picked.
+        icon: RotateCcw,
+        label: "Review Changes",
+        run: () =>
+          nav.push("Web", {
+            path: "/activity?spaceId=" + encodeURIComponent(entry.spaceId!),
+            title: "Activity",
+          }),
+      }
+    )
+
+  function showChanges(entry: ActivityEntry) {
+    if (Platform.OS !== "ios" || Platform.isPad) return hold(entry)
+    const actions = choices(entry)
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        title: activityTarget(entry),
+        message: spaces.get(entry.spaceId!)?.title,
+        options: [...actions.map((action) => action.label), "Cancel"],
+        cancelButtonIndex: actions.length,
+      },
+      (index) => {
+        if (nav.isFocused()) actions[index]?.run()
+      }
+    )
+  }
+
   return (
     <>
       <Top title="Activity" back={nav.goBack} />
@@ -142,6 +175,7 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
         />
       </Filters>
       <SectionList
+        renderScrollComponent={renderPageScroll}
         sections={days}
         keyExtractor={(entry) => entry.id}
         // A tall screen's worth, so it doesn't fill in after opening.
@@ -170,7 +204,7 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
                 row
                   ? () => menu(row)
                   : activityHasChanges(item)
-                    ? () => hold(item)
+                    ? () => showChanges(item)
                     : undefined
               }
             />
@@ -241,20 +275,7 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
           title={activityTarget(held)}
           sub={spaces.get(held.spaceId!)?.title}
           close={() => hold(undefined)}
-          of={acts(
-            { icon: Database, label: "Open", run: () => open(held) },
-            {
-              // The web shows each change, and puts back the ones picked.
-              icon: RotateCcw,
-              label: "Review Changes",
-              run: () =>
-                nav.push("Web", {
-                  path:
-                    "/activity?spaceId=" + encodeURIComponent(held.spaceId!),
-                  title: "Activity",
-                }),
-            }
-          )}
+          of={choices(held)}
         />
       )}
       {sheet}

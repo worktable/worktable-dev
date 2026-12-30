@@ -1,7 +1,7 @@
 import { useRef, useState, type ComponentRef, type ReactNode } from "react"
 import { FlatList, TextInput, View } from "react-native"
+import { renderPageScroll } from "./PageScroll"
 import type { LucideIcon } from "lucide-react-native"
-import ChevronLeft from "lucide-react-native/icons/chevron-left"
 import Database from "lucide-react-native/icons/database"
 import History from "lucide-react-native/icons/history"
 import Library from "lucide-react-native/icons/library"
@@ -13,10 +13,10 @@ import { searchResultKind } from "../../../packages/types/src/search-kinds"
 import { libraryKey } from "../../../packages/types/src/library-key"
 import { recentOpenSpace, type RecentOpen } from "../../web/src/lib/recent-list"
 import { matchPlaces } from "../../web/src/lib/search-places"
-import { tabs } from "./bars"
+import { BackIcon, tabs } from "./bars"
 import { Filter, Filters, SpaceFilter, SpaceFilterSheet } from "./Filters"
 import { documentPath, preview } from "./model"
-import { useDestination, type Screen } from "./navigation"
+import { openTab, useDestination, type Screen } from "./navigation"
 import { recentOpens } from "./recent"
 import { useRecentDocs, useSearch, type Hit, type Kind } from "./search"
 import { useSpaces } from "./session"
@@ -96,8 +96,8 @@ function hitPath(hit: Hit) {
 export function Search({ route, navigation: nav }: Screen<"Search">) {
   const [query, set] = useState("")
   const field = useRef<ComponentRef<typeof TextInput>>(null)
-  const { thread } = route.params,
-    c = useColors()
+  const [thread, scope] = useState(route.params.thread)
+  const c = useColors()
   const [kind, only] = useState<Kind | undefined>(
     route.params.threads ? "thread" : undefined
   )
@@ -177,7 +177,7 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
       id: name,
       name,
       icon,
-      open: () => nav.popTo("Start", { page: name }),
+      open: () => openTab(nav, name, true),
     })),
     {
       id: "Activity",
@@ -232,12 +232,10 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
   ]
   return (
     <>
-      <View
-        style={[s.bar, { gap: 6, paddingHorizontal: 4, borderColor: c.line }]}
-      >
+      <View style={[s.bar, { gap: 6, paddingHorizontal: 4 }]}>
         <Action
           compact
-          icon={ChevronLeft}
+          icon={BackIcon}
           label="Back"
           onPress={() => nav.goBack()}
         />
@@ -276,7 +274,11 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
           />
         )}
       </View>
-      {!thread && (
+      {thread ? (
+        <Filters>
+          <Action label="Search everywhere" onPress={() => scope(undefined)} />
+        </Filters>
+      ) : (
         <Filters>
           <Filter
             title={kinds.find(([key]) => key === kind)![1]}
@@ -288,6 +290,7 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
       )}
       {(!!text || !thread) && (
         <FlatList
+          renderScrollComponent={renderPageScroll}
           data={text ? results : recentRows}
           keyExtractor={(row) => row.key}
           keyboardShouldPersistTaps="handled"

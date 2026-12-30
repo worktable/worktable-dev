@@ -164,7 +164,7 @@ function HomePage() {
     <header className="flex items-center justify-between gap-4">
       <h1
         data-perf="home-greeting"
-        className="min-h-9 min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]"
+        className="min-h-9 min-w-0 font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]"
       >
         {greeting}
       </h1>

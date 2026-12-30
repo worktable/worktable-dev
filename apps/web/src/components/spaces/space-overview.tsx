@@ -242,7 +242,7 @@ export function SpaceOverview({
           {space && <SpaceIcon space={space} size="lg" />}
           <h1
             data-perf="space-title"
-            className="min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]"
+            className="min-w-0 font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]"
           >
             {spaceName}
           </h1>
@@ -355,10 +355,29 @@ export function SpaceOverview({
 
   if (isMobile) {
     return (
-      <PageWithActivity wide spaceId={spaceId}>
-        {header}
+      <div className="@container/page space-y-9 px-4 pb-8">
+        <h1 className="sr-only" data-perf="space-title">
+          {spaceName}
+        </h1>
         <MemberWelcome spaceId={spaceId} />
         <PhoneTabs
+          actions={
+            canEdit && (
+              <SpaceNewMenu
+                spaceId={spaceId}
+                trigger={
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="New"
+                    className="mr-2 size-11 text-primary-text"
+                  >
+                    <Plus className="size-4" />
+                  </Button>
+                }
+              />
+            )
+          }
           latest={
             <>
               <PendingSection spaceId={spaceId} />
@@ -368,7 +387,7 @@ export function SpaceOverview({
                 data-perf="recent"
                 className="min-w-0"
               >
-                <h2 id="latest-heading" className={cn(sectionHeading, "mb-3")}>
+                <h2 id="latest-heading" className="sr-only">
                   Latest
                 </h2>
                 {loading ? (
@@ -428,7 +447,7 @@ export function SpaceOverview({
           }
           threads={<SpaceThreads spaceId={spaceId} />}
         />
-      </PageWithActivity>
+      </div>
     )
   }
 
@@ -544,10 +563,12 @@ function FolderPlace({ folder }: { folder: string }) {
  * which, so coming back from a doc returns to it.
  */
 function PhoneTabs({
+  actions,
   latest,
   files,
   threads,
 }: {
+  actions: ReactNode
   latest: ReactNode
   files: ReactNode
   threads: ReactNode
@@ -560,6 +581,7 @@ function PhoneTabs({
   return (
     <SwipeTabs
       label="Space"
+      actions={tab !== "threads" && actions}
       value={tab ?? "latest"}
       onValueChange={(value) =>
         void navigate({
@@ -569,7 +591,7 @@ function PhoneTabs({
           resetScroll: false,
         })
       }
-      pageClassName="space-y-8"
+      pageClassName="space-y-8 pt-4"
       tabs={[
         { value: "latest", label: "Latest", content: latest },
         { value: "files", label: "Files", content: files },

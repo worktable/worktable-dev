@@ -522,8 +522,11 @@ export function destination(path: string) {
     }
   if (route === "/threads")
     return { kind: "tab" as const, page: "Threads" as const }
-  if (!route && !url.hash && !url.search)
-    return { kind: "tab" as const, page: "Home" as const }
+  if (!url.hash && !url.search) {
+    if (!route) return { kind: "tab" as const, page: "Home" as const }
+    if (route === "/inbox") return { kind: "tab" as const, page: "Inbox" as const }
+    if (route === "/spaces") return { kind: "tab" as const, page: "Spaces" as const }
+  }
   if (route === "/activity")
     return {
       kind: "activity" as const,

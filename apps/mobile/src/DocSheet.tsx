@@ -5,6 +5,7 @@ import Archive from "lucide-react-native/icons/archive"
 import ArchiveRestore from "lucide-react-native/icons/archive-restore"
 import Clock from "lucide-react-native/icons/clock-3"
 import Copy from "lucide-react-native/icons/copy"
+import FolderOpen from "lucide-react-native/icons/folder-open"
 import FolderInput from "lucide-react-native/icons/folder-input"
 import House from "lucide-react-native/icons/house"
 import Infinite from "lucide-react-native/icons/infinity"
@@ -152,6 +153,7 @@ function DeleteForm({
  * it is listed.
  */
 export function DocSheet({
+  parent,
   row,
   archived = false,
   close,
@@ -160,6 +162,7 @@ export function DocSheet({
 }: {
   row: Row
   archived?: boolean
+  parent?: { name: string; open: () => void }
   close: () => void
   /** It has another path now, for a screen that is open on it. */
   moved?: (to: Exclude<Moved, { problem: string }>) => void
@@ -256,6 +259,7 @@ export function DocSheet({
       <Actions
         close={close}
         of={acts(
+          parent && { icon: FolderOpen, label: parent.name, run: parent.open },
           {
             icon: LinkIcon,
             label: "Copy Link",

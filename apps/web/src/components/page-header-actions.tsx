@@ -74,7 +74,7 @@ export const PageHeaderActions = memo(function PageHeaderActions({
               size={secondaryAction.displayLabel ? "sm" : "icon"}
               className={
                 secondaryAction.displayLabel
-                  ? "h-8 shrink-0 gap-1.5 px-2.5 max-sm:size-8 max-sm:px-0"
+                  ? "h-8 shrink-0 gap-1.5 px-2.5 max-md:size-11 max-md:px-0"
                   : "size-8 shrink-0 text-muted-foreground hover:text-foreground"
               }
               onClick={secondaryAction.onClick}
@@ -90,7 +90,7 @@ export const PageHeaderActions = memo(function PageHeaderActions({
                 <SecondaryActionIcon className="size-4" />
               )}
               {secondaryAction.displayLabel ? (
-                <span className="hidden sm:inline">
+                <span className="hidden md:inline">
                   {secondaryAction.displayLabel}
                 </span>
               ) : null}
@@ -153,7 +153,13 @@ export const PageHeaderActions = memo(function PageHeaderActions({
           ) : ContextualActionIcon ? (
             <ContextualActionIcon className="size-3.5" />
           ) : null}
-          <span>
+          <span
+            className={
+              isMobile && ContextualActionIcon && !inPanel
+                ? "sr-only"
+                : undefined
+            }
+          >
             {contextualAction.pending
               ? (contextualAction.pendingLabel ?? contextualAction.label)
               : contextualAction.label}
@@ -163,14 +169,21 @@ export const PageHeaderActions = memo(function PageHeaderActions({
         primaryAction && (
           <Button
             size="sm"
-            className="h-8 shrink-0 gap-1.5 px-2.5"
+            variant={isMobile && !inPanel ? "ghost" : "default"}
+            className={
+              isMobile && !inPanel
+                ? "size-11 shrink-0 text-primary-text"
+                : "h-8 shrink-0 gap-1.5 px-2.5"
+            }
             onClick={primaryAction.onClick}
             aria-label={primaryAction.label}
             title={primaryAction.label}
             disabled={primaryAction.disabled || primaryAction.pending}
           >
-            <PrimaryActionIcon className="size-3.5" />
-            <span className="hidden sm:inline">
+            <PrimaryActionIcon className={isMobile ? "size-4" : "size-3.5"} />
+            <span
+              className={isMobile && !inPanel ? "sr-only" : "hidden sm:inline"}
+            >
               {primaryAction.pending
                 ? (primaryAction.pendingLabel ?? primaryAction.label)
                 : (primaryAction.displayLabel ?? primaryAction.label)}

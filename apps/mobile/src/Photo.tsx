@@ -139,7 +139,7 @@ export function PhotoBar({
   close: () => void
 }) {
   return (
-    <View style={[layout.bar, { paddingRight: 6, borderColor: tone + "1f" }]}>
+    <View style={[layout.bar, { paddingRight: 6 }]}>
       <View style={[layout.fill, { paddingLeft: 12 }]}>
         {!!title && (
           <Text

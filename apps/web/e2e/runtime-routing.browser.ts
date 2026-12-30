@@ -103,3 +103,32 @@ test("a selected Cloud Worktable survives hydration, navigation and direct reloa
   // test ends would otherwise fail it.
   await page.unrouteAll({ behavior: "ignoreErrors" })
 })
+
+test("keyboard navigation stays in the open drawer and skips it after Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${harness.webUrl}/spaces/mounted-tools/records/tasks`)
+  const opener = page.getByRole("button", { name: "Toggle sidebar" })
+  const drawer = page.getByRole("dialog", { name: "Navigation" })
+  await opener.click()
+  const home = drawer.getByRole("link", { name: "Home", exact: true })
+  await home.focus()
+  await page.keyboard.press("Tab")
+  await expect(drawer.locator(":focus")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await expect(drawer).toBeHidden()
+  await expect(opener).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(page.locator("aside :focus")).toHaveCount(0)
+
+  await opener.click()
+  await drawer.getByRole("button", { name: "Search", exact: true }).click()
+  await expect(drawer).toBeHidden()
+  await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(opener).toBeFocused()
+
+  await opener.click()
+  await home.click()
+  await expect(page).toHaveURL(harness.webUrl + "/")
+  await expect(page.locator('[data-scroll-restoration-id="main"]')).toBeFocused()
+})

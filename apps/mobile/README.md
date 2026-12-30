@@ -2,8 +2,8 @@
 
 The Worktable app for Android, with an iOS project beside it. It connects to
 one Worktable over HTTPS with the owner's password. Inbox, Threads, Spaces,
-Search and creating things are native, and so are Home and each Space's own
-pages. Docs, HTML Docs, Records, Files, Activity, Library and Settings are the
+Search, Activity and creating things are native, and so are Home and each
+Space's own pages. Docs, HTML Docs, Records, Files, Library and Settings are the
 web app's own pages, shown without their header or sidebar.
 
 It is still a trial. The Android app ID is `dev.worktable.mobile.trial`; the

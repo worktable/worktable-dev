@@ -48,11 +48,10 @@ export interface PagePrimaryAction {
 
 /**
  * A transient header action tied to the user's current context (such as a text
- * selection). Shown with its full label so it remains clear on narrow screens,
- * temporarily taking the header's primary action slot while active.
+ * selection). Temporarily takes the header's primary action slot.
  */
 export interface PageContextualAction {
-  /** Full visible label, kept in full even on narrow screens. */
+  /** Full label, including when a compact button uses its icon. */
   label: string
   icon?: LucideIcon
   pendingLabel?: string
@@ -96,6 +95,8 @@ export interface PageOverflowAction {
 }
 
 export interface PageMeta {
+  /** Return to a list when the header and detail have replaced it. */
+  backToList?: { label: string; onClick: () => void }
   /** Optional artifact details shown from the breadcrumb accessory. */
   updatedAtLabel?: string
   provenanceLabel?: string

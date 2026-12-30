@@ -228,7 +228,6 @@ export function ThreadSheet({
   working,
   failed,
   close,
-  search,
   jump,
   follow,
 }: {
@@ -240,7 +239,6 @@ export function ThreadSheet({
   /** What an agent took and didn't finish, by message. */
   failed: Map<string, ThreadActivity>
   close: () => void
-  search: () => void
   jump: (id: string) => void
   follow: (path: string, title?: string) => void
 }) {
@@ -304,7 +302,6 @@ export function ThreadSheet({
           marginVertical: 6,
         }}
       />
-      <Choice icon={Search} label="Search This Thread" onPress={search} />
       <Choice
         icon={Paperclip}
         label="Shared Files"

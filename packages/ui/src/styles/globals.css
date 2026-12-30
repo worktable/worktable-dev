@@ -661,6 +661,17 @@
 .scroll-fade,
 .scroll-fade-bottom {
   --sf-size: 32px;
+  --sf-top-size: var(--sf-size);
+}
+
+/* When tabs pin to the top, move the fade below their labels and actions. */
+main.scroll-fade[data-scroll-top] [data-sticky-tabs]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 100% 0 auto;
+  height: 1.25rem;
+  background: linear-gradient(to bottom, var(--background), transparent);
 }
 
 /* A sideways row whose edges fade in and out as it moves, for FadeRow. */
@@ -746,9 +757,9 @@
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent,
-    black var(--sf-size)
+    black var(--sf-top-size)
   );
-  mask-image: linear-gradient(to bottom, transparent, black var(--sf-size));
+  mask-image: linear-gradient(to bottom, transparent, black var(--sf-top-size));
 }
 
 /* Content below only: fade bottom */
@@ -775,14 +786,14 @@
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent,
-    black var(--sf-size),
+    black var(--sf-top-size),
     black calc(100% - var(--sf-size)),
     transparent
   );
   mask-image: linear-gradient(
     to bottom,
     transparent,
-    black var(--sf-size),
+    black var(--sf-top-size),
     black calc(100% - var(--sf-size)),
     transparent
   );

@@ -6,7 +6,6 @@ import {
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
-  type RefObject,
 } from "react"
 import { Keyboard, Platform, View, type ViewProps } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
@@ -65,12 +64,12 @@ export const useInRoom = () =>
 export function KeyboardRoom({
   list,
   bar,
-  hidden,
+  onHiddenChange,
 }: {
   list: ReactNode
   bar: ReactNode
-  /** Kept at how much of the top of `list` the keyboard has pushed out of sight. */
-  hidden?: RefObject<number>
+  /** How much of the top of the list has moved out of sight. */
+  onHiddenChange?: (height: number) => void
 }) {
   const [height, measure] = useState(0)
   // Where the native view has already put them, so that touches find them there.
@@ -90,7 +89,7 @@ export function KeyboardRoom({
         <NativeRoom
           style={layout.fill}
           onMove={({ nativeEvent: { list, bar } }) => {
-            if (hidden) hidden.current = list
+            onHiddenChange?.(list)
             move({ list, bar })
           }}
         >

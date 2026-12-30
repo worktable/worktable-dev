@@ -31,6 +31,7 @@ import {
   RotateCcw,
   Rows3,
   Search,
+  SlidersHorizontal,
   Settings2,
   Trash,
   X,
@@ -274,6 +275,7 @@ function RecordsPage() {
   }, [collectionId])
 
   const [includeArchived, setIncludeArchived] = useState(false)
+  const [showView, setShowView] = useState(false)
   const [editCells, setEditCells] = useState(false)
   // Collapsed groups are a passing reading aid: a new grouping starts open.
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set())
@@ -741,6 +743,7 @@ function RecordsPage() {
         ...(peekPosition < visibleRecordIds.length - 1 ? { onNext: () => openPeek(visibleRecordIds[peekPosition + 1]) } : {}),
       }
     : undefined
+  const viewCount = filters.length + (groupBy ? 1 : 0) + colPrefs.hidden.length
   const closePeek = () => {
     const closingId = peekRecordId
     openPeek(undefined)
@@ -758,7 +761,7 @@ function RecordsPage() {
         <div
           className={`flex min-w-0 flex-1 flex-col px-4 pt-4 transition-[padding-right] duration-300 ease-out sm:px-6 ${peekRecordId && !detailDrawer ? "xl:pr-0" : ""}`}
         >
-          <TipCard tip="recordsMeet" className="mb-3 max-w-xl shrink-0" />
+          <TipCard tip="recordsMeet" className="mb-3 max-h-[28dvh] max-w-xl shrink-0 overflow-y-auto" />
           {/* Toolbar */}
           <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
             <CollectionSwitcher
@@ -766,17 +769,17 @@ function RecordsPage() {
               collectionId={collectionId}
               name={collection?.name ?? schema?.name ?? collectionId}
             />
-            <div className="relative min-w-40 flex-1 sm:max-w-64">
+            <div className="relative min-w-0 flex-1 sm:min-w-40 sm:max-w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/60" />
               <Input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search records…"
-                className="h-9 w-full pl-9"
+                className="h-11 w-full pl-9 sm:h-9"
                 aria-label="Search records"
               />
             </div>
-            <div className="ml-auto flex items-center gap-1">
+            <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
               <span className="hidden px-1.5 text-xs text-muted-foreground min-[1536px]:block">{totalLabel}</span>
               {schema?.description && (
                 <Popover>
@@ -788,7 +791,7 @@ function RecordsPage() {
                     </TooltipTrigger>
                     <TooltipContent>About this collection</TooltipContent>
                   </Tooltip>
-                  <PopoverContent align="end" className="w-80">
+                  <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
                     <div className="space-y-1.5">
                       <p className="text-sm font-medium text-foreground">{schema.name}</p>
                       <p className="text-sm leading-5 text-muted-foreground">{schema.description}</p>
@@ -797,46 +800,64 @@ function RecordsPage() {
                 </Popover>
               )}
               {(schema || fieldColumns.length > 0 || filters.length > 0 || groupBy || staleSortFields.length > 0) && (
-                <div ref={setViewAnchor} className="flex items-center gap-1">
-                  {/* One control for both states keeps keyboard focus on it. */}
-                  <Tooltip disabled={editCells}>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          variant="outline"
-                          size={editCells ? "sm" : "icon-sm"}
-                          disabled={!canEdit}
-                          onClick={() => setEditCells((value) => !value)}
-                          aria-label={editCells ? "Done editing table cells" : "Edit table cells"}
-                        />
-                      }
-                    >
-                      {editCells ? "Done" : <Pencil className="size-4" />}
-                    </TooltipTrigger>
-                    <TooltipContent>Edit table cells</TooltipContent>
-                  </Tooltip>
-                  <FilterButton
-                    spaceId={spaceId}
-                    columns={queryableColumns}
-                    filters={filters}
-                    onChange={(next) => setTableState({ filters: next.length > 0 ? next : undefined })}
-                  />
-                  <TipHint
-                    tip="recordsView"
-                    anchor={viewAnchor}
-                    active={viewChangedIn === collectionId}
-                    waitFor="recordsMeet"
-                  />
-                  <GroupByPicker
-                    columns={queryableColumns}
-                    groupBy={groupBy}
-                    onChange={(next) => setTableState({ groupBy: next })}
-                  />
-                  <ColumnConfig columns={orderedColumns} prefs={colPrefs} onChange={setColPrefs} />
-                </div>
+                <>
+                  <Button
+                    variant={showView || viewCount ? "secondary" : "outline"}
+                    size="sm"
+                    className="sm:hidden"
+                    aria-label="View options"
+                    aria-expanded={showView}
+                    onClick={() => setShowView((open) => !open)}
+                  >
+                    <SlidersHorizontal className="size-4" />
+                    View{viewCount > 0 ? " " + viewCount : ""}
+                  </Button>
+                  <div
+                    ref={setViewAnchor}
+                    className={`flex flex-wrap items-center gap-1 ${showView || editCells ? "max-sm:order-last max-sm:w-full" : "max-sm:hidden"}`}
+                  >
+                    {/* One control for both states keeps keyboard focus on it. */}
+                    <Tooltip disabled={editCells}>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="outline"
+                            size={editCells ? "sm" : "icon-sm"}
+                            disabled={!canEdit}
+                            onClick={() => setEditCells((value) => !value)}
+                            aria-label={editCells ? "Done editing table cells" : "Edit table cells"}
+                          />
+                        }
+                      >
+                        {editCells ? "Done" : <Pencil className="size-4" />}
+                      </TooltipTrigger>
+                      <TooltipContent>Edit table cells</TooltipContent>
+                    </Tooltip>
+                    <div className={showView ? "contents" : "hidden sm:contents"}>
+                      <FilterButton
+                        spaceId={spaceId}
+                        columns={queryableColumns}
+                        filters={filters}
+                        onChange={(next) => setTableState({ filters: next.length > 0 ? next : undefined })}
+                      />
+                      <TipHint
+                        tip="recordsView"
+                        anchor={viewAnchor}
+                        active={viewChangedIn === collectionId}
+                        waitFor="recordsMeet"
+                      />
+                      <GroupByPicker
+                        columns={queryableColumns}
+                        groupBy={groupBy}
+                        onChange={(next) => setTableState({ groupBy: next })}
+                      />
+                      <ColumnConfig columns={orderedColumns} prefs={colPrefs} onChange={setColPrefs} />
+                    </div>
+                  </div>
+                </>
               )}
-              <Button size="sm" disabled={!canEdit} onClick={() => setNewRecordOpen(true)}>
-                <Plus className="mr-1.5 size-4" />
+              <Button size="sm" className="max-sm:ml-auto" aria-label="New record" disabled={!canEdit} onClick={() => setNewRecordOpen(true)}>
+                <Plus className="size-4" />
                 New record
               </Button>
               <DropdownMenu>
@@ -893,7 +914,7 @@ function RecordsPage() {
                 <button
                   key={field}
                   type="button"
-                  className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                   title="This sort field has no column here; click to remove it"
                   onClick={() =>
                     setTableState({

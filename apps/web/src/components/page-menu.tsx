@@ -1,9 +1,12 @@
+import { Button } from "@worktable/ui/components/button"
+import { WorktableAppIcon } from "./worktable-app-icon"
 import { useSpace } from "@/lib/queries"
 import { Fragment, useState } from "react"
 import type { ReactNode } from "react"
 import { Link, useRouterState } from "@tanstack/react-router"
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock3,
   Database,
@@ -16,6 +19,7 @@ import {
   Library as LibraryIcon,
   Inbox,
   MessageCircle,
+  Pencil,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import {
@@ -39,7 +43,11 @@ import {
   useTemporaryArchiveLabel,
 } from "@/hooks/use-document-organize"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
-import { narrowHeaderAction, usePageMeta } from "@/hooks/use-page-meta"
+import {
+  narrowHeaderAction,
+  usePageContextualAction,
+  usePageMeta,
+} from "@/hooks/use-page-meta"
 import type { PageOverflowAction } from "@/hooks/use-page-meta"
 import type { Breadcrumb } from "@/lib/breadcrumbs"
 import { documentPathIsAtOrBelow, documentPathKey } from "@/lib/document-views"
@@ -54,6 +62,28 @@ import { newestFirst, type TreeNode } from "@/lib/tree"
 
 const rowClass =
   "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-sm text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent active:bg-accent"
+export function MobileLeading() {
+  const back = usePageMeta()?.backToList
+  return back ? (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={back.label}
+      onClick={back.onClick}
+    >
+      <ChevronLeft className="size-5" />
+    </Button>
+  ) : (
+    <Link
+      to="/"
+      aria-label="Worktable home"
+      className="flex size-11 shrink-0 items-center justify-center"
+    >
+      <WorktableAppIcon className="size-7" />
+    </Link>
+  )
+}
+
 const iconClass = "size-4 shrink-0 text-muted-foreground"
 
 /**
@@ -63,6 +93,7 @@ const iconClass = "size-4 shrink-0 text-muted-foreground"
 export function PageMenu() {
   const crumbs = useBreadcrumbs()
   const pageMeta = usePageMeta()
+  const contextual = usePageContextualAction()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [open, setOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -101,11 +132,23 @@ export function PageMenu() {
 
   // Everything except the header's one action lives here.
   const shareTarget = pageMeta?.shareTarget
-  const inHeader = narrowHeaderAction(pageMeta)
+  const inHeader = contextual ? undefined : narrowHeaderAction(pageMeta)
   const menuActions = pageActions(
     pageMeta,
     shareMode ? () => setShareOpen(true) : undefined
   ).filter((action) => action.id !== inHeader)
+  if (contextual && pageMeta?.primaryAction) {
+    const action = pageMeta.primaryAction
+    menuActions.unshift({
+      id: "primary",
+      label: action.pending
+        ? (action.pendingLabel ?? action.label)
+        : action.label,
+      icon: action.icon ?? Pencil,
+      onSelect: action.onClick,
+      disabled: action.disabled || action.pending,
+    })
+  }
   const overflowActions = pageMeta?.overflowActions ?? []
 
   return (
@@ -480,22 +523,22 @@ function CrumbIcon({
     crumb.role === "inbox"
       ? Inbox
       : crumb.role === "home"
-      ? House
-      : crumb.role === "spaces"
-        ? LayoutGrid
-      : crumb.role === "activity"
-        ? History
-        : crumb.role === "recent"
-        ? Clock3
-        : crumb.role === "library"
-        ? LibraryIcon
-        : crumb.role === "collection"
-        ? Database
-        : crumb.role === "threads" || crumb.role === "thread"
-          ? MessageCircle
-          : crumb.role === "folder"
-            ? Folder
-            : FileText
+        ? House
+        : crumb.role === "spaces"
+          ? LayoutGrid
+          : crumb.role === "activity"
+            ? History
+            : crumb.role === "recent"
+              ? Clock3
+              : crumb.role === "library"
+                ? LibraryIcon
+                : crumb.role === "collection"
+                  ? Database
+                  : crumb.role === "threads" || crumb.role === "thread"
+                    ? MessageCircle
+                    : crumb.role === "folder"
+                      ? Folder
+                      : FileText
   return <RoleIcon className={className} />
 }
 
@@ -716,7 +759,9 @@ function FolderRow({
       <button
         type="button"
         aria-expanded={expanded}
-        aria-label={expanded ? `Collapse ${node.label}` : `Expand ${node.label}`}
+        aria-label={
+          expanded ? `Collapse ${node.label}` : `Expand ${node.label}`
+        }
         onClick={() => onExpandedChange(!expanded)}
         className="-ml-3 flex size-11 shrink-0 items-center justify-center rounded-lg transition-colors outline-none hover:bg-accent focus-visible:bg-accent active:bg-accent"
       >

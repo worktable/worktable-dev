@@ -9,22 +9,43 @@ Never write a color, a font size or a radius in a screen. If `layout.ts` doesn't
 have what you need, the screen is usually showing something that has a style
 already.
 
-## Places and things
+## Navigation
 
-A **place** is somewhere work lives: a tab, a Space, a folder, Private Notes.
-Its name is in the display type (`<Top place>`). A **thing** is one piece of
-work: a thread, a Doc, a file. Its name is in the text type.
+Home, Inbox, Threads and Spaces each have a stack in the system tab bar.
+Switching tabs keeps the path and draft. Tapping the selected tab again returns
+to its root, or scrolls the visible root list to the top. Use `useScrollTop`
+for each root list, including both Inbox views. Search, new threads, capture
+and full-screen tasks can cover the bar. Disconnected Private Notes stands alone.
 
-A name that opens a menu has a small chevron beside it (`<Top menu>`). A name
-without one does nothing.
+The outer frame protects the top and sides. The bottom bar and the screen's
+safe area handle the lower edge. Leave space at the end of lists for Android's
+floating Create button. On iPhone, Create goes in the top toolbar. On Threads
+it opens a new thread directly.
+
+Use one compact `Top` title for every screen. A chevron means the title opens
+a menu with the full name, location and actions. Plain titles stay still.
+Reserve one trailing action. A selection takes precedence over the page's main
+action. Keep the other commands in the menu. Put storage, delivery and offline
+status beside the work they affect.
+
+Keep the title and tabs on one continuous surface. Only the active tab gets
+an underline. Use `PageScroll` for a page or `renderPageScroll` on a list so
+rows fade as they pass under the header. Keep the first row at full contrast
+at the top. Fade the bottom only while more rows follow. Leave the tab
+labels and actions outside the fade.
 
 ## Type
+
+General Sans is the interface family. System controls follow the platform.
+Embedded Docs keep the web reading styles. The reading pane draws a thin
+divider below the bar once the reader scrolls. Keep the first line at full
+contrast and fade only the bottom when more text follows.
 
 | Style     | Size    | For                                     |
 | --------- | ------- | --------------------------------------- |
 | `display` | 26 / 33 | The greeting, and sign-in               |
-| `place`   | 21 / 28 | The name of a place, in its bar         |
-| `heading` | 17 / 24 | A part of a page                        |
+| `place`   | 21 / 28 | Standalone titles and previews          |
+| `heading` | 17 / 24 | Navigation titles and section headings  |
 | `title`   | 16 / 22 | The name of a thing, a sheet or a Space |
 | `label`   | 16 / 22 | A row's first line, a choice, a field   |
 | `body`    | 15 / 22 | Words to read                           |
@@ -39,8 +60,8 @@ its card or the screen:
 
 - Things people read keep growing: messages, names, previews, what someone types.
   `useFit` holds words back only where their longest one would no longer fit.
-- Labels in a fixed place stop early, with `maxFontSizeMultiplier`: tabs, badges,
-  the line under a name in a bar.
+- Labels in a fixed place stop early, with `maxFontSizeMultiplier`: badges and
+  the one-line navigation title.
 - When `useLarge` says so, what stood beside a name goes under it. The name wins
   over its time and count, and `Under` draws those two.
 - A field is a `TextField`, which redraws a draft when the size changes.
@@ -100,10 +121,9 @@ text. Folders are a light cobalt.
 ## Touch
 
 Everything answers a finger at once. A row tints; a card gives a little; a
-button moves. Targets are at least 44 across.
+button moves. Aim for at least 44pt on iOS and 48dp on Android.
 
-Holding a row opens what can be done with it. Tapping the open tab again goes to
-the top of its list.
+Holding a row opens its menu. Keep its actions available from the open item too.
 
 Holding words selects them, in a message as anywhere else on the phone. What can
 be done with them floats beside them, with Comment first. Holding the rest of a

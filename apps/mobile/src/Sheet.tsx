@@ -36,6 +36,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context"
 import { Action, PressRow, TextField } from "./controls"
+import { Covered, useCover, useCovers } from "./covered"
 import { layout, radius, useFit, useLarge } from "./layout"
 import { ease, useStill } from "./motion"
 import { Notices } from "./Notice"
@@ -125,6 +126,7 @@ export function FullScreen({
 }) {
   const c = useColors()
   useCloseOnLeave(close)
+  useCover()
   const swipe = useEdgeSwipe(close)
   const screen = useNavigation()
   // Under a see-through screen, an iPhone takes its clock's color from the one below.
@@ -230,6 +232,8 @@ export function Sheet({
   const c = useColors(),
     insets = useSafeAreaInsets()
   useCloseOnLeave(close)
+  useCover()
+  const covers = useCovers()
   const large = useLarge()
   const fit = useFit()
   const still = useStill()
@@ -276,8 +280,8 @@ export function Sheet({
   const [room, setRoom] = useState(0)
   const [needs, setNeeds] = useState(0)
   const scrolls = needs > room + 1
-  const top = pull(() => true)
-  const rest = pull(() => !scrolls && !Keyboard.isVisible())
+  const top = pull(() => !covers.current)
+  const rest = pull(() => !covers.current && !scrolls && !Keyboard.isVisible())
   return (
     <Modal
       transparent
@@ -397,7 +401,7 @@ export function Sheet({
           >
             {/* An iPhone's keyboard would not lift a sheet still on its way up. */}
             <SheetShown value={Platform.OS === "ios" ? arrived : shown}>
-              {children}
+              <Covered value={covers}>{children}</Covered>
             </SheetShown>
           </ScrollView>
           {footer && (

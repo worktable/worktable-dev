@@ -95,8 +95,14 @@ function apply(cache: QueryClient, sending: Sending, change: Change) {
         refetchType: "none",
       })
   } else if (type === "navigation_changed") refresh(cache, "workspace")
-  else if (type === "visitor_comments_changed" || type === "pending_changed")
+  else if (type === "visitor_comments_changed" || type === "pending_changed") {
     refresh(cache, "pending")
+    if (type === "visitor_comments_changed")
+      void cache.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          String(queryKey[0]).includes("/visitor-comments?"),
+      })
+  }
   if (!type?.startsWith("thread_") || threadId?.startsWith("ann_")) return
   if (!threadId) {
     // Something changed for every thread, the ones read before included.

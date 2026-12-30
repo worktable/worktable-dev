@@ -165,6 +165,18 @@ export function JoinRequest({
   )
 }
 
+/** What an item is about couldn't be read. */
+function Unread({ what, retry }: { what: string; retry: () => void }) {
+  return (
+    <>
+      <Context>Couldn’t load {what}.</Context>
+      <Button variant="outline" className="mt-4 self-start" onClick={retry}>
+        Try Again
+      </Button>
+    </>
+  )
+}
+
 /** Unsent replies, kept while the app is open: Undo and Back find them. */
 const replies = new Map<string, string>()
 
@@ -196,17 +208,10 @@ export function VisitorComments({
   const comment = waiting[0]
   const [, redraw] = useState(0)
   const box = useRef<HTMLTextAreaElement>(null)
-  if (list.isError)
+  if (list.isError && !list.data)
     return (
       <ItemFrame item={item}>
-        <Context>Couldn’t load these comments.</Context>
-        <Button
-          variant="outline"
-          className="mt-4 self-start"
-          onClick={() => void list.refetch()}
-        >
-          Try Again
-        </Button>
+        <Unread what="these comments" retry={() => void list.refetch()} />
       </ItemFrame>
     )
   if (!comment) return <ItemFrame item={item}></ItemFrame>
@@ -358,6 +363,9 @@ export function GuestReviews({ item }: { item: Kind<"threadRequest"> }) {
   return (
     <ItemFrame item={item}>
       <Asks>{itemWords(item, nameOf).title}</Asks>
+      {panel.isError && !panel.data && (
+        <Unread what="this reply" retry={() => void panel.refetch()} />
+      )}
       <Suspense>
         {live.flatMap((inv) => [
           ...(inv.waiting

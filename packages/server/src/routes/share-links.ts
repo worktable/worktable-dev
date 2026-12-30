@@ -774,6 +774,13 @@ shareLinksRouter.patch("/:linkId", async (c) => {
   if (!updated) return notFound(c)
   if (commentContext && input.data.comments?.acceptComments === true) {
     pauseVisitorComments(commentContext.worktableId, updated.id, false)
+  } else if (
+    commentContext &&
+    input.data.comments?.acceptComments === false &&
+    (await commentPausesForLinks([updated])).get(updated.id) === "spike"
+  ) {
+    // Decided, so the Inbox no longer asks about it.
+    pauseVisitorComments(commentContext.worktableId, updated.id, true)
   }
   if (
     commentContext &&

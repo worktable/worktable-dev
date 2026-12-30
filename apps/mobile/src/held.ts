@@ -50,12 +50,21 @@ AppState.addEventListener("change", (state) => {
   if (state === "background") flushHeld()
 })
 
+let answeredAt = 0
+/** Something was answered here, so the next thing comes up under the finger. */
+export const answered = () => {
+  answeredAt = Date.now()
+}
+/** The second tap of two quick ones isn't for what came up under it. */
+export const justAnswered = () => Date.now() - answeredAt < 400
+
 /**
  * Waits a moment for Undo. A message waits in the outbox instead, which keeps
  * it if the app is closed and sends it once there is a connection.
  */
 export function holdSend(held: Held, top = false) {
   flushHeld()
+  answered()
   change(held.closes, true)
   waiting = { held, timer: setTimeout(flushHeld, HOLD) }
   notice(

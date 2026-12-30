@@ -1,4 +1,4 @@
-import { useContext, useState } from "react"
+import { useContext, useRef, useState } from "react"
 import {
   Keyboard,
   Pressable,
@@ -25,6 +25,7 @@ import {
   PressTile,
   radius,
   SendKey,
+  sheetGone,
   TextField,
   useColors,
   useFit,
@@ -59,8 +60,11 @@ export function QuestionCard({
   const { over } = useContext(ItemPlace)
   const choices = question.choices ?? []
   const [chosen, choose] = useState<number>()
+  const chosenAt = useRef(0)
   const tap = (choice: number) => {
-    if (chosen !== undefined) return
+    // The second of two quick taps isn't for the next question.
+    if (Date.now() - chosenAt.current < 400) return
+    chosenAt.current = Date.now()
     choose(choice)
     Keyboard.dismiss()
     setTimeout(() => {
@@ -153,7 +157,7 @@ export function QuestionCard({
             file={file}
             choose={(choice) => {
               close()
-              tap(choice)
+              void sheetGone().then(() => tap(choice))
             }}
             // In a thread, the box to write in is the thread's own.
             send={
@@ -161,7 +165,8 @@ export function QuestionCard({
                 ? undefined
                 : () => {
                     close()
-                    questions.answer({ text: questions.text.trim() })
+                    const text = questions.text.trim()
+                    void sheetGone().then(() => questions.answer({ text }))
                   }
             }
           />
@@ -170,6 +175,7 @@ export function QuestionCard({
         <QuestionFiles
           question={question}
           path={base(questions.space) + "/" + questions.thread}
+          asked={questions.message}
           follow={follow}
           compact={compact}
         />
@@ -350,11 +356,13 @@ export function AnswerBox({
   change,
   send,
   placeholder,
+  maxLength = 10000,
 }: {
   value: string
   change: (text: string) => void
   send: () => void
   placeholder: string
+  maxLength?: number
 }) {
   const c = useColors()
   // Never so tall that Send is out of reach.
@@ -380,7 +388,7 @@ export function AnswerBox({
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         selectionColor={c.focus}
-        maxLength={10000}
+        maxLength={maxLength}
         value={value}
         onChangeText={change}
         style={[

@@ -4,7 +4,11 @@ import { useQueryClient } from "@tanstack/react-query"
 import Check from "lucide-react-native/icons/check"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import type { PendingSkillChange } from "../../../packages/types/src/activity"
-import { skillChanges } from "../../web/src/lib/inbox-words"
+import {
+  itemWords,
+  skillChanges,
+  skillTally,
+} from "../../web/src/lib/inbox-words"
 import {
   decidedText,
   decisionLabel,
@@ -50,11 +54,16 @@ export function SkillJob({
   const c = useColors()
   const cache = useQueryClient()
   const { origin, workspace } = useSession()
-  const changes = skillChanges(item)
+  // What joins while this is open waits its turn: nobody has read it here.
+  const all = skillChanges(item)
+  const [opened] = useState(() => new Set(all.map(keyOf)))
+  const read = all.filter((change) => opened.has(keyOf(change)))
+  const changes = read.length ? read : all
+  const job = { ...item, changes }
   const only = changes.length === 1 ? changes[0]! : undefined
   const [, redraw] = useState(0)
-  const approved = changes.filter((change) => !unticked.has(keyOf(change)))
-  const discarded = changes.filter((change) => unticked.has(keyOf(change)))
+  const approved = changes.filter(({ entryId }) => !unticked.has(entryId))
+  const discarded = changes.filter(({ entryId }) => unticked.has(entryId))
   const path = "library/proposals/" + item.agentId
   const { data, isError } = useRead<{ texts: SkillChangeText[] }>(path)
   const texts = useMemo(
@@ -125,7 +134,10 @@ export function SkillJob({
         />
       }
     >
-      <Asks title={row.asks} about={[row.tally, shared]} />
+      <Asks
+        title={itemWords(job, ({ name }) => name ?? "").title}
+        about={[skillTally(job), shared]}
+      />
       {only ? (
         <View style={{ marginTop: 18 }}>{details(only)}</View>
       ) : (
@@ -154,8 +166,8 @@ export function SkillJob({
                     change={change}
                     on={approved.includes(change)}
                     tick={() => {
-                      const key = keyOf(change)
-                      if (!unticked.delete(key)) unticked.add(key)
+                      const { entryId } = change
+                      if (!unticked.delete(entryId)) unticked.add(entryId)
                       redraw((count) => count + 1)
                     }}
                     reason={shared || group.reason ? undefined : change.reason}

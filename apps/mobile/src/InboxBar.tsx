@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { useIsFocused } from "@react-navigation/native"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import { itemVerb } from "../../web/src/lib/inbox-words"
 import { carrying, Opened, type ItemNav } from "./Item"
 import { ItemPlace } from "./ItemFrame"
 import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
+import { useFoot } from "./Notice"
 import { useClosed, useQuestions } from "./questions"
 import { usePending } from "./session"
 import { Action, layout as s, radius, useColors } from "./ui"
@@ -30,7 +31,6 @@ export function InboxBar({
   const closed = useClosed()
   const [open, show] = useState(false)
   const typing = useTyping()
-  const { bottom } = useSafeAreaInsets()
   /** Where a finger came down. */
   const from = useRef(0)
   const at = rows.findIndex((row) => row.id === id)
@@ -47,7 +47,8 @@ export function InboxBar({
     !!was &&
     (closed.has(was.row.id) || closed.has(was.row.messageId ?? ""))
   useEffect(() => {
-    if (done) go(rows[was!.at] ?? rows[was!.at - 1])
+    // Answered in a thread over the Doc: that is where they are now.
+    if (done && nav.isFocused()) go(rows[was!.at] ?? rows[was!.at - 1])
   }, [done])
   const questions = useQuestions(
     row?.question && {
@@ -61,13 +62,20 @@ export function InboxBar({
     }
   )
   // Out of the way of someone writing in the Doc.
-  if (!row || (typing && !open)) return null
+  const away = !row || (typing && !open)
+  const here = useIsFocused()
+  useFoot(here && !away && c.card)
+  if (away) return null
   const choices = questions?.question.choices
   const only =
     questions?.set.questions.length === 1 && choices?.length === 1
       ? choices[0]
       : undefined
   const next = rows[at + 1] ?? rows[at - 1]
+  const choose = () => {
+    const text = questions!.text.trim()
+    questions!.answer({ choice: 0, ...(text ? { text } : {}) })
+  }
   return (
     <>
       <View
@@ -82,9 +90,7 @@ export function InboxBar({
         onResponderGrant={() => show(true)}
         style={{
           paddingHorizontal: 16,
-          // Down to the edge of the phone.
-          marginBottom: -bottom,
-          paddingBottom: bottom + 12,
+          paddingBottom: 12,
           borderTopWidth: StyleSheet.hairlineWidth,
           borderColor: c.line,
           borderTopLeftRadius: radius.card,
@@ -122,11 +128,7 @@ export function InboxBar({
             </Text>
           </Pressable>
           {only ? (
-            <Action
-              primary
-              label={only.label}
-              onPress={() => questions!.answer({ choice: 0 })}
-            />
+            <Action primary label={only.label} onPress={choose} />
           ) : (
             <Action
               primary

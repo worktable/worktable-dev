@@ -86,6 +86,10 @@ export default function InboxBar({ id, path }: { id: string; path: string }) {
       ? choices[0]
       : undefined
   const next = items[at + 1] ?? items[at - 1]
+  const choose = () => {
+    const text = questions!.text.trim()
+    questions!.answer({ choice: 0, ...(text ? { text } : {}) })
+  }
   const answer = (
     <ItemPlace value={{ over: path }}>
       <ItemDetail key={detailKey(item)} item={item} onUndone={() => go(item)} />
@@ -144,9 +148,7 @@ export default function InboxBar({ id, path }: { id: string; path: string }) {
         {(narrow || !open) && (
           <Button
             className="h-11"
-            onClick={() =>
-              only ? questions!.answer({ choice: 0 }) : setOpen(true)
-            }
+            onClick={() => (only ? choose() : setOpen(true))}
           >
             {only ? only.label : itemVerb({ kind: item.kind, question: set })}
           </Button>

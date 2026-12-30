@@ -28,12 +28,15 @@ import { isPhoto, layout as s, radius, useColors } from "./ui"
 export function QuestionFiles({
   question,
   path,
+  asked,
   follow,
   compact = false,
 }: {
   question: ThreadQuestion
   /** The thread it was sent in. */
   path: string
+  /** The message that asks. */
+  asked: string
   follow: (path: string, title?: string) => void
   compact?: boolean
 }) {
@@ -44,7 +47,7 @@ export function QuestionFiles({
     (file) => ({
       key: file.href,
       name: file.name,
-      route: routeOf(file, path),
+      route: routeOf(file, path, asked),
       size: file.file?.size,
       sent: !!file.file,
     })
@@ -62,7 +65,7 @@ export function QuestionFiles({
                 question.choices?.[choiceOf(question, file) ?? -1]?.label ??
                 file.name
               }
-              path={path}
+              route={routeOf(file, path, asked)}
               across={Math.min(3, pictures.length)}
               compact={compact}
               open={() => show(file.href)}
@@ -88,11 +91,12 @@ export function QuestionFiles({
   )
 }
 
-const routeOf = (file: QuestionFile, path: string) =>
+// A file in a Space can change, so each question reads it as it is then.
+const routeOf = (file: QuestionFile, path: string, asked: string) =>
   file.file
     ? `${path}/files/${file.file.id}`
     : file.space
-      ? `${spaceAt(file.space)}/documents/file?path=${encodeURIComponent(file.path)}`
+      ? `${spaceAt(file.space)}/documents/file?path=${encodeURIComponent(file.path)}&asked=${asked}`
       : ""
 
 // A picture keeps the room it needed, so coming back to it moves nothing.
@@ -102,25 +106,26 @@ const shapes = new Map<string, number>()
 function Shown({
   file,
   name,
-  path,
+  route,
   across,
   compact,
   open,
 }: {
   file: QuestionFile
   name: string
-  path: string
+  route: string
   /** How many share its row. Three at most, so the choices stay in sight. */
   across: number
   compact: boolean
   open: () => void
 }) {
   const c = useColors()
-  const route = routeOf(file, path)
-  const copy = useCopy(route, file.name, true)
+  // A large one waits for a tap, as it does in a message.
+  const size = file.file?.size ?? 0
+  const copy = useCopy(route, file.name, size <= light)
   const [shape, setShape] = useState(shapes.get(route) ?? 1.4)
   const [broken, setBroken] = useState(false)
-  const failed = copy.isError || broken
+  const failed = copy.isError || broken || (size > light && !copy.data)
   const alone = across === 1
   return (
     <View
@@ -140,7 +145,7 @@ function Shown({
         })}
       >
         {failed ? (
-          <FileChip name={file.name} />
+          <FileChip name={file.name} size={size} />
         ) : (
           <Image
             source={{ uri: copy.data }}

@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { ChevronRight, ExternalLink, FileText } from "lucide-react"
-import { lazy, Suspense, useContext, useEffect, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
 import {
   filePolicy,
   questionFiles,
@@ -9,6 +9,7 @@ import {
 import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
 import { ItemPlace } from "@/components/inbox/item-place"
+import { justHeld } from "@/lib/held-send"
 import { noteHint } from "@/lib/question-words"
 import type { Questions } from "@/lib/questions"
 
@@ -41,8 +42,13 @@ export function QuestionCard({
   const { over } = useContext(ItemPlace)
   const choices = question.choices ?? []
   const [chosen, setChosen] = useState<number>()
+  const card = useRef<HTMLDivElement>(null)
+  const chosenAt = useRef(0)
   const choose = (choice: number) => {
-    if (chosen !== undefined || !choices[choice]) return
+    // The second press of a double click isn't for the next question.
+    if (!choices[choice] || justHeld() || Date.now() - chosenAt.current < 400)
+      return
+    chosenAt.current = Date.now()
     setChosen(choice)
     setTimeout(() => {
       setChosen(undefined)
@@ -64,7 +70,9 @@ export function QuestionCard({
         event.altKey ||
         !/^[1-4]$/.test(event.key) ||
         at?.closest("input, textarea, select, [contenteditable=true]") ||
-        document.querySelector("[role=dialog], [role=menu]")
+        [...document.querySelectorAll("[role=dialog], [role=menu]")].some(
+          (open) => !open.contains(card.current)
+        )
       )
         return
       choose(Number(event.key) - 1)
@@ -77,7 +85,7 @@ export function QuestionCard({
   // A review that only asks for a look has one thing to press.
   const only = choices.length === 1 ? choices[0]! : undefined
   return (
-    <div className="flex flex-1 flex-col">
+    <div ref={card} className="flex flex-1 flex-col">
       {set.questions.length > 1 && (
         <div
           className={cn(

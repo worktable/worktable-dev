@@ -1,7 +1,10 @@
-import { useMemo } from "react"
+import { useMemo, useRef } from "react"
 import { Text, View } from "react-native"
 import { useQueryClient } from "@tanstack/react-query"
-import type { VisitorCommentsResponse } from "../../../packages/types/src/sharing"
+import {
+  VISITOR_COMMENT_MAX_LENGTH,
+  type VisitorCommentsResponse,
+} from "../../../packages/types/src/sharing"
 import { LEVELS } from "../../web/src/lib/access-levels"
 import { request, RequestError } from "./device"
 import { useDraft } from "./drafts"
@@ -244,10 +247,21 @@ export function VisitorComments({
         .reverse(),
     [data, item.linkId, closed]
   )
-  const comment = waiting[0]
+  // The last one is still drawn on its way out.
+  const drawn = useRef(waiting[0])
+  if (waiting[0]) drawn.current = waiting[0]
+  const comment = drawn.current
   const { draft, store } = useDraft("visitor/" + (comment?.id ?? row.id))
-  if (isError && !data) return <Failure retry={() => void refetch()} />
-  if (!comment) return <Busy round />
+  if (!comment)
+    return (
+      <ItemFrame row={row} visit={visit}>
+        {isError && !data ? (
+          <Failure retry={() => void refetch()} />
+        ) : (
+          <Busy round />
+        )}
+      </ItemFrame>
+    )
   const name = comment.visitorName ?? "Visitor"
   const write = (text: string) => {
     store.change({ text })
@@ -279,6 +293,7 @@ export function VisitorComments({
             )
           }}
           placeholder={"Reply to " + name}
+          maxLength={VISITOR_COMMENT_MAX_LENGTH}
         />
       }
     >

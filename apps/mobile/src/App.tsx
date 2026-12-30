@@ -455,7 +455,12 @@ function Phone() {
               ...(route.params.job && { animation: "none" }),
             })}
           />
-          <Stack.Screen name="Item" component={ItemScreen} />
+          <Stack.Screen
+            name="Item"
+            component={ItemScreen}
+            // A swipe goes to the one before. Going back starts at the edge.
+            options={{ fullScreenGestureEnabled: false }}
+          />
           <Stack.Screen name="Notes" component={NotesScreen} />
           <Stack.Screen name="Activity" component={Activity} />
           <Stack.Screen name="Space" component={Space} />

@@ -6,7 +6,7 @@ import type {
   ShareTarget,
   UpdateShareLinkInput,
 } from "@worktable/types"
-import { fetchJSON } from "./http.ts"
+import { fetchJSON, lastingBody } from "./http.ts"
 
 // ── Links (v2): several per document ───────────────────────────
 
@@ -39,7 +39,7 @@ export function updateShareLink(
 ): Promise<{ link: ShareLink }> {
   return fetchJSON<{ link: ShareLink }>(
     `/api/shares/links/${encodeURIComponent(id)}`,
-    { method: "PATCH", body: JSON.stringify(change) }
+    { method: "PATCH", ...lastingBody(change) }
   )
 }
 

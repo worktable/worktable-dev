@@ -6,7 +6,7 @@ import Check from "lucide-react-native/icons/check"
 import type { ThreadMessage } from "../../../packages/types/src/threads"
 import { answerPlaceholder, noteHint } from "../../web/src/lib/question-words"
 import { request, RequestError } from "./device"
-import { holdSend } from "./held"
+import { holdSend, justAnswered } from "./held"
 import { Asks, ItemFrame, ItemPlace } from "./ItemFrame"
 import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
@@ -42,7 +42,7 @@ import {
 import { SkillJob } from "./SkillJob"
 import { Busy, Failure } from "./states"
 import { Swipe } from "./Swipe"
-import { Action, Empty, layout as s, Top, useColors } from "./ui"
+import { Action, Empty, layout as s, sheetGone, Top, useColors } from "./ui"
 
 export type ItemNav = Pick<Nav, "push" | "popTo" | "getState" | "isFocused">
 
@@ -147,31 +147,33 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
         back={() => navigation.goBack()}
       />
       {row ? (
-        <Swipe
-          at={row.id}
-          {...beside(row.id)}
-          go={show}
-          // A finger in a field moves its cursor.
-          locked={typing}
-          page={(id) => {
-            const row = drawn.current.get(id)
-            return row ? (
-              <Page
-                // The next question in a thread opens fresh.
-                key={row.messageId || row.id}
-                row={row}
-                {...beside(id)}
-                several={rows.length > 1}
-                show={show}
-                navigation={navigation}
-                writing={(on) => {
-                  if (on) writing.current.add(id)
-                  else writing.current.delete(id)
-                }}
-              />
-            ) : null
-          }}
-        />
+        <View style={s.fill} onStartShouldSetResponderCapture={justAnswered}>
+          <Swipe
+            at={row.id}
+            {...beside(row.id)}
+            go={show}
+            // A finger in a field moves its cursor.
+            locked={typing}
+            page={(id) => {
+              const row = drawn.current.get(id)
+              return row ? (
+                <Page
+                  // The next question in a thread opens fresh.
+                  key={row.messageId || row.id}
+                  row={row}
+                  {...beside(id)}
+                  several={rows.length > 1}
+                  show={show}
+                  navigation={navigation}
+                  writing={(on) => {
+                    if (on) writing.current.add(id)
+                    else writing.current.delete(id)
+                  }}
+                />
+              ) : null
+            }}
+          />
+        </View>
       ) : pending.data ? (
         <Empty icon={Check} title="You’re all caught up" />
       ) : pending.isError ? (
@@ -412,7 +414,7 @@ function Asked({
                 change={(text) => store.change({ text })}
                 send={() => {
                   close()
-                  sendReply()
+                  void sheetGone().then(sendReply)
                 }}
                 placeholder={"Reply to " + row.who}
               />

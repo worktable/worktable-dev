@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react"
 import { Animated, Platform, useWindowDimensions, View } from "react-native"
+import { Covered, useCovers } from "./covered"
 import { layout } from "./layout"
 import { ease, useStill } from "./motion"
 
@@ -71,6 +72,7 @@ export function Swipe({
 }) {
   const width = useWindowDimensions().width + gap
   const still = useStill()
+  const covers = useCovers()
   // Where the row is, in places: 1.5 is halfway to the one after the first.
   const [x] = useState(() => new Animated.Value(0))
   // Those beside it are made once this one has settled.
@@ -149,6 +151,7 @@ export function Swipe({
       const along = Math.abs(nativeEvent.pageY - finger.current.y)
       return (
         !locked &&
+        !covers.current &&
         !elsewhere &&
         nativeEvent.touches.length < 2 &&
         across > slop &&
@@ -231,7 +234,7 @@ export function Swipe({
               ],
             }}
           >
-            {page(key)}
+            <Covered value={covers}>{page(key)}</Covered>
           </Animated.View>
         ))}
     </View>

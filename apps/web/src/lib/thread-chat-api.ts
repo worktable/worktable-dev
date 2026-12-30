@@ -1,5 +1,5 @@
 import type { ThreadLocation } from "@worktable/types"
-import { fetchJSON } from "./http"
+import { fetchJSON, lastingBody } from "./http"
 import { threadBase } from "./threads-api"
 
 // Calls only the chat look of an open thread makes (preview). They live
@@ -15,7 +15,7 @@ export function settleFailedThreadAsk(
 ): Promise<{ ok: true }> {
   return fetchJSON(
     `${threadBase(location)}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/${action}`,
-    { method: "POST", body: JSON.stringify({ identityId }) }
+    { method: "POST", ...lastingBody({ identityId }) }
   )
 }
 

@@ -23,6 +23,7 @@ import { ItemPlace } from "@/components/inbox/item-place"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { detailKey, useInboxHistory, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
+import { justHeld } from "@/lib/held-send"
 import { useCarryItem } from "@/lib/inbox-carry"
 import { itemWords, skillChanges } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
@@ -156,7 +157,12 @@ export function InboxPage() {
       </aside>
       <section
         aria-label="Open item"
-        onClickCapture={carry}
+        onClickCapture={(event) => {
+          if (justHeld()) {
+            event.preventDefault()
+            event.stopPropagation()
+          } else carry(event)
+        }}
         className={cn(
           "min-h-0 min-w-0 flex-1 flex-col md:flex",
           detail ? "flex" : "hidden"

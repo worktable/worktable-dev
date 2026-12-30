@@ -125,6 +125,8 @@ export function useSwipe({
     handlers: {
       onPointerDown: (event: PointerEvent<HTMLElement>) => {
         if (event.pointerType === "mouse") return
+        // React also tells of touches in a dialog that was opened from here.
+        if (!event.currentTarget.contains(event.target as Node)) return
         if (!event.isPrimary) {
           // A second finger zooms.
           const way = touch.current?.way

@@ -41,18 +41,20 @@ export function SkillJob({
   onUndone: () => void
 }) {
   const queryClient = useQueryClient()
-  const changes = skillChanges(item)
+  // What joins while this is open waits its turn: nobody has read it here.
+  const all = skillChanges(item)
+  const [opened] = useState(() => new Set(all.map(skillChangeKey)))
+  const read = all.filter((change) => opened.has(skillChangeKey(change)))
+  const changes = read.length > 0 ? read : all
+  const job = { ...item, changes }
   const only = changes.length === 1 ? changes[0]! : undefined
   const [, redraw] = useState(0)
   const tick = (change: PendingSkillChange, on: boolean) => {
-    const key = skillChangeKey(change)
-    if (on) unticked.delete(key)
-    else unticked.add(key)
+    if (on) unticked.delete(change.entryId)
+    else unticked.add(change.entryId)
     redraw((count) => count + 1)
   }
-  const approved = changes.filter(
-    (change) => !unticked.has(skillChangeKey(change))
-  )
+  const approved = changes.filter(({ entryId }) => !unticked.has(entryId))
   const discarded = changes.filter((change) => !approved.includes(change))
   const texts = useQuery({
     queryKey: [
@@ -100,8 +102,8 @@ export function SkillJob({
       },
     })
   }
-  const { title } = itemWords(item, (actor) => actor.name ?? "")
-  const tally = skillTally(item)
+  const { title } = itemWords(job, (actor) => actor.name ?? "")
+  const tally = skillTally(job)
   const shared = sharedReason(changes)
   const details = (change: PendingSkillChange) => (
     <Details

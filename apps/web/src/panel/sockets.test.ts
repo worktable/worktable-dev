@@ -18,6 +18,7 @@ const saved: string[] = []
 const ahead: string[] = []
 const known = new Set<string>()
 let typing = Promise.resolve()
+let typed = 0
 let wake: (() => void) | undefined
 let seq = 0
 
@@ -33,6 +34,7 @@ async function call(name: string, args: Args) {
     return { meta: part ? { accepted: true } : page("now") }
   }
   if (name === "worktable_panel_type") {
+    typed++
     asked()
     await typing
     if (known.size === 0) return { meta: { accepted: false } }
@@ -121,28 +123,25 @@ it("asks the person once for all they typed, and keeps it when they decline", as
   answer.reject(new Error("Declined by the user."))
   await declined
   expect(saved).toEqual([])
-  // Leaving the page asks again. Declined, the text still waits for Save.
-  const left = state("waiting")
+  // Leaving the page asks again. Declined, the text outlives the connection.
   const closed = new Promise((resolve) => (socket.onclose = resolve))
   socket.close()
-  await left
-  expect(saved).toEqual([])
+  await closed
+  expect({ saved, state: typingState() }).toEqual({ saved: [], state: "waiting" })
 
   answer = Promise.withResolvers<void>()
   typing = answer.promise
-  let calls = 0
-  asked = () => calls++
+  typed = 0
   const done = saveTyping()
   answer.resolve()
   expect(await done).toBe(true)
-  expect({ calls, state: typingState() }).toEqual({ calls: 1, state: "none" })
-  await closed
+  expect({ typed, state: typingState() }).toEqual({ typed: 1, state: "none" })
   const read = new Y.Doc()
   for (const frame of saved.splice(0)) {
-    const typed = Uint8Array.from(frame, (c) => c.charCodeAt(0))
-    if (typed[0] !== 0) continue
-    const size = typed.subarray(2).findIndex((byte) => byte < 0x80) + 1
-    Y.applyUpdate(read, typed.subarray(2 + size))
+    const sent = Uint8Array.from(frame, (c) => c.charCodeAt(0))
+    if (sent[0] !== 0) continue
+    const size = sent.subarray(2).findIndex((byte) => byte < 0x80) + 1
+    Y.applyUpdate(read, sent.subarray(2 + size))
   }
   expect(read.getText("t").toString() === `One two${pasted}`).toBe(true)
 }, 10_000)

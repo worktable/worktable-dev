@@ -73,12 +73,19 @@ let certain = false
 const watchers = new Set<() => void>()
 const changed = () => watchers.forEach((watcher) => watcher())
 
+/**
+ * Typing whose page is gone before it was saved: declined, or the connection
+ * was. Only the panel has it, until a Save sends it over a new connection.
+ */
+const left = new Map<string, Uint8Array[]>()
+
 /** Whether typing waits for the person to save it, or is being saved. */
 export function typingState(): "none" | "waiting" | "saving" {
-  if (!asks) return "none"
-  const typed = [...sockets.values()].filter((socket) => socket.typed)
-  if (typed.length === 0) return "none"
-  return typed.some((socket) => socket.sending) ? "saving" : "waiting"
+  const typed = asks
+    ? [...sockets.values()].filter((socket) => socket.typed)
+    : []
+  if (typed.some((socket) => socket.sending)) return "saving"
+  return typed.length + left.size > 0 ? "waiting" : "none"
 }
 
 export function watchTyping(watcher: () => void): () => void {
@@ -88,9 +95,17 @@ export function watchTyping(watcher: () => void): () => void {
 
 /** Saves it, and answers whether all of it was. */
 export async function saveTyping(): Promise<boolean> {
-  const typed = [...sockets.values()].filter((socket) => socket.typed)
-  await Promise.all(typed.map((socket) => socket.save()))
-  return typed.every((socket) => !socket.typed)
+  const typed = [...sockets.values()].filter(
+    (socket) => socket.typed && socket.readyState !== 0
+  )
+  const again = [...left].map(([url, frames]) => {
+    left.delete(url)
+    const socket = new PanelSocket(new URL(url), frames)
+    return new Promise((resolve) => (socket.onclose = resolve))
+  })
+  changed()
+  await Promise.all([...typed.map((socket) => socket.save()), ...again])
+  return left.size === 0 && typed.every((socket) => !socket.typed)
 }
 
 const pauseFor = (ms: number) =>
@@ -301,9 +316,17 @@ class PanelSocket extends EventTarget {
   #pause: ReturnType<typeof setTimeout> | undefined
   /** Whether the person's own typing is among what hasn't been sent. */
   typed = false
+  /** Its page is gone, so what isn't saved is the panel's to keep. */
+  #leaving = false
 
-  constructor(url: URL) {
+  /** With frames, only to send what a page left behind. */
+  constructor(url: URL, frames: Uint8Array[] = []) {
     super()
+    if (frames.length > 0) {
+      this.#frames = frames
+      this.typed = this.#leaving = true
+      this.onopen = () => this.close()
+    }
     this.url = url.href
     sockets.set(this.#id, this)
     opening.push({ socket: this.#id, address: url.pathname + url.search })
@@ -332,6 +355,7 @@ class PanelSocket extends EventTarget {
     this.readyState = 3
     clearTimeout(this.#pause)
     sockets.delete(this.#id)
+    this.#leaveBehind()
     changed()
     if (code !== 1000) this.#emit(new Event("error"))
     this.#emit(new CloseEvent("close", { code, reason, wasClean: code === 1000 }))
@@ -357,10 +381,18 @@ class PanelSocket extends EventTarget {
     changed()
   }
 
+  /** Once it is closed, and no call is on its way that may still save it. */
+  #leaveBehind(): void {
+    if (this.readyState !== 3 || this.#sending) return
+    if (!this.#leaving || !this.typed) return
+    left.set(this.url, [...(left.get(this.url) ?? []), ...this.#frames])
+    this.typed = false
+  }
+
   /** Not where the app is sure to ask: that waits for the person's Save. */
   #saveAtPause(): void {
     clearTimeout(this.#pause)
-    if (!this.typed || (asks && certain)) return
+    if (!this.typed || this.readyState !== 1 || (asks && certain)) return
     this.#pause = setTimeout(
       () => void this.save(),
       asks ? LONG_PAUSE_MS : FIRST_PAUSE_MS
@@ -388,7 +420,7 @@ class PanelSocket extends EventTarget {
   }
 
   get sending(): boolean {
-    return this.#sending !== null
+    return this.#sending !== null || this.readyState === 0
   }
 
   /** Sends what was typed so far; what is typed meanwhile, as `asks` says. */
@@ -407,7 +439,7 @@ class PanelSocket extends EventTarget {
         ...this.#frames,
       ]
     let left = this.#frames.length
-    let kept = false
+    let unsent = false
     // Also while it closes: leaving a page mustn't lose its last words.
     while (this.#frames.length > 0 && this.readyState !== 3) {
       if (asks !== false && left <= 0) break
@@ -417,20 +449,18 @@ class PanelSocket extends EventTarget {
         (frames) => sendTyping({ session, socket: this.#id, frames }),
         () => (asks ? "kept" : "lost")
       )
-      if (sent === "lost") {
-        this.#lose()
-        break
-      }
-      if (sent === "kept") {
-        kept = true
+      if (sent !== "sent") {
+        unsent = true
         this.#frames.unshift(...frames)
+        if (sent === "lost") this.#lose()
         break
       }
     }
     // Here, not after: a frame written meanwhile starts a new round.
     this.#sending = null
     this.typed =
-      (kept && this.typed) || this.#frames.some(([kind]) => kind === INTENT)
+      (unsent && this.typed) || this.#frames.some(([kind]) => kind === INTENT)
+    this.#leaveBehind()
     this.#saveAtPause()
     changed()
   }
@@ -454,17 +484,7 @@ class PanelSocket extends EventTarget {
   /** The same, asking the person if it has to. */
   async #last(): Promise<void> {
     await this.sent()
-    // Hidden, the page itself stays and sends it when it is back.
-    if (!this.typed || document.visibilityState === "hidden") return
-    await this.save()
-    // Declined, it has no page any more: Save stays in the header for it.
-    while (this.typed && this.readyState !== 3)
-      await new Promise<void>((resolve) => {
-        const stop = watchTyping(() => {
-          stop()
-          resolve()
-        })
-      })
+    if (this.typed && this.#leaving) await this.save()
   }
 
   close(code = 1000, reason = ""): void {
@@ -472,6 +492,8 @@ class PanelSocket extends EventTarget {
     // The browser reports a close after the call that asked for it, and what
     // was typed before it still goes out.
     this.readyState = 2
+    // Hidden, the page itself stays and sends it when it is back.
+    this.#leaving ||= document.visibilityState !== "hidden"
     void this.#last().then(() => {
       if (!sockets.has(this.#id)) return
       const unopened = opening.findIndex(({ socket }) => socket === this.#id)

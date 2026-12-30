@@ -159,6 +159,7 @@ function drawing(
       alt: svgPictureAlt(source),
       width: picture.width,
       height: picture.height,
+      "data-viewable": true,
     })
   )
 }

@@ -51,7 +51,7 @@ const THEME_STYLE = {
   dark: `<style>${rules("dark")}</style>`,
 }
 const FIXED_COLOR =
-  /(?:fill|stroke|stop-color|color|background)\s*[=:]\s*["']?\s*(?!none\b|transparent\b|inherit\b|currentColor\b|var\(|url\()[#a-z]/i
+  /(?:fill|stroke|stop-color|color|background)\s*[=:]\s*(?:["']\s*)?(?!none\b|transparent\b|inherit\b|currentColor\b|var\(|url\()[#a-z]/i
 
 // HTML's names that agents reach for and XML doesn't have.
 const ENTITIES: Record<string, string> = {
@@ -85,6 +85,37 @@ const decoded = (value: string) =>
     .replace(/&amp;/g, "&")
 
 /**
+ * Whether every tag in the drawing closes, in order, with its attributes
+ * quoted and named once. A browser shows a broken image for one that doesn't.
+ */
+function isWhole(body: string): boolean {
+  const open = ["svg"]
+  let whole = true
+  // A comment that never ends takes the rest with it, so nothing closes.
+  const rest = body.replace(
+    /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/g,
+    (
+      _,
+      closing?: string,
+      name?: string,
+      attributes?: string,
+      empty?: string
+    ) => {
+      whole &&= open.length > 0
+      if (!name) return ""
+      if (closing) whole &&= open.pop() === name
+      else if (!empty) open.push(name)
+      const names = attributes!
+        .replace(/"[^"]*"|'[^']*'/g, " ")
+        .match(/[\w:.-]+/g)
+      whole &&= new Set(names).size === (names?.length ?? 0)
+      return ""
+    }
+  )
+  return whole && open.length === 0 && !rest.includes("<")
+}
+
+/**
  * The picture an `svg` block draws, or null when it isn't one drawing. Name
  * the theme where it can differ from the system's.
  */
@@ -94,18 +125,24 @@ export function svgPicture(
 ): SvgPicture | null {
   if (source.length > MAX_SOURCE) return null
   const text = source
-    .replace(/^\uFEFF?\s*(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|\s)*/i, "")
+    .replace(
+      /^\uFEFF?\s*(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|\s)*/i,
+      ""
+    )
     .trim()
   const root = /^<svg\b((?:"[^"]*"|'[^']*'|[^"'>])*)>/i.exec(text)
   if (!root || !/<\/svg>$/i.test(text)) return null
 
   const attributes = new Map<string, string>()
   for (const [, name, double, single] of root[1]!.matchAll(
-    /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+    /(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
   ))
     attributes.set(name!, double ?? single ?? "")
 
-  const box = (attributes.get("viewBox") ?? "").trim().split(/[\s,]+/).map(Number)
+  const box = (attributes.get("viewBox") ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number)
   const length = (name: string) => {
     const value = attributes.get(name)?.trim() ?? ""
     return /^\d*\.?\d+(?:px)?$/.test(value) ? Number.parseFloat(value) : 0
@@ -150,6 +187,7 @@ export function svgPicture(
         return match
       return ENTITIES[entity.slice(0, -1)] ?? "&amp;" + entity
     })
+  if (!isWhole(body)) return null
   const markup = `<svg ${[...attributes]
     .map(([name, value]) => `${name}="${escaped(decoded(value))}"`)
     .join(" ")}>${THEME_STYLE[paper ? "light" : theme]}${body}`

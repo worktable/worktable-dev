@@ -97,11 +97,12 @@ function drawing(frame: HTMLElement, code: HTMLElement, editable: boolean) {
     const dark = document.documentElement.classList.contains("dark")
     const picture = svgPicture(source, dark ? "dark" : "light")
     if (!picture) return frame.removeAttribute("data-drawn")
-    if (image.getAttribute("src") === picture.src) return
-    image.alt = svgPictureAlt(source)
-    image.width = picture.width
-    image.height = picture.height
-    image.src = picture.src
+    if (image.getAttribute("src") !== picture.src) {
+      image.alt = svgPictureAlt(source)
+      image.width = picture.width
+      image.height = picture.height
+      image.src = picture.src
+    } else if (image.complete && image.naturalWidth === 0) return
     frame.dataset.drawn = ""
   }
   image.addEventListener("error", () => frame.removeAttribute("data-drawn"))

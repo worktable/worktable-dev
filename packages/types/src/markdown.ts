@@ -6,7 +6,10 @@ export function isSvgLanguage(language: unknown): boolean {
 /** The words in a piece of SVG, without its markup. */
 export function svgPictureWords(source: string): string {
   return source
-    .replace(/<style\b[\s\S]*?<\/style>|<!--[\s\S]*?-->|<[^>]*(?:>|$)/gi, " ")
+    .replace(
+      /<style\b[\s\S]*?(?:<\/style>|$)|<!--[\s\S]*?(?:-->|$)|<[^>]*(?:>|$)/gi,
+      " "
+    )
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -18,9 +21,10 @@ export function svgPictureWords(source: string): string {
 
 /** What an SVG shows, in words, from its own title or label. */
 export function svgPictureAlt(source: string): string {
+  const root = /<svg\b[^>]*/i.exec(source)?.[0] ?? ""
   const title = svgPictureWords(
-    /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(source)?.[1] ??
-      /<svg\b[^>]*?\baria-label\s*=\s*"([^"]*)"/i.exec(source)?.[1] ??
+    /<title\b[^>]*>?([\s\S]*?)(?:<\/title>|$)/i.exec(source)?.[1] ??
+      /\baria-label\s*=\s*"([^"]*)"/i.exec(root)?.[1] ??
       ""
   )
   return title.slice(0, 200) || "Picture"

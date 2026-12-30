@@ -2881,6 +2881,11 @@ export async function claimNextDelivery(
         // None of the turn is left: look for the agent's next message.
         if (!current.length) continue
       }
+      const lead = current.find((item) => item.ask) ?? current[0]!
+      const message = lead.message
+      // The message the claim named may just have left the turn: from here
+      // the lease is held, and given back, by one that is still in it.
+      const holding = { ...claim, messageId: message.id }
       // The thread as this claim read it is what the turn shows: a message
       // written after this read is checked against later, whatever its time.
       if (options.turns)
@@ -2889,8 +2894,6 @@ export async function claimNextDelivery(
           claim.leaseId,
           thread.messages.at(-1)?.sequence ?? 0
         )
-      const lead = current.find((item) => item.ask) ?? current[0]!
-      const message = lead.message
       const author = thread.members.find(
         (candidate) => candidate.id === message.authorMemberId
       )
@@ -2919,8 +2922,8 @@ export async function claimNextDelivery(
         // rather than deliver it without its facts, and let this claim fail
         // so the agent comes back for it.
         await failThreadDelivery({
-          messageId: claim.messageId,
-          leaseId: claim.leaseId,
+          messageId: holding.messageId,
+          leaseId: holding.leaseId,
           participantId: participant.id,
           retryable: true,
           spendAttempt: false,
@@ -2930,10 +2933,10 @@ export async function claimNextDelivery(
         throw error
       }
       if (signal?.aborted) {
-        await handBackAbandoned(claim, participant.id)
+        await handBackAbandoned(holding, participant.id)
         return null
       }
-      const { turnId, messages: _members, ...handed } = claim
+      const { turnId, messages: _members, ...handed } = holding
       void _members
       // What its turn hands the agent, it reads: its place moves to the
       // newest message of the thread it returns (preview).
@@ -2945,9 +2948,8 @@ export async function claimNextDelivery(
           Math.max(message.sequence, thread.messages.at(-1)?.sequence ?? 0)
         )
       return {
-        ...handed,
         // A runtime reports against the lead; the lease is the turn's.
-        messageId: message.id,
+        ...handed,
         thread: thread.messages.some((m) => m.guestDelivery)
           ? { ...thread, messages: thread.messages.map((m) => guestMessageForReader(m, true)) }
           : thread,

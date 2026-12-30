@@ -988,8 +988,12 @@ function riding(record: DeliveryRecord): boolean {
   return record.context === true && record.rides === true
 }
 
-/** Why a guest's message waits: the agent's connector can't tell it apart. */
-const GUEST_MESSAGES_UNSUPPORTED = "GUEST_MESSAGES_UNSUPPORTED"
+/**
+ * Why a guest's message waits: the agent's connector can't tell it apart.
+ * An earlier version marked the whole turn, with GUEST_MESSAGES_UNSUPPORTED:
+ * those are offered again, and only the guest's are marked here.
+ */
+const GUEST_MESSAGE_WAITS = "GUEST_MESSAGE_WAITS"
 
 /**
  * A guest's message this agent's connector was offered and can't take. It
@@ -1000,7 +1004,7 @@ function awaitsConnector(
   options: { guestMessages?: boolean }
 ): boolean {
   return (
-    !options.guestMessages && record.error?.code === GUEST_MESSAGES_UNSUPPORTED
+    !options.guestMessages && record.error?.code === GUEST_MESSAGE_WAITS
   )
 }
 
@@ -3077,7 +3081,7 @@ export async function releaseFromTurn(input: {
     )
     if (!released.length) return
     for (const record of released) {
-      if (record.context) {
+      if (record.context && !input.awaitConnector) {
         letGo(record, now)
         continue
       }
@@ -3087,7 +3091,7 @@ export async function releaseFromTurn(input: {
       record.nextAttemptAt = undefined
       record.error = input.awaitConnector
         ? {
-            code: GUEST_MESSAGES_UNSUPPORTED,
+            code: GUEST_MESSAGE_WAITS,
             message: "Update this agent’s connector to receive guest messages.",
             retryable: true,
           }

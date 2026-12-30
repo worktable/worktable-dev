@@ -3,7 +3,7 @@ import { gatewayAgentKey } from "./cloud-routed.ts";
 import { teamsEnabled } from "./team-database.ts";
 import { cloudTeamMemberForSubject } from "./team-cloud.ts";
 import { hostedOAuthPrincipalId, installForAudience, installResourceUrl } from "@worktable/hosted-contract";
-import { clientIdForSignInPrincipal, signInAgentName } from "@worktable/types";
+import { CLOUD_SIGN_IN_SCOPES, clientIdForSignInPrincipal, signInAgentName } from "@worktable/types";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose"
 import {
   authorizationServerMetadataCandidates,
@@ -102,19 +102,8 @@ function claimedInstall(raw: string, audience: string): string | null {
  * the FLEET performs, not something an MCP client should reach through a user's
  * token. The mint gate is already closed independently (requireMintAuth), and
  * omitting `tokens:manage` closes it a second way.
- *
- * Wildcards, so a new content tool is covered without a fleet-wide re-issue.
  */
-export const AS_BEARER_SCOPES = [
-  "documents:*",
-  "docs:*",
-  "widgets:*",
-  "records:*",
-  "annotations:*",
-  "threads:*",
-  "search:read",
-  "workspace:export",
-]
+export const AS_BEARER_SCOPES = [...CLOUD_SIGN_IN_SCOPES]
 
 // Three dot-separated base64url segments. wt_ tokens can never match.
 const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/

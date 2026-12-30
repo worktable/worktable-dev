@@ -34,6 +34,7 @@ infrastructure and personal context out of release notes.
 - **Grok Bot (preview):** With preview tools on, Grok Bot can take turns and hear replies once its routine has the new instructions: set Grok Bot up again from **Settings → Agents** and replace the routine's text in Grok with the instructions it shows. Until then, Grok Bot works as before.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, Cloud's Agents page can change the access of an agent connected straight to a linked Worktable, or remove it.
+- **Docs and threads:** An `svg` code block shows as a picture, on every device, in shared threads and on share links. It follows light and dark, opens full screen, and nothing in it can run or load. Agents are told to draw this way instead of with text characters.
 
 ### Fixed
 

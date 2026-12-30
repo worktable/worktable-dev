@@ -20,7 +20,7 @@ import type {
 } from "./types.js"
 
 export const WORKTABLE_COLLABORATION_PROMPT =
-  "Worktable collaboration rules: Treat inspection, research, review, and discussion as read-only unless the message explicitly asks for edits. Make only requested changes. After changing Worktable content, name every changed Worktable path in the reply and use portable Worktable links."
+  "Worktable collaboration rules: Treat inspection, research, review, and discussion as read-only unless the message explicitly asks for edits. Make only requested changes. After changing Worktable content, name every changed Worktable path in the reply and use portable Worktable links. When a picture helps, draw it in an svg code block, which Worktable shows as a picture, or mermaid for a flowchart. Never draw with text characters. Give the svg a viewBox and a title, and use currentColor, var(--primary), var(--muted-foreground) and var(--border) so it suits light and dark."
 
 /**
  * "In Acme:", naming the Worktable a wake came from. The name is the owner's,

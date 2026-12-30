@@ -1,3 +1,39 @@
+/** A code block in this language is drawn, not shown as code. */
+export function isSvgLanguage(language: unknown): boolean {
+  return typeof language === "string" && /^svg$/i.test(language.trim())
+}
+
+/** The words in a piece of SVG, without its markup. */
+export function svgPictureWords(source: string): string {
+  return source
+    .replace(
+      /<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)/g,
+      (_, words: string) => words.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    )
+    .replace(
+      /<style\b[\s\S]*?(?:<\/style>|$)|<!--[\s\S]*?(?:-->|$)|<[^>]*(?:>|$)/gi,
+      " "
+    )
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+/** What an SVG shows, in words, from its own title or label. */
+export function svgPictureAlt(source: string): string {
+  const root = /<svg\b[^>]*/i.exec(source)?.[0] ?? ""
+  const title = svgPictureWords(
+    /<title\b[^>]*>?([\s\S]*?)(?:<\/title>|$)/i.exec(source)?.[1] ??
+      /\baria-label\s*=\s*("[^"]*"|'[^']*')/i.exec(root)?.[1]!.slice(1, -1) ??
+      ""
+  )
+  return title.slice(0, 200) || "Picture"
+}
+
 /**
  * Convert Markdown source to readable plain text for indexing and compact UI
  * excerpts. The function intentionally preserves content while removing the
@@ -5,6 +41,11 @@
  */
 export function markdownPlainText(markdown: string): string {
   return markdown
+    // A drawing reads as what it shows. Its source may be cut short.
+    .replace(
+      /^[ \t>]*(```+|~~~+)[ \t]*svg(?:[ \t].*)?\r?\n([\s\S]*?)(?:^[ \t>]*\1.*$|$(?![\s\S]))/gim,
+      (_, _fence, source) => svgPictureAlt(source)
+    )
     // Codes such as `&#62;` are themselves inside code, and back at the end.
     .replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) =>
       code.replaceAll("&#", "&\0#")

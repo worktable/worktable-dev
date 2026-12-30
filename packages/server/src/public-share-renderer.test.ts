@@ -32,6 +32,30 @@ describe("public Doc projection", () => {
     )
   })
 
+  it("draws svg blocks as images only, repairing what agents get wrong", async () => {
+    const html = await renderPublicDocProjection(
+      [
+        '```svg\n<svg viewBox="0 0 640 360" onload="alert(1)"><title>Wall</title><script>alert(1)</script><text>Hooks & tools &rarr; shelf</text></svg>\n```',
+        '```svg\n<svg viewBox="0 0 10 10"><rect></svg>\n```',
+      ].join("\n\n"),
+      "markdown"
+    )
+    const { document, DOMParser } = new JSDOM(html).window
+    expect(document.querySelector("svg, script, [onload]")).toBeNull()
+    const [image, ...others] = document.querySelectorAll("img")
+    expect(others).toEqual([])
+    expect(image!.alt).toBe("Wall")
+    const drawing = new DOMParser().parseFromString(
+      decodeURIComponent(image!.src.replace("data:image/svg+xml,", "")),
+      "image/svg+xml"
+    )
+    expect(drawing.querySelector("text")?.textContent).toBe(
+      "Hooks & tools → shelf"
+    )
+    // One that isn't whole stays readable.
+    expect(document.querySelector("pre")?.textContent).toContain("<rect>")
+  })
+
   it("preserves rich document structure while removing active and internal links", async () => {
     const html = await renderPublicDocProjection(
       [

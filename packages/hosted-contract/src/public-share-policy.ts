@@ -203,6 +203,10 @@ export const LOCAL_SVG_URL = /^url\(\s*#[A-Za-z_][\w:.-]*\s*\)$/i
 export const DATA_RASTER_IMAGE =
   /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i
 
+/** An `svg` block as a Doc's projection draws it. As an image it runs and
+ * loads nothing. */
+export const DATA_SVG_IMAGE = /^data:image\/svg\+xml,[\w.~%!*'()-]+$/
+
 type SafeHref =
   | { kind: "fragment"; href: string }
   | { kind: "external"; href: string }

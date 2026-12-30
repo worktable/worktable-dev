@@ -43,7 +43,9 @@ import { onWorkspaceChange } from "./workspace-events.ts";
 import {
   getMermaidSource,
   isCustomMermaidBlock,
+  isSvgLanguage,
   markdownPlainText,
+  svgPictureWords,
   recordTitleFieldKey,
   type DocumentFormatClaim,
   type RecordFile,
@@ -118,10 +120,14 @@ export function extractBlockNoteText(blocks: unknown[]): string {
       parts.push(getMermaidSource(b) ?? "");
     }
 
+    const svg =
+      b.type === "codeBlock" &&
+      isSvgLanguage((b.props as Record<string, unknown> | undefined)?.language);
     if (Array.isArray(b.content)) {
       for (const inline of b.content) {
         if (inline && typeof inline === "object" && typeof (inline as Record<string, unknown>).text === "string") {
-          parts.push((inline as Record<string, unknown>).text as string);
+          const text = (inline as Record<string, unknown>).text as string;
+          parts.push(svg ? svgPictureWords(text) : text);
         }
       }
     }

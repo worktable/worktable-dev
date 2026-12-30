@@ -5,7 +5,8 @@ import { JSDOM } from "jsdom"
 import { renderToStaticMarkup } from "react-dom/server"
 import { markdownDocument } from "@worktable/ui/markdown-document"
 import { codeLanguageName } from "@worktable/ui/lib/code-language"
-import { MERMAID_LANGUAGE_ALIASES } from "@worktable/types"
+import { svgPicture } from "@worktable/ui/lib/svg-picture"
+import { MERMAID_LANGUAGE_ALIASES, svgPictureAlt } from "@worktable/types"
 import { getServerEditor } from "./blocknote.ts"
 import { sanitizeBlocksForConversion } from "./markdown.ts"
 
@@ -211,6 +212,32 @@ function markMermaidDiagrams(document: Document): void {
   }
 }
 
+function wellFormed(document: Document, markup: string): boolean {
+  const parsed = new document.defaultView!.DOMParser().parseFromString(
+    markup,
+    "image/svg+xml"
+  )
+  return !parsed.querySelector("parsererror")
+}
+
+/** Draw `svg` blocks as images, where nothing in them can run. */
+function drawPictures(document: Document): void {
+  for (const code of document.querySelectorAll("pre > code")) {
+    if (!/(?:^|\s)language-svg(?:\s|$)/i.test(code.className)) continue
+    const source = code.textContent ?? ""
+    const picture = svgPicture(source)
+    // One that isn't whole would show as a broken image. It stays code.
+    if (!picture || !wellFormed(document, picture.markup)) continue
+    const image = document.createElement("img")
+    image.className = "worktable-picture"
+    image.src = picture.src
+    image.alt = svgPictureAlt(source)
+    image.width = picture.width
+    image.height = picture.height
+    code.parentElement?.replaceWith(image)
+  }
+}
+
 /** Markdown renders as the app renders it; rich text through BlockNote. */
 async function documentHtml(
   content: unknown[] | string,
@@ -344,6 +371,7 @@ export async function renderPublicDocProjection(
   })
   if (format === "markdown") limitAuthoredStyles(dom.window.document)
   markMermaidDiagrams(dom.window.document)
+  drawPictures(dom.window.document)
   shapeDocument(dom.window.document, format)
   return dom.window.document.body.innerHTML
 }

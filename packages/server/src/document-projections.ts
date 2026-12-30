@@ -1,5 +1,9 @@
 import { Parser } from "htmlparser2"
-import type { DocumentTextProjection } from "@worktable/types"
+import {
+  isSvgLanguage,
+  svgPictureWords,
+  type DocumentTextProjection,
+} from "@worktable/types"
 import type { DocumentOperationBudget } from "./document-format-registry.ts"
 import { checkRichTextBlocks } from "./rich-text-blocks.ts"
 
@@ -273,6 +277,13 @@ export async function projectRichText(input: {
         )
         .join("\n")
       text = [text, mediaText].filter(Boolean).join("\n")
+    }
+    if (
+      value["type"] === "codeBlock" &&
+      isRecord(props) &&
+      isSvgLanguage(props["language"])
+    ) {
+      text = svgPictureWords(text)
     }
     if (text) {
       paragraphs.push(text)

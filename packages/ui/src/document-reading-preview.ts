@@ -13,6 +13,8 @@ import { DocumentStatus } from "./components/document-status"
 import { codeLanguageName } from "./lib/code-language"
 import { NumberedList } from "./lib/numbered-list"
 import { COPY_ICON, WRAP_ICON } from "./lib/code-icons"
+import { isSvgLanguage, svgPictureAlt } from "@worktable/types/markdown"
+import { svgPicture } from "./lib/svg-picture"
 
 type Props = Record<string, unknown>
 type Budget = {
@@ -20,6 +22,8 @@ type Budget = {
   truncated: boolean
   /** Where an image's stored path loads from. */
   resolveUrl?: (url: string) => string
+  /** The page's theme, where it is known. */
+  theme?: "light" | "dark"
   renderMedia?: (url: string, id?: string) => ReactNode
 }
 
@@ -138,6 +142,33 @@ function codeHeader(language: string | undefined): ReactNode {
     control("Wrap lines", WRAP_HTML, "worktable-code-wrap"),
     control("Copy", COPY_HTML, "worktable-code-copy")
   )
+}
+
+/** An `svg` block's drawing, as the app shows it; null when it is code. */
+function drawing(
+  language: string | undefined,
+  source: string,
+  theme: Budget["theme"]
+): ReactNode {
+  const picture = isSvgLanguage(language) ? svgPicture(source, theme) : null
+  return (
+    picture &&
+    h("img", {
+      className: "worktable-picture",
+      src: picture.src,
+      alt: svgPictureAlt(source),
+      width: picture.width,
+      height: picture.height,
+      "data-viewable": true,
+    })
+  )
+}
+
+/** A code block's text, as the editor stores it. */
+function plain(content: unknown): string {
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) return content.map(plain).join("")
+  return text(record(content).text) ?? ""
 }
 
 function codeBlock(language: string | undefined, code: ReactNode): ReactNode {
@@ -375,7 +406,16 @@ function single(
       return [h("blockquote", attributes, content), indented]
     case "codeBlock":
       return [
-        h("div", { key }, codeBlock(text(props.language), content)),
+        h(
+          "div",
+          { key },
+          drawing(
+            text(props.language),
+            plain(block.content),
+            budget.theme
+          ) ??
+            codeBlock(text(props.language), content)
+        ),
         indented,
       ]
     case "table":
@@ -489,17 +529,26 @@ function markBlock(node: ReactNode): ReactNode {
 }
 
 /** Markdown code keeps the same header strip it has once the Doc opens. */
-function markdownPre({ children }: { children?: ReactNode }): ReactNode {
+function markdownPre(children: ReactNode, theme: Budget["theme"]): ReactNode {
   const child = Array.isArray(children) ? children[0] : children
   const className = isValidElement<{ className?: string }>(child)
     ? child.props.className
     : undefined
   const language = className?.match(/(?:^|\s)language-([\w+#.-]+)/)?.[1]
-  return h(
-    "div",
-    { className: "worktable-code" },
-    codeHeader(language),
-    h("pre", null, children)
+  return (
+    drawing(
+      language,
+      isValidElement<{ children?: ReactNode }>(child)
+        ? String(child.props.children ?? "")
+        : "",
+      theme
+    ) ??
+    h(
+      "div",
+      { className: "worktable-code" },
+      codeHeader(language),
+      h("pre", null, children)
+    )
   )
 }
 
@@ -546,12 +595,15 @@ export function DocumentReadingPreview({
   afterTitle,
   titlePlaceholder,
   resolveUrl,
+  theme,
   renderMedia,
 }: {
   content: unknown[] | string
   showStatus?: boolean
   /** Where an image's stored path loads from, when it names a file. */
   resolveUrl?: (url: string) => string
+  /** The page's theme, where it is known. */
+  theme?: "light" | "dark"
   renderMedia?: (url: string, id?: string) => ReactNode
   /** Shown under the title (the opening level-one heading), as the open Doc shows it. */
   afterTitle?: ReactNode
@@ -568,6 +620,7 @@ export function DocumentReadingPreview({
     truncated: typeof content === "string" && content.length > 64 * 1024,
     renderMedia,
     ...(resolveUrl ? { resolveUrl } : {}),
+    ...(theme ? { theme } : {}),
   }
   const opensWithTitle = documentOpensWithTitle(content)
   const titled = afterTitle != null && opensWithTitle
@@ -606,7 +659,8 @@ export function DocumentReadingPreview({
             : {}),
           table: ({ children }: { children?: ReactNode }) =>
             scrollableTable(children),
-          pre: markdownPre,
+          pre: ({ children }: { children?: ReactNode }) =>
+            markdownPre(children, theme),
           img: ({
             node,
             src,

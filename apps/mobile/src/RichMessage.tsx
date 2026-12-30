@@ -890,8 +890,10 @@ export const RichMessage = memo(function RichMessage({
         case "code_block": {
           const language = t.info.trim().split(/\s+/)[0]?.toLowerCase()
           add(
-            language === "mermaid" || language === "mmd" ? (
-              <Diagram key={key} code={t.content} />
+            language === "mermaid" ||
+              language === "mmd" ||
+              language === "svg" ? (
+              <Diagram key={key} code={t.content} svg={language === "svg"} />
             ) : (
               <CodeBlock
                 key={key}

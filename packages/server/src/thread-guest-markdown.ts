@@ -1,7 +1,9 @@
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { gfmFromMarkdown } from "mdast-util-gfm"
 import { gfm } from "micromark-extension-gfm"
+import { svgPicture } from "@worktable/ui/lib/svg-picture"
 import {
+  isSvgLanguage,
   MERMAID_LANGUAGE_ALIASES,
   threadFileFromHref,
   type GuestView,
@@ -34,6 +36,7 @@ async function content(body: string, diagramsAllowed: boolean) {
     mdastExtensions: [gfmFromMarkdown()],
   })
   let diagrams = 0
+  let pictures = 0
   async function parts(
     nodes: typeof tree.children,
     depth = 0
@@ -63,6 +66,14 @@ async function content(body: string, diagramsAllowed: boolean) {
       if (!tag) {
         result.push(...children)
         continue
+      }
+      if (node.type === "code" && isSvgLanguage(node.lang) && pictures < 8) {
+        const picture = svgPicture(node.value)
+        if (picture) {
+          pictures++
+          result.push({ tag, children, diagram: picture.markup })
+          continue
+        }
       }
       if (
         diagramsAllowed &&

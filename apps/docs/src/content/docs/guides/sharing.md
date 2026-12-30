@@ -46,8 +46,8 @@ device, Worktable must stay running, online and linked for readers to reach it.
 ## What readers see
 
 A shared document shows its latest saved content. Mermaid diagrams render
-without their links. Readers can switch it between light and dark from its
-header.
+without their links, and SVG drawings show as pictures. Readers can switch it
+between light and dark from its header.
 
 A shared HTML Doc runs for readers as it does for you: its buttons, forms,
 scripts and layout work. It runs in a locked frame with no network access or

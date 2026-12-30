@@ -1130,6 +1130,9 @@ const REACTION_EMOJI = z
   .describe("One emoji, such as 👍, to react with.")
 const REACTION_REMOVE = z.boolean().describe("true takes your reaction with this emoji off.")
 
+const DRAW =
+  " To show something, draw it in an svg code block, which people see as a picture, or mermaid for a flowchart. Never draw with text characters."
+
 const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   // Storage: orientation says when the Worktable is close to its limit,
   // and a file's history says when older versions were removed there.
@@ -1491,12 +1494,18 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       ),
     }),
   }),
+  // Pictures: agents drew layouts with text characters.
+  worktable_docs_write: (tool) => ({
+    ...tool,
+    description: tool.description + DRAW,
+  }),
   // Naming: a reply names its thread with title, so naming a thread someone
   // else started takes no call of its own.
   worktable_threads_post: (tool) => ({
     ...tool,
     description:
-      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox.",
+      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays. If your message would ask a person something, or give them something to check before it is used, send it with worktable_ask instead: only that reaches their Inbox." +
+      DRAW,
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       title: (tool.inputSchema.shape.title as z.ZodType).describe(

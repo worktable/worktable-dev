@@ -1,5 +1,4 @@
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
-import type { AnalyticsFailureReason } from "@worktable/types/analytics"
 import { accessForScopes } from "@worktable/types"
 import { teamsEnabled } from "../team-database.ts"
 import { worktableLabel } from "../worktable-handle.ts"
@@ -18,7 +17,7 @@ import { passageAuthorForTarget } from "../passage-author.ts"
 import { waitForPending } from "../pending-wait.ts"
 import type { TurnKinds } from "../session-turns.ts"
 import { reservedAnnotationInput } from "../annotation-origin.ts"
-import { assertCurrentTeamIdentity, assertSpaceAccess, canAccessSpace, canAccessWorktableThreads, currentRequestIdentity } from "../team-policy.ts"
+import { assertCurrentTeamIdentity, assertSpaceAccess, canAccessSpace, canAccessWorktableThreads, currentRequestIdentity, isSpaceGuest } from "../team-policy.ts"
 import {
   renderDocumentPreview,
   renderFrozenHtmlPreview,
@@ -221,6 +220,9 @@ import { pinnedFileStream } from "../file-revision.ts"
 import { stageUploadBody } from "../file-uploads.ts"
 import { ReadThreadFileInput, UploadThreadFileInput } from "./schemas.ts"
 import { withResultMedia } from "./media.ts"
+import { assertGuestMay } from "./guest-rules.ts"
+import { sharedSpaceNote } from "./shared-space-note.ts"
+import { OperationFailure } from "./operation-failure.ts"
 import { filesEnabled } from "../files-enabled.ts"
 import {
   fileDownloadLink,
@@ -981,15 +983,6 @@ function decodeListCursor(value: unknown): number {
   return offset
 }
 
-/** Keep the original client-facing message separate from the fixed analytics category. */
-export class OperationFailure extends Error {
-  readonly reason: AnalyticsFailureReason
-  constructor(reason: AnalyticsFailureReason, message: string) {
-    super(message)
-    this.reason = reason
-  }
-}
-
 /** Reject an archive date that would not take effect before writing anything. */
 function assertLifetimeInput(args: Record<string, unknown>): void {
   const error = lifetimeCreateError(
@@ -1175,7 +1168,8 @@ function worktableList(
       {
         ...worktable,
         kind: teamsEnabled() ? ("team" as const) : ("personal" as const),
-        isDefault: true,
+        // A guest's agent has Worktables of its own, and is lent this Space.
+        isDefault: !isSpaceGuest(),
         access: accessForScopes(scopes),
         spaces: spaces.map(({ id, name }) => ({ id, name })),
       },
@@ -1251,6 +1245,7 @@ export async function dispatchOperation(
 ): Promise<unknown> {
   const caller = currentRequestIdentity()
   const definition = OPERATION_DEFINITIONS[operationId]
+  assertGuestMay({ id: operationId, args })
   const authorize = () => {
     if (caller) assertCurrentTeamIdentity(caller)
     const access = definition.mutation === "none" ? "read" : "edit"
@@ -1357,6 +1352,10 @@ async function _dispatchOperationInner(
           name: (await resolveParticipant(identity)).participant.name,
         }
       : annotationAuthor
+  const sharedWith = (spaceId: string) => {
+    const note = sharedSpaceNote(spaceId, identity)
+    return note === null ? {} : { sharedSpace: note }
+  }
   const threadLocationInput = (
     location:
       | { kind: "worktable" }
@@ -1418,7 +1417,12 @@ async function _dispatchOperationInner(
         threadId: parsed.threadId,
         messageIds: result.messages.map((message) => message.id),
       })
-      return result
+      return {
+        ...result,
+        ...(result.location.kind === "space"
+          ? sharedWith(result.location.spaceId)
+          : {}),
+      }
     }
     case "threads.upload": {
       const { name, source, encoding = "base64", file } =
@@ -3364,6 +3368,20 @@ async function _dispatchOperationInner(
         )
         const manifest = ensureWorkspaceManifest()
         const mode = workspaceProvenanceMode(manifest)
+        if (isSpaceGuest(identity))
+          // One Space is all a guest's agent reaches here.
+          return {
+            workspace: {
+              name: worktableLabel()?.name ?? "Shared Space",
+              mode: "daily" as const,
+            },
+            spaces: spacesWithDetail,
+            ...(context.surface === "preview"
+              ? worktableList(identity.scopes, spacesWithDetail)
+              : {}),
+            ...(spaces[0] ? sharedWith(spaces[0].id) : {}),
+            hint: SPACE_ORIENT_HINT,
+          }
         return {
           // Surface workspace identity + provenance so an orienting agent immediately
           // learns whether this is the real workspace or a disposable sandbox copy.
@@ -3418,6 +3436,7 @@ async function _dispatchOperationInner(
           },
           ...(live.length > 0 ? { pins: live } : {}),
           ...orientItems(listed),
+          ...sharedWith(spaceId),
           hint: SPACE_ORIENT_HINT,
           ...storageNotice(context.surface),
           ...(await skills()),
@@ -3430,6 +3449,7 @@ async function _dispatchOperationInner(
       return {
         space,
         ...(pins.length > 0 ? { pins } : {}),
+        ...sharedWith(spaceId),
         docs,
         ...(hasScope(identity.scopes, "documents:read")
           ? { documents: await listDocuments({ spaceId, includeArchived }) }

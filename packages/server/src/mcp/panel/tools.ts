@@ -22,6 +22,7 @@ import {
 import { PANEL_ADDRESS } from "@worktable/mcp-router/panel-page"
 import {
   documentReferenceHref,
+  parseDocumentReference,
   recordTitleFieldKey,
   type RecordCollectionSchema,
   type RecordFile,
@@ -29,6 +30,9 @@ import {
 import { z } from "zod"
 import { measureMcpCall } from "../../analytics.ts"
 import { recordTitle } from "../../search-index.ts"
+import { guestIdOf, guestSpace, openShare } from "../../space-share-store.ts"
+import { readSpace } from "../../store.ts"
+import { isGuestPage } from "../../written-in-app.ts"
 import { ownSpaceId, worktableLabel, WrongWorktableError } from "../../worktable-handle.ts"
 import { mcpContentUrl } from "../chat-links.ts"
 import { mkErr, ok } from "../helpers.ts"
@@ -171,9 +175,19 @@ export function pageNotice(
   return `The person doesn't see this page yet. When it's ready, open it beside the conversation: ${PANEL_SHOW} ${target}`
 }
 
+/** A guest's page may open anywhere in the Space shared with them. */
+const GuestShowInput = ShowInput.extend({
+  href: z.string().max(8192).optional().describe("The page to open."),
+})
+
 export function registerPanelTools(
   server: McpServer,
-  options: { urlOrigin: string; requestSignal?: AbortSignal }
+  options: {
+    urlOrigin: string
+    requestSignal?: AbortSignal
+    /** For a guest on their page for a shared Space, not a chat app. */
+    guestPage?: boolean
+  }
 ): void {
   const auth = oauthToolMetadata()
   const show = {
@@ -219,7 +233,7 @@ export function registerPanelTools(
       title: "Show in Worktable",
       description:
         "Open a Worktable page in a panel beside the conversation, where the person can read and edit it. When they ask to see, show or open a page, call this instead of writing the page out in the chat. Also call it once when you have made them a new Doc, HTML Doc or Records collection. Don't call it after an edit: an open panel updates by itself. With no page it opens on their recent pages.",
-      inputSchema: ShowInput,
+      inputSchema: options.guestPage ? GuestShowInput : ShowInput,
       outputSchema: ShowOutput,
       annotations: annotations("Show in Worktable", true),
       ...auth,
@@ -238,7 +252,12 @@ export function registerPanelTools(
           if (error instanceof WrongWorktableError) return mkErr(error.message)
           throw error
         }
-        const target = await findTarget(person, { ...args, spaceId })
+        const guest = options.guestPage ? await guestStart(person) : null
+        if (options.guestPage && !guest) return mkErr(ENDED)
+        if (guest) spaceId = guest.space.id
+        const target = guest
+          ? await guestTarget(person, guest, (args as { href?: string }).href)
+          : await findTarget(person, { ...args, spaceId })
         if ("error" in target) return mkErr(target.error)
         const here = worktableLabel()
         const answer = ok({
@@ -254,6 +273,7 @@ export function registerPanelTools(
               key: await panelKey(person),
               build: build.manifest.build,
               ...(here ? { worktable: `@${here.handle}`, name: here.name } : {}),
+              ...(guest ? { guest } : {}),
               href: target.href,
               // Where the same page opens in Worktable itself.
               open: mcpContentUrl(options.urlOrigin, OPEN_MARKER),
@@ -444,13 +464,16 @@ async function answer(
   },
   signal?: AbortSignal
 ): Promise<PanelResponse> {
-  const url = panelRequestUrl(kind, input.method, input.path)
+  const guestPage = isGuestPage(person.identity)
+  const url = panelRequestUrl(kind, input.method, input.path, guestPage)
   if (!url)
     return {
       status: 403,
       headers: { "content-type": "application/json" },
       text: JSON.stringify({
-        error: "Open this page in Worktable to do that.",
+        error: guestPage
+          ? "Only the person who shared this Space can do that."
+          : "Open this page in Worktable to do that.",
         code: "NOT_IN_PANEL",
       }),
     }
@@ -502,6 +525,45 @@ async function answersTo(
     })
   )
   return Object.fromEntries(answers.filter(([, response]) => goesAhead(response)))
+}
+
+const ENDED = "This Space is no longer shared with you."
+
+/** Whose Space a guest's page shows. */
+interface GuestStart {
+  space: { id: string; name: string }
+  owner: string
+}
+
+async function guestStart({ identity }: PanelPerson): Promise<GuestStart | null> {
+  const id = guestSpace(guestIdOf(identity) ?? "")
+  const share = id === null ? null : openShare(id)
+  const { data } = share ? await readSpace(share.spaceId) : { data: null }
+  return share && data
+    ? { space: { id: data.id, name: data.name }, owner: share.ownerName }
+    : null
+}
+
+/** The page a guest's address names, or the Space's own. */
+async function guestTarget(
+  person: PanelPerson,
+  { space }: GuestStart,
+  href = ""
+): Promise<Exclude<Target, { error: string }>> {
+  const home = `/spaces/${encodeURIComponent(space.id)}`
+  if (href !== home && !href.startsWith(`${home}/`))
+    return { title: space.name, href: home }
+  const page = /^\/documents\/([^?#]+)/.exec(href.slice(home.length))?.[1]
+  const found = page
+    ? await findTarget(person, {
+        spaceId: space.id,
+        path: parseDocumentReference(page).path ?? undefined,
+      })
+    : null
+  // A page that is gone says so itself.
+  return found && !("error" in found)
+    ? { ...found, href }
+    : { title: space.name, href }
 }
 
 const goesAhead = ({ status, text }: PanelResponse) =>

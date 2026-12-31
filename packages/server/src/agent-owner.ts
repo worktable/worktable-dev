@@ -1,5 +1,14 @@
 import { isHosted } from "./hosted.ts"
-import { participantsByKey, resolveParticipant } from "./participant-store.ts"
+import {
+  cachedParticipantForKey,
+  participantsByKey,
+  resolveParticipant,
+} from "./participant-store.ts"
+import {
+  guestIdOfKey,
+  guestPrincipalId,
+  spaceHadGuests,
+} from "./space-share-store.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import { findTeamMemberById } from "./team-members.ts"
@@ -50,11 +59,44 @@ async function teamAgentConnectedBy(
   ).participant.id
 }
 
+/**
+ * Whose side of a shared Space each member is on: a guest's id for them and
+ * their agents. Anyone not listed is the owner's.
+ */
+export async function sharedSpaceSides(): Promise<Map<string, string>> {
+  return new Map(
+    [...(await participantsByKey())].flatMap(([key, participant]) => {
+      const guest = guestIdOfKey(key)
+      return guest === null ? [] : [[participant.id, guest] as const]
+    })
+  )
+}
+
 export async function deliveryConnectedBy(
   recipientParticipantId: string,
-  authorAgentParticipantId: string | null
+  authorAgentParticipantId: string | null,
+  spaceId?: string
 ): Promise<ConnectedBy> {
   if (!teamsEnabled()) {
+    // Guests work in a shared Space beside the owner, each with agents.
+    if (spaceId !== undefined && spaceHadGuests(spaceId)) {
+      const sides = await sharedSpaceSides()
+      const personOf = (participantId: string) => {
+        const guest = sides.get(participantId)
+        return (
+          cachedParticipantForKey(
+            `principal:${guest ? guestPrincipalId(guest) : "local:owner"}`
+          )?.id ?? null
+        )
+      }
+      return {
+        onePerson: false,
+        recipient: personOf(recipientParticipantId),
+        author: authorAgentParticipantId
+          ? personOf(authorAgentParticipantId)
+          : null,
+      }
+    }
     // A self-hosted Worktable without Teams has one person, who may post as
     // more than one thread member (the owner, or a bearer token of their
     // own). A hosted one that is not yet a Team has no owner to speak of.

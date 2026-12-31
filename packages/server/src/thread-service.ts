@@ -6,9 +6,20 @@ import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
 import { findTeamMemberById, listTeamMembers } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import { anyLocalSpaceLimits, localKeyReaches } from "./local-agent-spaces.ts"
+import {
+  guestIdOf,
+  guestIdOfKey,
+  guestSpace,
+  openShare,
+  spaceHadGuests,
+} from "./space-share-store.ts"
 import { agentWorktableThreadAccess, canAccessSpace, canAccessWorktableThreads, resolveTeamAgentCredential, TeamAccessError, teamAgentForParticipantKey, teamAgentHasSpaceAccess, teamScopeCeiling } from "./team-policy.ts"
 import { currentActivityActor, recordActivity } from "./activity-log.ts"
-import { deliveryConnectedBy, type ConnectedBy } from "./agent-owner.ts"
+import {
+  deliveryConnectedBy,
+  sharedSpaceSides,
+  type ConnectedBy,
+} from "./agent-owner.ts"
 import type {
   AgentPlatformId,
   AnnotationRecipient,
@@ -321,13 +332,25 @@ function otherParticipant(
  */
 async function assertLocalRecipientsReach(
   location: Extract<ThreadLocation, { kind: "space" }>,
+  actorId: string,
   recipient: ParticipantRef | undefined,
   input: Pick<PostThreadInput, "notifyIdentityIds" | "responseIdentityId">,
   thread?: ThreadReadResult["thread"]
 ): Promise<void> {
   const outside = new Map<string, string>()
-  for (const [key, participant] of await participantsByKey())
-    if (!localKeyReaches(key, location))
+  const participants = await participantsByKey()
+  // A guest writes to the people and agents shown to them, and to whoever is
+  // already in the thread.
+  const shown = [...participants].some(
+    ([key, { id }]) => id === actorId && guestIdOfKey(key) !== null
+  )
+    ? new Set([
+        ...participantsOnSharedSpace(location.spaceId, participants),
+        ...(thread?.members ?? []).map((member) => member.id),
+      ])
+    : null
+  for (const [key, participant] of participants)
+    if (!localKeyReaches(key, location) || (shown && !shown.has(participant.id)))
       outside.set(defaultConversationIdentityId(participant.id), participant.id)
   if (outside.size === 0) return
   const outsideIds = new Set(outside.values())
@@ -349,6 +372,31 @@ async function assertLocalRecipientsReach(
     )
 }
 
+/** The owner, as participants are kept: `participantKey(ownerIdentity())`. */
+const OWNER_PARTICIPANT_KEY = "principal:local:owner"
+
+/**
+ * Who is on a shared Space: its guests and their agents, the owner, and the
+ * owner's agent that answers there. The owner's other agents stay unnamed to
+ * guests unless they take part in something there.
+ */
+function participantsOnSharedSpace(
+  spaceId: string,
+  participants: ReadonlyMap<string, ParticipantRef>
+): Set<string> {
+  const answers = openShare(spaceId)?.answers
+  return new Set(
+    [...participants].flatMap(([key, { id }]) => {
+      const guest = guestIdOfKey(key)
+      const here =
+        guest === null
+          ? key === OWNER_PARTICIPANT_KEY || id === answers
+          : guestSpace(guest) === spaceId
+      return here ? [id] : []
+    })
+  )
+}
+
 async function assertCurrentThreadRecipients(
   location: ThreadLocation,
   actorId: string,
@@ -361,7 +409,13 @@ async function assertCurrentThreadRecipients(
 ): Promise<void> {
   if (!currentTeamWorktable()) {
     if (location.kind === "space" && anyLocalSpaceLimits())
-      await assertLocalRecipientsReach(location, recipient, input, thread)
+      await assertLocalRecipientsReach(
+        location,
+        actorId,
+        recipient,
+        input,
+        thread
+      )
     return
   }
   const available = await listThreadParticipants(undefined, location, false)
@@ -1552,10 +1606,22 @@ export async function listThreadParticipants(
   const withoutThreads = new Set(
     [...readsThreads].flatMap(([id, reads]) => (reads ? [] : [id]))
   )
-  // An agent its owner kept out of this Space can't answer here.
-  if (location?.kind === "space" && anyLocalSpaceLimits()) {
-    for (const [key, participant] of participants)
-      if (!localKeyReaches(key, location)) withoutThreads.add(participant.id)
+  // An agent its owner kept out of this Space can't answer here, and a guest
+  // answers only in the Space shared with them.
+  if (anyLocalSpaceLimits()) {
+    for (const [key, participant] of participants) {
+      const guest = guestIdOfKey(key)
+      const reaches = location
+        ? localKeyReaches(key, location)
+        : guest === null || guestSpace(guest) !== null
+      if (!reaches) withoutThreads.add(participant.id)
+    }
+  }
+  const reader = identity ? guestIdOf(identity) : null
+  if (reader !== null) {
+    const shown = participantsOnSharedSpace(guestSpace(reader) ?? "", participants)
+    for (const { id } of participants.values())
+      if (!shown.has(id)) withoutThreads.add(id)
   }
   return bindings
     .map((binding) => binding.participant)
@@ -1603,7 +1669,11 @@ export async function listThreadParticipantsForDisplay(
   presentations: Record<string, ParticipantPresentation>
 }> {
   const participants = await listThreadParticipants(identity, location, replyRequired)
-  const presentations = await buildParticipantPresentations()
+  const guest = identity ? guestIdOf(identity) : null
+  const presentations =
+    guest === null
+      ? await buildParticipantPresentations()
+      : await presentationsForGuest(guest)
   return {
     participants: participants.map((participant) => ({
       ...participant,
@@ -1637,6 +1707,22 @@ export function cachedParticipantPresentations(readerKey: string, policyRevision
     cache.readers.set(readerKey, value)
   }
   return value
+}
+
+/** The same, for a guest: only who is on the Space shared with them. */
+export async function presentationsForGuest(
+  guestId: string
+): Promise<DisplayPresentations> {
+  const [all, participants] = await Promise.all([
+    cachedParticipantPresentations("guests"),
+    participantsByKey(),
+  ])
+  const shown = participantsOnSharedSpace(guestSpace(guestId) ?? "", participants)
+  return Object.fromEntries(
+    Object.entries(all).filter(([key, { id, participantId }]) =>
+      shown.has(participantId ?? id ?? key)
+    )
+  )
 }
 
 async function buildParticipantPresentations(): Promise<Record<string, ParticipantPresentation>> {
@@ -2530,6 +2616,49 @@ export interface ClaimedComment {
   replies: Array<{ from: string; body: string }>
 }
 
+/**
+ * The members of a thread in a shared Space who are on another side of it
+ * than this agent, by name: guests for the owner's agents, everyone but their
+ * own person's for a guest's.
+ */
+async function outsidersFor(
+  thread: Thread,
+  participantId: string
+): Promise<Map<string, string>> {
+  const location = threadLocation(thread)
+  if (location.kind !== "space" || !spaceHadGuests(location.spaceId))
+    return new Map()
+  const sides = await sharedSpaceSides()
+  const own = sides.get(participantId) ?? null
+  return new Map(
+    thread.members.flatMap((member) =>
+      member.kind !== "system" && (sides.get(member.id) ?? null) !== own
+        ? [[member.id, member.name] as const]
+        : []
+    )
+  )
+}
+
+/** The message as a runtime that knows guests reads it: from one. */
+function asGuestMessage(
+  message: ThreadMessage,
+  outsiders: ReadonlyMap<string, string>
+): ThreadMessage {
+  const name = outsiders.get(message.authorMemberId)
+  return name === undefined || message.guestDelivery
+    ? message
+    : {
+        ...message,
+        guestDelivery: {
+          guestId: message.authorMemberId,
+          format: "plain",
+          name,
+          questionIds: [],
+          reviewer: null,
+        },
+      }
+}
+
 /** What every claim hands a runtime: the lead it reports against, and the turn's lease. */
 type HandedDelivery = Omit<ClaimedDelivery, "comments" | "turnId" | "messages">
 
@@ -2846,9 +2975,17 @@ export async function claimNextDelivery(
       // Never hand them a guest request, including inside a mixed turn. Only
       // the guest's messages leave the turn: the rest of it goes out, and so
       // does whatever else waits for this agent.
-      const guests = current.filter((item) => item.message.guestDelivery)
+      // In a shared Space, what someone from another side of it wrote is a
+      // guest's message to this agent too, with nobody's invitation to check.
+      const outsiders = await outsidersFor(thread, participant.id)
+      const guests = current.filter(
+        (item) =>
+          item.message.guestDelivery || outsiders.has(item.message.authorMemberId)
+      )
       if (guests.length) {
-        const asked = guests.filter((item) => item.ask)
+        const asked = guests.filter(
+          (item) => item.ask && item.message.guestDelivery
+        )
         const allowed = asked.length
           ? await import("./thread-guests.ts")
               .then((module) =>
@@ -2907,9 +3044,12 @@ export async function claimNextDelivery(
       // the owner rule judges every author on their own.
       const agentOwners: Record<string, string | null> = {}
       try {
+        const inSpace =
+          claim.location.kind === "space" ? claim.location.spaceId : undefined
         connectedBy = await deliveryConnectedBy(
           participant.id,
-          author?.kind === "agent" ? author.id : null
+          author?.kind === "agent" ? author.id : null,
+          inSpace
         )
         if (options.turns) {
           for (const { message: item } of current) {
@@ -2918,7 +3058,7 @@ export async function claimNextDelivery(
             )
             if (writer?.kind !== "agent" || writer.id in agentOwners) continue
             agentOwners[writer.id] = (
-              await deliveryConnectedBy(participant.id, writer.id)
+              await deliveryConnectedBy(participant.id, writer.id, inSpace)
             ).author
           }
         }
@@ -2952,13 +3092,16 @@ export async function claimNextDelivery(
           participant.id,
           Math.max(message.sequence, thread.messages.at(-1)?.sequence ?? 0)
         )
+      const read = (item: ThreadMessage) =>
+        guestMessageForReader(asGuestMessage(item, outsiders), true)
       return {
         // A runtime reports against the lead; the lease is the turn's.
         ...handed,
-        thread: thread.messages.some((m) => m.guestDelivery)
-          ? { ...thread, messages: thread.messages.map((m) => guestMessageForReader(m, true)) }
-          : thread,
-        message: guestMessageForReader(message, true),
+        thread:
+          outsiders.size || thread.messages.some((m) => m.guestDelivery)
+            ? { ...thread, messages: thread.messages.map(read) }
+            : thread,
+        message: read(message),
         connectedBy,
         // An adapter asks its agent for a topic only while none was chosen.
         titleChosen: threadTitleChosen(thread),
@@ -2966,7 +3109,7 @@ export async function claimNextDelivery(
           ? {
               turn: {
                 id: turnId,
-                messages: current.map((item) => guestMessageForReader(item.message, true)),
+                messages: current.map((item) => read(item.message)),
                 asks: current.flatMap((item) =>
                   item.ask ? [item.message.id] : []
                 ),
@@ -3106,7 +3249,8 @@ async function commentClaim(
   try {
     connectedBy = await deliveryConnectedBy(
       participantId,
-      lead.from.kind === "agent" ? lead.from.id : null
+      lead.from.kind === "agent" ? lead.from.id : null,
+      spaceId
     )
     const agents = new Map<string, string | null>()
     for (const comment of comments) {
@@ -3114,7 +3258,8 @@ async function commentClaim(
       if (!agents.has(comment.from.id))
         agents.set(
           comment.from.id,
-          (await deliveryConnectedBy(participantId, comment.from.id)).author
+          (await deliveryConnectedBy(participantId, comment.from.id, spaceId))
+            .author
         )
       comment.from.connectedBy = agents.get(comment.from.id)!
     }
@@ -3222,6 +3367,11 @@ async function commentAuthor(author: {
     }
   }
   if (kind === "human" && !currentTeamWorktable()) {
+    const key = `principal:${author.id}`
+    if (guestIdOfKey(key) !== null) {
+      const guest = (await participantsByKey()).get(key)
+      return { id: guest?.id ?? author.id, kind, name: guest?.name ?? name }
+    }
     const { participant } = await resolveParticipant(ownerIdentity())
     return { id: participant.id, kind, name }
   }

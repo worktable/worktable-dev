@@ -38,7 +38,8 @@ import {
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { linkedConnectorBinary } from "./linked-connector.ts"
-import { setLinkedSharing } from "./linked-sharing.ts"
+import { setLinkedSharing, setLinkedSpaceGuests } from "./linked-sharing.ts"
+import { teamsEnabled } from "./team-database.ts"
 import { invalidateAllDocumentShares } from "./share-store.ts"
 import { revokeAllLinks } from "./share-links-lifecycle.ts"
 import { forgetLinkedApps } from "./agent-connection-store.ts"
@@ -665,6 +666,7 @@ function launch(): void {
     listener = null
     stopConnector()
     setLinkedSharing(null)
+    setLinkedSpaceGuests(null)
   }
   const wait = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -840,6 +842,7 @@ function launch(): void {
                     LINKED_CAPABILITIES.DIRECT_AGENTS,
                     LINKED_CAPABILITIES.AGENT_MOVES,
                     LINKED_CAPABILITIES.MEMBER_REPLACES,
+                    LINKED_CAPABILITIES.SPACE_GUESTS,
                     ...(mcpModernEraOverLink()
                       ? [LINKED_CAPABILITIES.MCP_HEADERS]
                       : []),
@@ -884,6 +887,7 @@ function launch(): void {
               ingress = null
               stopConnector()
               setLinkedSharing(null)
+              setLinkedSpaceGuests(null)
               status = {
                 ...status,
                 state: reply.state,
@@ -914,6 +918,7 @@ function launch(): void {
                 ingress = null
                 stopConnector()
                 setLinkedSharing(null)
+                setLinkedSpaceGuests(null)
                 renewBoot = true
               }
               if (renewBoot) {
@@ -1016,6 +1021,14 @@ function launch(): void {
               // Auto-reply reads On, and held events go, only once agents
               // can reach this device.
               ingress.setOnline(online)
+              setLinkedSpaceGuests(
+                reply.spaceGuests && !teamsEnabled()
+                  ? {
+                      origin: reply.publicOrigin,
+                      destinationId: reply.destinationId,
+                    }
+                  : null
+              )
               setLinkedSharing(
                 reply.sharingEnabled
                   ? {

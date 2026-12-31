@@ -30,6 +30,7 @@ import {
   teamCredentialAccepted,
 } from "./team-access.ts"
 import { localSpaceLimit } from "./local-agent-spaces.ts"
+import { guestIdOf, guestSpace } from "./space-share-store.ts"
 
 export class TeamAccessError extends Error {
   readonly code: string
@@ -49,6 +50,13 @@ export class MembershipRequiredError extends TeamAccessError {
   constructor(message: string, email: string) {
     super(message, "MEMBERSHIP_REQUIRED")
     this.email = email
+  }
+}
+
+/** A guest whose Space is no longer shared with them. */
+export class SpaceShareEndedError extends TeamAccessError {
+  constructor() {
+    super("This Space is no longer shared with you.", "SPACE_SHARE_ENDED")
   }
 }
 
@@ -96,6 +104,28 @@ function isSpaceIdShape(spaceId: string): boolean {
     spaceId !== ".." &&
     !/[\\/\0]/.test(spaceId)
   )
+}
+
+// ---- Guests of a shared Space ---------------------------------------------
+//
+// Without Teams, everyone with an identity is the owner or the owner's agent,
+// so the checks below say yes to them. A guest isn't: they and their agents
+// (space-share-store.ts) reach the one Space shared with them, never manage
+// it, and see nothing outside it. Asked first by every check.
+
+/** The Space a guest works in, null when out of it; undefined for anyone else. */
+function guestAccess(identity: TokenIdentity): string | null | undefined {
+  const guest = guestIdOf(identity)
+  if (guest === null) return undefined
+  // Guests exist only on a Worktable without Teams.
+  return currentTeamWorktable() ? null : guestSpace(guest)
+}
+
+/** Whether this is a guest of a shared Space, or one of their agents. */
+export function isSpaceGuest(
+  identity: Parameters<typeof guestIdOf>[0] | undefined = currentRequestIdentity()
+): boolean {
+  return identity !== undefined && guestIdOf(identity) !== null
 }
 
 export function runWithTeamIdentity<T>(
@@ -333,6 +363,7 @@ export function assertCurrentTeamIdentity(
   { waiting = false }: { waiting?: boolean } = {}
 ): void {
   if (linkVisitor.getStore()) throw new TeamAccessError()
+  if (guestAccess(identity) === null) throw new SpaceShareEndedError()
   if (!currentTeamWorktable() || identity.operatorVerification) return
   if (
     identity.credentialExpiresAt !== undefined &&
@@ -396,6 +427,8 @@ export function canAccessSpace(
   const visitor = linkVisitor.getStore()
   if (visitor) return access === "read" && visitor.grantRead === spaceId
   if (!identity) return true
+  const guest = guestAccess(identity)
+  if (guest !== undefined) return access !== "manage" && guest === spaceId
   // A person working through an agent: both must have access, and managing a
   // Space stays with the person alone.
   if (identity.through) {
@@ -450,13 +483,14 @@ export function agentWorktableThreadAccess(
 
 /**
  * Threads outside every Space: all members, and agents granted them. Without
- * Teams, every agent keeps them, a limited one too.
+ * Teams, every agent keeps them, a limited one too; a guest never has them.
  */
 export function canAccessWorktableThreads(
   access: "read" | "edit" = "read",
   identity = currentRequestIdentity()
 ): boolean {
   if (linkVisitor.getStore()) return false
+  if (identity && isSpaceGuest(identity)) return false
   if (!currentTeamWorktable() || !identity) return true
   if (identity.operatorVerification) return access === "read"
   if (identity.through && !canAccessWorktableThreads(access, identity.through))
@@ -474,6 +508,8 @@ export function readableSpaceIds(
 ): string[] | null {
   if (linkVisitor.getStore()) return []
   if (!identity) return null
+  const guest = guestAccess(identity)
+  if (guest !== undefined) return guest === null ? [] : [guest]
   if (!currentTeamWorktable()) {
     const limit = localSpaceLimit(identity.through ?? identity)
     return limit ? [...limit] : null
@@ -523,6 +559,7 @@ export function canCreateTeamSpace(
   identity = currentRequestIdentity()
 ): boolean {
   if (linkVisitor.getStore()) return false
+  if (identity && isSpaceGuest(identity)) return false
   if (!currentTeamWorktable() || !identity) return true
   if (identity.through || !hasScope(identity.scopes, "docs:write")) return false
   if (teamMemberForIdentity(identity)) return true

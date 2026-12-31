@@ -652,6 +652,8 @@ export interface ListActivityOptions {
   spaces?: (string | null)[]
   /** Only Spaces the reader may see; events elsewhere are dropped. */
   visibleSpaces: ReadonlySet<string>
+  /** Whether the reader sees threads that are in no Space. */
+  worktableThreads: boolean
   includeThreads: boolean
   includeRecords: boolean
   includeComments: boolean
@@ -734,14 +736,18 @@ function createdKey(event: ActivityEvent, offset: number): string {
 
 type VisibilityOptions = Pick<
   ListActivityOptions,
-  "visibleSpaces" | "includeThreads" | "includeRecords" | "includeComments"
+  | "visibleSpaces"
+  | "worktableThreads"
+  | "includeThreads"
+  | "includeRecords"
+  | "includeComments"
 >
 
 /** Whether the reader's Spaces and scopes let them see this event. */
 function isVisible(event: ActivityEvent, options: VisibilityOptions): boolean {
   return (
     (event.spaceId === null
-      ? options.includeThreads
+      ? options.includeThreads && options.worktableThreads
       : options.visibleSpaces.has(event.spaceId)) &&
     (options.includeThreads || event.target.kind !== "thread") &&
     (options.includeRecords || event.target.kind !== "collection") &&

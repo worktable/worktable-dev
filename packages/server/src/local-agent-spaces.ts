@@ -12,6 +12,10 @@
 //
 // The owner, the owner's own credential and the loopback bridge are people,
 // never limited. Neither is anything with Teams on: wt_agents holds limits there.
+//
+// A guest of a shared Space (space-share-store.ts), and their agents, are
+// always limited to it, whatever the file says, and work in no thread outside
+// a Space. Every question below answers for them first.
 
 import { readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -19,6 +23,13 @@ import type { ThreadLocation } from "@worktable/types"
 import { getAppDir } from "./app-storage.ts"
 import { logError } from "./debug-log.ts"
 import { participantKey } from "./participant-store.ts"
+import {
+  anySpaceGuests,
+  guestIdOf,
+  guestIdOfKey,
+  guestSpace,
+  spaceShareRevision,
+} from "./space-share-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 
@@ -53,6 +64,12 @@ const UNREADABLE: LimitIndex = {
   closed: true,
 }
 const NO_SPACES: SpaceLimit = new Set()
+
+/** The one Space a guest works in, or none once they are out. */
+function guestLimit(guestId: string): SpaceLimit {
+  const spaceId = guestSpace(guestId)
+  return spaceId ? new Set([spaceId]) : NO_SPACES
+}
 
 interface StoredLimit {
   id?: unknown
@@ -201,6 +218,7 @@ export function noteAgentConnectionsWritten(): void {
 export function anyLocalSpaceLimits(): boolean {
   const index = currentIndex()
   return (
+    anySpaceGuests() ||
     Boolean(index.closed) || index.byKey.size > 0 || index.byPrincipal.size > 0
   )
 }
@@ -213,14 +231,16 @@ export function movedAgentKey(key: string): boolean {
 /** Changes whenever the limits read from the file change; fences shared reads. */
 export function localSpaceLimitRevision(): number {
   currentIndex()
-  return revision
+  return revision + spaceShareRevision()
 }
 
 /**
  * The Spaces an identity may work in, or null for every Space. Only agents
- * are ever limited.
+ * and guests are ever limited.
  */
 export function localSpaceLimit(identity: TokenIdentity): SpaceLimit | null {
+  const guest = guestIdOf(identity)
+  if (guest !== null) return guestLimit(guest)
   if (identity.principal.type !== "agent" || identity.operatorVerification)
     return null
   const index = currentIndex()
@@ -235,6 +255,8 @@ export function localSpaceLimit(identity: TokenIdentity): SpaceLimit | null {
 
 /** The same, for background work that knows an agent by its participant key. */
 export function localSpaceLimitForKey(key: string): SpaceLimit | null {
+  const guest = guestIdOfKey(key)
+  if (guest !== null) return guestLimit(guest)
   const index = currentIndex()
   return index.closed ? NO_SPACES : (index.byKey.get(key) ?? null)
 }
@@ -252,6 +274,8 @@ export function limitsReach(
   key: string,
   spaceId: string | null
 ): boolean {
+  const guest = guestIdOfKey(key)
+  if (guest !== null) return spaceId !== null && guestLimit(guest).has(spaceId)
   if (spaceId === null) return true
   if (limits.closed) return false
   const limit = limits.byKey.get(key)
@@ -263,7 +287,7 @@ export function localKeyReaches(
   key: string,
   location: ThreadLocation
 ): boolean {
-  if (location.kind !== "space") return true
+  if (location.kind !== "space") return guestIdOfKey(key) === null
   const limit = localSpaceLimitForKey(key)
   return !limit || limit.has(location.spaceId)
 }

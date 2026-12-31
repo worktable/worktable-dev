@@ -353,7 +353,7 @@ describe("record history", () => {
     await request("PATCH", `${queue}/c`, { data: { status: "posted" } })
     await drainActivity()
     const read = async () =>
-      (await listActivity({ visibleSpaces: new Set(["outreach"]), includeRecords: true, includeThreads: false, includeComments: false, limit: 20 })).entries
+      (await listActivity({ visibleSpaces: new Set(["outreach"]), worktableThreads: true, includeRecords: true, includeThreads: false, includeComments: false, limit: 20 })).entries
     const lines = (await read()).filter((entry) => entry.actor.id === agent.id)
     const records = [...new Set(lines.flatMap((entry) => entry.records ?? []))]
     const calls = lines.flatMap((entry) => entry.calls ?? [])

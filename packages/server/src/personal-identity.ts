@@ -4,6 +4,7 @@ import { adoptSignInPhoto, participantPhotoHash } from "./participant-photos.ts"
 import { authRequired, canManageUserSettings } from "./auth.ts"
 import { isHosted } from "./hosted.ts"
 import { cachedParticipantForKey, participantKey } from "./participant-store.ts"
+import { guestIdOf } from "./space-share-store.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
 
@@ -75,11 +76,14 @@ export function personSummary(c: Context): PersonSummary | null {
       signOut: signOut(isHosted() ? "cloud" : "team"),
     }
   }
+  const guest = guestIdOf(identity) !== null
   return {
     ...(photo ? { photo } : {}),
     id: participant?.id ?? identity.principal.id,
-    name: participant?.name ?? "Owner",
-    role: "owner",
+    name: guest
+      ? identity.principal.displayName
+      : (participant?.name ?? "Owner"),
+    role: guest ? "member" : "owner",
     activityId: identity.principal.id,
     signOut: signOut(
       isHosted() ? "cloud" : authRequired() ? "password" : null

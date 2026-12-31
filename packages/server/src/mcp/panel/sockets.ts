@@ -21,6 +21,8 @@ import {
 import { hasScope, type TokenIdentity } from "../../token-store.ts"
 import { wsManager } from "../../ws.ts"
 import { yjsManager } from "../../yjs-manager.ts"
+import { guestIdOf, guestSpace, onSpaceShareChange } from "../../space-share-store.ts"
+import { isGuestPage } from "../../written-in-app.ts"
 import type { PanelPerson } from "./person.ts"
 
 /** How long a listen call is held: well inside every app's and proxy's limit. */
@@ -126,6 +128,15 @@ export function endPanelSessions(): void {
   for (const session of [...sessions.values()]) end(session)
 }
 
+// A guest who is taken out, or whose Space stops being shared, hears nothing
+// more: the call they listen with ends now.
+onSpaceShareChange(() => {
+  for (const session of [...sessions.values()]) {
+    const guest = guestIdOf(session.identity)
+    if (guest !== null && guestSpace(guest) === null) end(session)
+  }
+})
+
 async function openSocket(
   session: Session,
   id: string,
@@ -163,8 +174,8 @@ async function openSocket(
     ...(session.app ? { actorApp: session.app } : {}),
     spaceId: doc?.spaceId ?? url.searchParams.get("spaceId") ?? "",
     ...access,
-    // The panel shows pages, not threads.
-    canReadThreads: false,
+    // In a chat app the panel shows pages, not threads.
+    canReadThreads: isGuestPage(identity) && access.canReadThreads,
   }
   socket.client = {
     data,

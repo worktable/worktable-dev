@@ -75,7 +75,7 @@ import {
 } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { alertsPhoneOf, noteThreadRead } from "../thread-alerts.ts"
-import { writtenInAppByPerson } from "../written-in-app.ts"
+import { personInApp } from "../written-in-app.ts"
 import { answerThreadQuestions } from "../thread-questions.ts"
 
 const PostThreadSchema = z.object({
@@ -588,7 +588,7 @@ for (const [action, run] of [
     const denied = requireThreadScope(c, "threads:write")
     if (denied) return denied
     // A person in the app: not an agent, and not a connected app's token.
-    if (!writtenInAppByPerson(c.get("identity")) || !canManageThreads(c)) {
+    if (!personInApp(c.get("identity")) || !canManageThreads(c)) {
       return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
     }
     const parsed = AskOfSchema.safeParse(await c.req.json().catch(() => null))
@@ -616,7 +616,7 @@ for (const [action, run] of [
 threadsRouter.put("/:threadId/place", async (c) => {
   const denied = requireThreadScope(c, "threads:read")
   if (denied) return denied
-  if (!writtenInAppByPerson(c.get("identity"))) {
+  if (!personInApp(c.get("identity"))) {
     return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
   }
   const parsed = PlaceSchema.safeParse(await c.req.json().catch(() => null))
@@ -702,7 +702,7 @@ threadsRouter.get("/:threadId", async (c) => {
     })
     // What a person opens in the app, they have seen: replies to them on
     // this page wait no more. Agents' reads count through their tools.
-    const person = writtenInAppByPerson(c.get("identity"))
+    const person = personInApp(c.get("identity"))
     if (person) {
       await settleRepliesSeen(c.get("identity"), {
         kind: "thread",

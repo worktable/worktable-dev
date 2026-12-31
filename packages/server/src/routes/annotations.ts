@@ -38,7 +38,7 @@ import {
 } from "../comment-recipients.ts";
 import { CommentMessageNotFoundError } from "../comment-reactions.ts";
 import { completeHelpEvidence, setupKeyForIdentity } from "../personal-setup.ts";
-import { assertSpaceAccess, commentAccess } from "../team-policy.ts";
+import { assertSpaceAccess, commentAccess, isSpaceGuest } from "../team-policy.ts";
 import { writtenInAppByPerson } from "../written-in-app.ts";
 import {
   isHtmlDocumentPath,
@@ -113,6 +113,8 @@ export const annotationsRouter = new Hono();
 function annotationAuthor(c: Context, requested?: AnnotationAuthor): AnnotationAuthor {
   const principal = c.get("identity").principal;
   if (c.get("identity").team) return { type: principal.type === "human" ? "user" : principal.type, id: principal.id, name: principal.displayName };
+  // A guest of a shared Space is named; the owner's own comments never were.
+  if (isSpaceGuest(c.get("identity"))) return { type: principal.type === "human" ? "user" : principal.type, id: principal.id, name: principal.displayName };
   if (principal.type === "human") return requested ?? { type: "user", id: "user", name: "User" };
   return { type: principal.type, id: principal.id };
 }

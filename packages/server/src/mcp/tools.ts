@@ -30,7 +30,8 @@ import {
   type ResolvedOperation,
   type WorktableToolName,
 } from "./operations.ts"
-import { addsToSpace, dispatchOperation, OperationFailure } from "./dispatcher.ts"
+import { addsToSpace, dispatchOperation } from "./dispatcher.ts"
+import { OperationFailure } from "./operation-failure.ts"
 import { registerCompanyKnowledgeTools } from "./company-knowledge.ts"
 import { pageNotice, registerPanelTools } from "./panel/tools.ts"
 import {
@@ -361,6 +362,8 @@ export function registerTools(
     requestSignal?: AbortSignal
     /** Offer the panel (panel/tools.ts). */
     panel?: boolean
+    /** Offer nothing else: a guest on their page for a shared Space. */
+    panelOnly?: boolean | undefined
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]
@@ -396,6 +399,16 @@ export function registerTools(
       ? null
       : configuredUrlOrigin.replace(/\/api\/mcp\/d\/([a-f0-9]{32})$/, "/d/$1")
   const urlOriginFor = () => configuredUrlOrigin ?? resolveLocalWorkspaceOrigin()
+  const addPanelTools = () =>
+    registerPanelTools(server, {
+      urlOrigin: urlOriginFor(),
+      ...(options?.panelOnly ? { guestPage: true } : {}),
+      ...(options?.requestSignal ? { requestSignal: options.requestSignal } : {}),
+    })
+  if (options?.panelOnly) {
+    if (options.panel) addPanelTools()
+    return
+  }
 
   /**
    * Run a call's operations in order, as this caller, and answer with their
@@ -584,11 +597,7 @@ export function registerTools(
       : {}),
   })
 
-  if (options?.panel)
-    registerPanelTools(server, {
-      urlOrigin: urlOriginFor(),
-      ...(options.requestSignal ? { requestSignal: options.requestSignal } : {}),
-    })
+  if (options?.panel) addPanelTools()
 
   for (const tool of catalogTools(surface)) {
     const metadata = oauthToolMetadata()

@@ -18,6 +18,8 @@ import {
   ShareTicket,
   SHARE_UNLOCK_HEADER,
   AGENT_ROUTE_HEADERS,
+  SPACE_GUESTS_PATH,
+  SPACE_INVITES_PATH,
   VISITOR_HEADERS,
 } from "@worktable/hosted-contract"
 import { getWorkspaceRoot } from "./workspace.ts"
@@ -44,6 +46,11 @@ import {
   noteLinkedApp,
 } from "./agent-connection-store.ts"
 import { applyDirectAgentGrant } from "./linked-direct-agents.ts"
+import {
+  answerSpaceGuest,
+  answerSpaceInvite,
+  spaceGuestIdentity,
+} from "./space-guests.ts"
 import {
   clearPendingUploads,
   receiveUploadPiece,
@@ -309,7 +316,13 @@ export async function createLinkedIngress(options: {
                       ? !claims.grant.access
                       : claims.method !== "DELETE" ||
                         claims.grant.access !== undefined)
-                  : !validShareRequest(claims)
+                  : claims.grant.kind === "space-invite"
+                    ? claims.path !== SPACE_INVITES_PATH ||
+                      claims.method !== "POST"
+                    : claims.grant.kind === "space-guest"
+                      ? claims.path !== SPACE_GUESTS_PATH ||
+                        !["GET", "POST", "DELETE"].includes(claims.method)
+                      : !validShareRequest(claims)
         )
           return denied()
         body = await readBody(
@@ -317,7 +330,9 @@ export async function createLinkedIngress(options: {
           payload.exp * 1000,
           claims.path === "/public/share/comments"
             ? 16 * 1024
-            : claims.path === "/public/share/bridge"
+            : claims.path === "/public/share/bridge" ||
+                claims.path === SPACE_INVITES_PATH ||
+                claims.path === SPACE_GUESTS_PATH
               ? 16 * 1024
               : LINKED_REQUEST_MAX_BYTES
         )
@@ -353,6 +368,10 @@ export async function createLinkedIngress(options: {
         )
       if (claims.grant.kind === "direct-agent")
         return await applyDirectAgentGrant(claims.method, claims.grant)
+      if (claims.grant.kind === "space-invite")
+        return await answerSpaceInvite(claims.grant, binding.ownerSubject, body)
+      if (claims.grant.kind === "space-guest")
+        return await answerSpaceGuest(claims.method, claims.grant, body)
       if (claims.grant.kind === "file-link") {
         const grant = claims.grant
         return claims.path === "/linked/file-links/upload"
@@ -417,7 +436,17 @@ export async function createLinkedIngress(options: {
         listening++
         inFlight--
       }
-      const credential: TokenIdentity = {
+      const guest = grant.guest
+        ? await spaceGuestIdentity(grant.guest, {
+            ...grant,
+            workspace,
+            scopes: HOSTED_OAUTH_SCOPES.filter(
+              (scope) => scopes.has(scope) && grant.scopes.includes(scope)
+            ),
+          })
+        : null
+      if (guest instanceof Response) return guest
+      const credential: TokenIdentity = guest ?? {
         credentialClass: "resource",
         credentialIssuedAt: grant.credentialIssuedAt,
         user: binding.ownerSubject,
@@ -460,7 +489,8 @@ export async function createLinkedIngress(options: {
       if (!identity) return denied()
       // A team's agents are its members'; others show in Settings → Agents.
       // Only an app's first request here waits, for the one write.
-      if (!currentTeamWorktable()) await noteLinkedApp(identity)
+      // A guest's agents aren't the owner's, so they show nowhere there.
+      if (!currentTeamWorktable() && !guest) await noteLinkedApp(identity)
       // MCP 2026-07-28 (events, tasks) checks the client's MCP headers against
       // the body, so it is served only when Cloud signed the version and the
       // method; otherwise the earlier revisions answer, as before.

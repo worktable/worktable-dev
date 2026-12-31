@@ -66,8 +66,16 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
       c.ink,
       "}svg,img{width:100%;height:auto;display:block}#view{pointer-events:none}</style>",
     ]
-    const report =
-      "const report=n=>window.ReactNativeWebView.postMessage(String(n));"
+    const report = [
+      "const report=n=>window.ReactNativeWebView.postMessage(String(n));",
+      // The page can be ready before the phone has given it a width. Its
+      // height is 0 until then, which doesn't mean the drawing is broken.
+      "const measured=(el,then)=>{const root=document.documentElement;",
+      "const measure=()=>{report(Math.ceil(el.getBoundingClientRect().height)||-1);then()};",
+      "if(root.clientWidth)return measure();",
+      "const sized=new ResizeObserver(()=>{if(root.clientWidth){sized.disconnect();measure()}});",
+      "sized.observe(root)};",
+    ].join("")
     if (svg) {
       const picture = svgPicture(code, c.dark ? "dark" : "light")
       if (!picture) return
@@ -77,9 +85,9 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
           `<img id="view" alt="" style="max-width:${picture.width}px;margin:auto"><script>`,
           report,
           'const el=document.getElementById("view");el.onerror=()=>report(-1);',
-          "el.onload=()=>{report(Math.ceil(el.getBoundingClientRect().height)||-1);",
+          "el.onload=()=>measured(el,()=>{",
           full ? "" : pictureSnapshot,
-          "};el.src=",
+          "});el.src=",
           literal(picture.src),
           "</script>",
         ].join(""),
@@ -107,9 +115,9 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
         'mermaid.render("diagram",',
         literal(code),
         ').then(({svg})=>{const el=document.getElementById("view");el.innerHTML=svg;',
-        "report(Math.ceil(el.getBoundingClientRect().height)||-1);",
+        "measured(el,()=>{",
         full ? "" : inlineSnapshot,
-        "}).catch(()=>report(-1))} catch{report(-1)}",
+        "})}).catch(()=>report(-1))} catch{report(-1)}",
         "</script>",
       ].join(""),
     }

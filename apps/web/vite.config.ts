@@ -123,6 +123,7 @@ function controlsChunk(id: string) {
     return "identity-icons"
   if (
     id.endsWith("/apps/web/src/components/docs/rename-dialog.tsx") ||
+    id.endsWith("/apps/web/src/components/spaces/share-space-action.tsx") ||
     id.endsWith("/apps/web/src/hooks/use-new-doc.ts") ||
     id.endsWith("/apps/web/src/hooks/use-stable-callback.ts") ||
     id.endsWith("/apps/web/src/lib/clipboard.ts") ||

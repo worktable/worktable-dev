@@ -46,6 +46,7 @@ import { startContentsBackground } from "./contents-background.ts"
 import { startCloudTaskRuntime } from "./cloud-task-runtime.ts"
 import { startAutoReplyNotices } from "./auto-reply.ts"
 import { startThreadAlerts } from "./thread-alerts.ts"
+import { startSpaceGuestNotices } from "./space-guest-notices.ts"
 import { pushRouter } from "./routes/push.ts"
 import { pendingList, savePendingList } from "./pending-list.ts"
 import { saveThreadPlaces } from "./thread-places.ts"
@@ -2311,6 +2312,7 @@ export function startServer(
   const stopAutoReplyNotices = startAutoReplyNotices();
   // Cloud has no sign-in of its own that a phone's notifications could end with.
   const stopThreadAlerts = workspaceRejected || isHosted() ? () => {} : startThreadAlerts();
+  const stopSpaceGuestNotices = workspaceRejected || isHosted() ? () => {} : startSpaceGuestNotices();
   // Index what waits on each person and agent before anyone asks.
   if (!workspaceRejected) timeBootTask("pending list build", pendingList());
   const stopBackupNotifier = startWorkspaceBackupNotifier();
@@ -2418,6 +2420,7 @@ export function startServer(
     const grokBotStopping = stopGrokBot();
     stopAutoReplyNotices();
     stopThreadAlerts();
+    stopSpaceGuestNotices();
     stopDerivedSweeps();
     const contentsBackgroundStopping = stopContentsBackground();
     const mcpEventsStopping = stopMcpEvents();

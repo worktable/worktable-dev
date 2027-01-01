@@ -123,16 +123,31 @@ async function agentJoinRequests(identity: TokenIdentity): Promise<PendingItem[]
 }
 
 /**
+ * Whether what was sent to a person needs them. An agent that can ask with
+ * worktable_ask says so when it needs an answer; its other messages wait in
+ * Threads.
+ */
+export function asksPerson(source: {
+  kind: string
+  from: { kind: string }
+  question?: unknown
+}): boolean {
+  return (
+    source.kind === "comment" ||
+    source.from.kind !== "agent" ||
+    source.question !== undefined ||
+    configuredMcpSurface() !== "preview"
+  )
+}
+
+/**
  * One item per thread, however many of its messages ask the reader: it is
  * dated by the newest ask and opens at the oldest one still waiting.
  */
 function threadRequests(requests: ViewerThreadRequest[]): PendingItem[] {
   const byThread = new Map<string, ViewerThreadRequest[]>()
-  // An agent that can ask with worktable_ask says so when it needs an answer;
-  // its other messages wait in Threads.
-  const agentsAsk = configuredMcpSurface() === "preview"
   for (const request of requests) {
-    if (agentsAsk && request.author.kind === "agent" && !request.question)
+    if (!asksPerson({ kind: "threadRequest", from: request.author, question: request.question }))
       continue
     const asks = byThread.get(request.threadId)
     if (asks) asks.push(request)

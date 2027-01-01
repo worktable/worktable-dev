@@ -25,6 +25,7 @@ import { linkOwner } from "./linked-runtime.ts"
 import { canShareSpaces, spaceShareLink } from "./linked-sharing.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { listRecordCollections } from "./record-store.ts"
+import { tellGuestLetIn } from "./space-guest-notices.ts"
 import { introduceGuest } from "./space-guests.ts"
 import {
   guestById,
@@ -294,6 +295,9 @@ export async function decideSpaceGuest(
   if (!share || guest?.share !== share.id)
     throw new SpaceSharingError(404, "This person isn't in the Space.")
   const decided = await setGuestStatus(guestId, status)
-  if (decided?.status === "joined") await introduceGuest(decided)
+  if (decided?.status === "joined") {
+    await introduceGuest(decided)
+    if (guest.status === "waiting") tellGuestLetIn(decided)
+  }
   return spaceSharing(spaceId)
 }

@@ -20,9 +20,11 @@ import {
   LinkedHostReply,
   LINKED_PROFILE_MAX_BYTES,
   GROK_LINKED_EMAIL_WAKE_PATH,
+  SPACE_NOTICES_PATH,
   AppChoices,
   type AppFamily,
   type GrokEmailWake,
+  type SpaceNotice,
 } from "@worktable/hosted-contract"
 import { ensureAppDir } from "./app-storage.ts"
 import {
@@ -281,30 +283,46 @@ export function linkedDeviceLabel(): string {
 const newDeviceLabel = () => hostname().slice(0, 80) || "My device"
 
 /** Uses this device's existing host credential; Cloud binds it to its live link. */
-export async function sendLinkedGrokEmailWake(
+export function sendLinkedGrokEmailWake(
   wake: GrokEmailWake,
+  options: { fetch: typeof fetch; signal: AbortSignal }
+): Promise<Response> {
+  return tellCloud(GROK_LINKED_EMAIL_WAKE_PATH, wake, options)
+}
+
+/** Something a guest of a shared Space should be emailed. */
+export async function sendSpaceNotice(notice: SpaceNotice): Promise<void> {
+  const response = await tellCloud(
+    SPACE_NOTICES_PATH,
+    { notice },
+    { fetch, signal: AbortSignal.timeout(15_000) }
+  )
+  await response.body?.cancel()
+  if (!response.ok) throw new Error(`Cloud answered ${response.status}`)
+}
+
+async function tellCloud(
+  to: string,
+  said: object,
   options: { fetch: typeof fetch; signal: AbortSignal }
 ): Promise<Response> {
   if (status.state !== "online") return new Response(null, { status: 503 })
   const link = await readLink(path())
   if (!link || link.disabled) return new Response(null, { status: 503 })
-  return options.fetch(
-    new URL(GROK_LINKED_EMAIL_WAKE_PATH, link.cloudOrigin).href,
-    {
-      method: "POST",
-      redirect: "error",
-      signal: options.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${link.controlSecret}`,
-      },
-      body: JSON.stringify({
-        ...wake,
-        workspaceEpoch: link.workspaceEpoch,
-        bootSequence: link.bootSequence,
-      }),
-    }
-  )
+  return options.fetch(new URL(to, link.cloudOrigin).href, {
+    method: "POST",
+    redirect: "error",
+    signal: options.signal,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${link.controlSecret}`,
+    },
+    body: JSON.stringify({
+      ...said,
+      workspaceEpoch: link.workspaceEpoch,
+      bootSequence: link.bootSequence,
+    }),
+  })
 }
 
 async function change<T>(operation: () => Promise<T>): Promise<T> {

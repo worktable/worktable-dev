@@ -124,5 +124,49 @@ export const SPACE_GUEST_REFUSALS = {
   FULL: "SPACE_SHARE_FULL",
 } as const
 
+/**
+ * `POST /linked/space-notices`: a linked Worktable tells Cloud, with its own
+ * credential, something a guest who isn't there should know. Cloud sends them
+ * an email and writes every word of it but the names.
+ *
+ * `joined`: the owner let in someone who waited. Cloud asks the Worktable
+ * before it believes it, as it does when that person opens the link again.
+ * `asked`: someone asks them something in the Space.
+ */
+export const SPACE_NOTICES_PATH = "/linked/space-notices"
+export const SpaceNotice = z.discriminatedUnion("about", [
+  z
+    .object({
+      about: z.literal("joined"),
+      share: SpaceShareId,
+      subject: SpaceGuestPerson.shape.subject,
+    })
+    .strict(),
+  z
+    .object({
+      about: z.literal("asked"),
+      share: SpaceShareId,
+      subject: SpaceGuestPerson.shape.subject,
+      /** Who asks. */
+      from: z.string().trim().min(1).max(200),
+      /** Where, as Worktable's own addresses name it. */
+      path: z
+        .string()
+        .max(1000)
+        .regex(/^\/spaces\/[\w~!$&'()*+,;=:@%.?/#-]+$/),
+    })
+    .strict(),
+])
+export type SpaceNotice = z.infer<typeof SpaceNotice>
+/** Sent by the device's live boot only, as its other requests are. */
+export const LinkedSpaceNotice = z
+  .object({
+    workspaceEpoch: z.string().min(1).max(256),
+    bootSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    notice: SpaceNotice,
+  })
+  .strict()
+export type LinkedSpaceNotice = z.infer<typeof LinkedSpaceNotice>
+
 /** The most guests one Space takes. */
 export const SPACE_GUESTS_MAX = 5

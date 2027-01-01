@@ -141,6 +141,7 @@ import {
   listParticipantBindings,
   participantForPrincipal,
   participantKey,
+  guestKeyOfCredential,
   guestOfParticipant,
   OWNER_PARTICIPANT_KEY,
   participantsByKey,
@@ -3415,7 +3416,9 @@ async function agentParticipantId(principalId: string): Promise<string | null> {
   const seen = participantForPrincipal(principalId)
   if (seen) return seen
   const byKey = await participantsByKey()
-  const direct = byKey.get(`principal:${principalId}`)
+  const direct =
+    byKey.get(`principal:${principalId}`) ??
+    byKey.get(guestKeyOfCredential(principalId) ?? "")
   if (direct) return direct.id
   const workspace = getWorkspaceRoot()
   for (const token of await listTokens()) {

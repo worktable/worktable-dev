@@ -66,7 +66,7 @@ export async function listPending(
     canReadAnnotations ? commentRequests(spaces, spaceId, identity) : [],
     canReviewSkills ? pendingSkillProposals(identity, spaceId) : [],
   ])
-  const answering = await answeringAgents(threadWork.requests)
+  const starts = await selfAnswering(threadWork.requests)
   const all = [
     ...requests,
     // For the person whose Worktable it is, never a guest or an agent.
@@ -74,7 +74,7 @@ export async function listPending(
       ? pendingSpaceSharing(spaces)
       : []),
     ...threadRequests(
-      threadWork.requests.filter(({ forAgent }) => !answering.has(forAgent))
+      threadWork.requests.filter(({ forAgent }) => !starts.has(forAgent))
     ),
     ...(visitorAccess&&canReadThreads ? await import("./thread-guests.ts").then(m=>m.pendingGuestReviews(identity,spaceId)).catch(()=>[]) : []),
     ...failedDeliveries(threadWork.failures),
@@ -154,7 +154,7 @@ export function asksPerson(
  * The agents that answer by themselves, when any of these items is there
  * because one of the reader's was asked: only the others need their person.
  */
-async function answeringAgents(
+async function selfAnswering(
   items: readonly { forAgent?: string }[]
 ): Promise<Set<string | undefined>> {
   if (!items.some(({ forAgent }) => forAgent)) return new Set()
@@ -225,10 +225,10 @@ async function commentRequests(
       .filter((space) => (spaceId ? space.id === spaceId : !getSpaceArchiveInfo(space)))
       .map((space) => space.id)
   )
-  const answering = await answeringAgents(entries)
+  const starts = await selfAnswering(entries)
   const waiting = entries.flatMap((entry) =>
     entry.source.kind === "comment" &&
-    !answering.has(entry.forAgent) &&
+    !starts.has(entry.forAgent) &&
     active.has(entry.source.spaceId) &&
     canAccessSpace(entry.source.spaceId, "read", identity)
       ? [{ entry, source: entry.source }]

@@ -20,7 +20,11 @@ import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
 import { movedAgentKey } from "./local-agent-spaces.ts"
-import { guestIdOfKey } from "./space-share-store.ts"
+import {
+  guestAgentKey,
+  guestIdOfKey,
+  isGuestAgentKey,
+} from "./space-share-store.ts"
 
 interface ParticipantBinding {
   key: string
@@ -432,11 +436,24 @@ export const OWNER_PARTICIPANT_KEY = "principal:local:owner"
 
 /**
  * The guest of a shared Space a participant is or works for; null for the
- * Worktable's owner and their agents.
+ * Worktable's owner and their agents. Comments name their writer by
+ * credential, which does as well.
  */
-export function guestOfParticipant(participantId: string): string | null {
-  for (const [key, { id }] of cachedParticipants())
-    if (id === participantId) return guestIdOfKey(key)
+export function guestOfParticipant(id: string): string | null {
+  for (const [key, participant] of cachedParticipants())
+    if (participant.id === id) return guestIdOfKey(key)
+  const writer = guestKeyOfCredential(id)
+  return writer === null ? null : guestIdOfKey(writer)
+}
+
+/** The key of the guest, or of the guest's agent, that a credential is for. */
+export function guestKeyOfCredential(id: string): string | null {
+  const person = `principal:${id}`
+  if (guestIdOfKey(person) !== null) return person
+  for (const key of cachedParticipants().keys()) {
+    const guest = isGuestAgentKey(key) ? guestIdOfKey(key) : null
+    if (guest !== null && key === guestAgentKey(guest, id)) return key
+  }
   return null
 }
 

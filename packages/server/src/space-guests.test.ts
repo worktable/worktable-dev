@@ -390,7 +390,8 @@ it("tells each person what the other answers, in a thread and on a comment", asy
   const scoutIdentity = (await verifyToken(token))!
   await runWithTeamIdentity(scoutIdentity, () => postThreadMessage(scoutIdentity, { spaceId: "house", threadId: first.threadId, responseTo: first.messageId, body: "Ordered", idempotencyKey: "ordered" }))
   expect(await waiting()).not.toContain("Order the hinges")
-  expect(await waiting()).toContain("And the paint")
+  await agentSays("worktable_annotations_write", { target: { type: "doc", docPath: "boiler" }, body: "Who lights it?", to: ["Scout"] })
+  expect(await waiting()).toEqual(expect.arrayContaining(["And the paint", "Who lights it?"]))
 })
 
 it("ends a guest's open page the moment the owner takes them out", async () => {

@@ -176,7 +176,7 @@ async function page(person: Person, href?: string) {
 const asOwner = <T>(work: () => Promise<T>) => runWithTeamIdentity(ownerIdentity(), work)
 
 it("lets the first person in, has the next wait, and forgets a link that stopped", async () => {
-  expect(await (await invite("look")).json()).toEqual({ share: share.id, space: { name: "House", icon: null, color: null }, owner: { name: "Olu" } })
+  expect(await (await invite("look")).json()).toEqual({ share: share.id, space: { name: "House", icon: null, color: expect.any(String) }, owner: { name: "Olu" } })
   expect(await (await invite("look", { subject: "user_owner", name: "Olu" } as Person)).json()).toMatchObject({ person: "owner" })
   expect((await rpc(ANA, "agent", "tools/list", {})).status).toBe(410)
   expect(await (await invite("join", ANA)).json()).toMatchObject({ person: "joined", space: { id: "house" } })
@@ -319,7 +319,7 @@ it("ends a guest's open page the moment the owner takes them out", async () => {
   const session = crypto.randomUUID()
   const opened = await ana.listen({ session, ack: null, open: [{ socket: "events", address: "/ws?spaceId=house" }] })
   const held = ana.listen({ session, ack: opened.seq })
-  await Bun.sleep(50)
+  expect(await Promise.race([held, Bun.sleep(50).then(() => "listening")])).toBe("listening")
   const [guest] = guestsIn(share)
   await setGuestStatus(guest!.id, "removed")
   const ended = await Promise.race([held, Bun.sleep(2_000).then(() => "still listening")])

@@ -71,7 +71,8 @@ export function routedLine(worktables: Listed[]): string {
           : JSON.stringify(worktable.name)
       return `${label} (@${worktable.handle}${worktable.isDefault ? ", your Default" : ""})`
     })
-  if (named.length === 1) return `${ROUTED_START}the Worktable ${named[0]}.`
+  if (named.length === 1)
+    return `${ROUTED_START}${worktables[0]!.shared ? "" : "the Worktable "}${named[0]}.`
   const list =
     named.length > 1 ? `: ${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : ""
   return `${ROUTED_START}several Worktables${list}. Don't move content between them unless the person asks.`

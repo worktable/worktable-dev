@@ -4,7 +4,7 @@ import { requireHumanWorkspaceOwner } from "../auth.ts"
 import { isHosted } from "../hosted.ts"
 import {
   decideSpaceGuest,
-    sharedSpaceContents,
+  sharedSpaceContents,
   shareSpace,
   spaceSharing,
   SpaceSharingError,

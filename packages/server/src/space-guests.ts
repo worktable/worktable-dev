@@ -29,6 +29,7 @@ import {
   type SpaceGuest,
   type SpaceShare,
 } from "./space-share-store.ts"
+import { recognitionColor } from "@worktable/types/recognition"
 import { resolveParticipant } from "./participant-store.ts"
 import { getSpaceArchiveInfo, readSpace } from "./store.ts"
 import { teamsEnabled } from "./team-database.ts"
@@ -63,9 +64,6 @@ async function standing(share: SpaceShare | null): Promise<SpaceShare | null> {
   return share.epoch === (await getWorkspaceCollaborationEpoch()) ? share : null
 }
 
-const spaceColor = (color: unknown) =>
-  typeof color === "string" && color ? color.slice(0, 64) : null
-
 /** How the shared Space looks, or null when it is gone or archived. */
 async function lookOf(share: SpaceShare) {
   const { data } = await runWithoutTeamIdentity(() => readSpace(share.spaceId))
@@ -74,7 +72,8 @@ async function lookOf(share: SpaceShare) {
   return {
     name: data.name.slice(0, 200),
     icon: data.icon?.slice(0, 64) ?? null,
-    color: spaceColor(data.settings["color"]),
+    // The color the app draws it in, its own pick for one never chosen.
+    color: recognitionColor(data.settings["color"], share.spaceId),
   }
 }
 

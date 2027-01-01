@@ -41,8 +41,10 @@ import {
 } from "./space-share-store.ts"
 import { getSpaceArchiveInfo, readSpace } from "./store.ts"
 import { teamsEnabled } from "./team-database.ts"
-import { scanThreadDigests } from "./thread-store.ts"
-import { listThreadParticipantsForDisplay } from "./thread-service.ts"
+import {
+  listThreadParticipantsForDisplay,
+  listThreads,
+} from "./thread-service.ts"
 
 /** Broken links and missing pictures named one by one. */
 const BROKEN_MAX = 50
@@ -97,7 +99,7 @@ export async function sharedSpaceContents(
     await Promise.all([
       readDocumentIdentities(spaceId),
       listRecordCollections(spaceId),
-      scanThreadDigests({ kind: "space", spaceId }),
+      listThreads(ownerIdentity(), { kind: "space", spaceId }),
       listAnnotations(spaceId, { includeResolved: true, limit: 1 }),
       getSpaceLinkGraph(spaceId),
     ])
@@ -122,10 +124,7 @@ export async function sharedSpaceContents(
   return {
     items,
     collections: collections.map(({ id, name, count }) => ({ id, name, count })),
-    threads: threads.threads.map(({ summary }) => ({
-      id: summary.id,
-      title: summary.title,
-    })),
+    threads: threads.map(({ id, title }) => ({ id, title })),
     comments: comments.total,
     archived: identities.archived.size,
     broken: graph.broken.slice(0, BROKEN_MAX).map(({ docPath, target }) => ({

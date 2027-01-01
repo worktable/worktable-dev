@@ -1022,6 +1022,18 @@ function awaitsConnector(
   )
 }
 
+/** Whether a guest's message waits that this agent's last claim couldn't take. */
+export async function guestMessageWaits(participantId: string): Promise<boolean> {
+  return serialized(async () =>
+    (await loadFile()).deliveries.some(
+      (record) =>
+        record.participantId === participantId &&
+        record.state === "queued" &&
+        awaitsConnector(record, {})
+    )
+  )
+}
+
 /**
  * A message carried to read in a turn that ended without an answer: it asks
  * nothing, so there is nothing to retry or confirm. It is let go.

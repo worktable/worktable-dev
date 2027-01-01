@@ -380,6 +380,7 @@ import {
   acceptDelivery,
   assignResponseRequest,
   claimNextDelivery,
+  passedOverGuest,
   replyToCommentBatch,
   failDelivery,
   listThreadParticipants,
@@ -1664,6 +1665,12 @@ async function _dispatchOperationInner(
       // interruption is an ordinary retry.
       if (delivery?.interrupted && context.surface !== "preview")
         delete delivery.interrupted
+      // An agent told only "nothing" tells its person nobody wrote.
+      if (!delivery && !parsed.guestMessages && (await passedOverGuest(identity)))
+        return {
+          delivery,
+          note: "A guest's message is waiting for you. Read it with worktable_pending, and answer it in its thread as a guest's question, not your person's.",
+        }
       return { delivery }
     }
     case "thread_delivery.accept": {

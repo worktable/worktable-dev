@@ -43,7 +43,7 @@ export function ShareSpaceAction({
     if (asked)
       void navigate({
         to: ".",
-        search: ({ share: _, ...rest }) => rest,
+        search: (search) => ({ ...search, share: undefined }),
         replace: true,
       })
   }

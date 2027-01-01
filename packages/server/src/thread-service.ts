@@ -69,6 +69,7 @@ import { hasWorkspaceOwnerAuthority } from "./owner-authority.ts"
 import {
   acceptThreadDelivery,
   claimThreadDelivery,
+  guestMessageWaits,
   commitThreadDeliveryReply,
   failThreadDelivery,
   getThreadActivities,
@@ -2785,6 +2786,11 @@ async function linesSeenBy(
     ))
       seen.add(id)
   return seen
+}
+
+/** Whether a claim that came back empty passed over a guest's message. */
+export async function passedOverGuest(identity: ThreadIdentity): Promise<boolean> {
+  return guestMessageWaits((await resolveParticipant(identity)).participant.id)
 }
 
 /** The next thread message or, when the runtime takes them, page of comments. */

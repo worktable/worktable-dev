@@ -7,7 +7,8 @@
 // There, typing waits in the panel for one Save (see `asks`).
 
 import { randomUUID } from "@/lib/client-id"
-import { callPanel } from "./host"
+import { guestSpace } from "@/lib/guest-space"
+import { callPanel, endGuestAccess } from "./host"
 import { sendAhead } from "./requests"
 import {
   AHEAD,
@@ -67,7 +68,7 @@ function newId(): string {
  * sent together, only the read comes back while the person is asked. Where
  * typing saves by itself, one slow answer alone doesn't end that.
  */
-let asks: boolean | null = null
+let asks: boolean | null = guestSpace ? false : null
 /** One slow answer may still be the connection's: a refusal or a second isn't. */
 let certain = false
 const watchers = new Set<() => void>()
@@ -134,6 +135,10 @@ async function sendTyping(args: object): Promise<"sent" | "kept" | "lost"> {
       answer === "refused" && before === false ? send() : answer
     )
     .finally(() => (answered = true))
+  if (guestSpace) {
+    const answer = await change
+    return answer === "refused" ? "lost" : answer
+  }
   let read = false
   const waiting = async () => {
     // Where the app didn't ask, only a slow answer raises the question again.
@@ -259,6 +264,10 @@ async function listen(): Promise<void> {
     if (mine !== round) return
     failures = 0
     if ("ended" in answer) {
+      if (guestSpace) {
+        endGuestAccess()
+        break
+      }
       lose()
       continue
     }
@@ -520,7 +529,7 @@ function pause(): void {
 
 function resume(): void {
   clearTimeout(away)
-  away = setTimeout(pause, AWAY_MS)
+  if (!guestSpace) away = setTimeout(pause, AWAY_MS)
   if (!paused) return
   paused = false
   if (!listening || sockets.size > 0) relisten()

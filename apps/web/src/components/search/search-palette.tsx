@@ -55,6 +55,7 @@ import { RecentOpenIcon } from "@/components/sidebar/recent-open-icon"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import { useSkillLibrariesEnabled } from "@/hooks/use-deployment-info"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { guestSpace } from "@/lib/guest-space"
 import { libraryKey } from "@/lib/library"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { searchQueryOptions, useSpaces, useWorkspace } from "@/lib/queries"
@@ -431,7 +432,7 @@ function PaletteBody({
   })
   const currentPath = useRouterState({ select: (s) => s.location.pathname })
   const workspace = useWorkspace().data
-  const worktableName = workspace?.name ?? "Worktable"
+  const worktableName = guestSpace?.space.name ?? workspace?.name ?? "Worktable"
   const { data: spaces } = useSpaces()
   const skillLibraries = useSkillLibrariesEnabled()
   const spacesById = useMemo(
@@ -565,7 +566,7 @@ function PaletteBody({
 
   const rows = useMemo<Row[]>(() => {
     if (!typed) {
-      if (scope) return []
+      if (scope || guestSpace) return []
       // Only pages in Spaces this person can still open.
       const reachable = recent
         .filter((open) => {
@@ -761,15 +762,17 @@ function PaletteBody({
               }
               returnFocus={input}
             />
-            <FilterMenu
-              label="Space"
-              anyLabel="Any Space"
-              value={spaceId}
-              valueLabel={spaceName}
-              options={spaceOptions}
-              onChange={onSpaceChange}
-              returnFocus={input}
-            />
+            {!guestSpace && (
+              <FilterMenu
+                label="Space"
+                anyLabel="Any Space"
+                value={spaceId}
+                valueLabel={spaceName}
+                options={spaceOptions}
+                onChange={onSpaceChange}
+                returnFocus={input}
+              />
+            )}
           </>
         )}
       </div>

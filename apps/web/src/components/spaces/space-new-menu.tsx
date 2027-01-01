@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import {
   lazy,
   Suspense,
@@ -15,6 +16,7 @@ import {
   Database,
   FileText,
   Monitor,
+  MessageCirclePlus,
   Pencil,
   Plus,
   Upload,
@@ -303,25 +305,42 @@ export function SpaceNewActions({
     <>
       <DropdownMenuItem onClick={() => newDoc(folder)}>
         <FileText className="mr-2 h-4 w-4" />
-        Doc
+        {guestSpace ? "New Doc" : "Doc"}
       </DropdownMenuItem>
-      {workspace?.storageVersion === 2 && (
+      {!guestSpace && workspace?.storageVersion === 2 && (
         <DropdownMenuItem onClick={() => setDrawingOpen(true)}>
           <Pencil className="mr-2 h-4 w-4" />
           Drawing
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem onClick={() => setWidgetOpen(true)}>
-        <AppWindow className="mr-2 h-4 w-4" />
-        HTML Doc
-      </DropdownMenuItem>
+      {!guestSpace && (
+        <DropdownMenuItem onClick={() => setWidgetOpen(true)}>
+          <AppWindow className="mr-2 h-4 w-4" />
+          HTML Doc
+        </DropdownMenuItem>
+      )}
       {filesOn && (
         <DropdownMenuItem onClick={() => picker.current?.click()}>
           <Upload className="mr-2 h-4 w-4" />
           Upload File
         </DropdownMenuItem>
       )}
-      {!folder && (
+      {!folder && guestSpace && (
+        <DropdownMenuItem
+          onClick={() =>
+            void navigate({
+              to: "/spaces/$spaceId/threads/$",
+              params: { spaceId, _splat: "" },
+              search: {},
+              state: { newThread: true },
+            })
+          }
+        >
+          <MessageCirclePlus className="mr-2 size-4" />
+          New Thread
+        </DropdownMenuItem>
+      )}
+      {!folder && !guestSpace && (
         <DropdownMenuItem onClick={() => setCollectionOpen(true)}>
           <Database className="mr-2 h-4 w-4" />
           Record Collection

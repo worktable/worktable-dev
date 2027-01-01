@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { useVisitorCommentsPanel } from "@/hooks/use-visitor-comments-panel"
 import { useVersionSnapshot } from "@/lib/version-history"
 import {
@@ -1007,7 +1008,8 @@ function WidgetDetailPage({
 
   const handleArchive = useCallback(async () => {
     try {
-      await archiveWidget(spaceId, widgetId)
+      if (guestSpace) await mutateDocument(spaceId, "archive", widgetId)
+      else await archiveWidget(spaceId, widgetId)
       await recheckPage()
       toast.success("HTML doc archived")
     } catch (err) {
@@ -1147,7 +1149,7 @@ function WidgetDetailPage({
           disabled={!validated}
         />
       ) : null}
-      {!readOnly ? (
+      {!readOnly && !guestSpace ? (
         <PageAccessRequests
           asks={page?.pageAccess?.asks}
           networkRequested={page?.networkRequested === true}

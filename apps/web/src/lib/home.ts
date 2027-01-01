@@ -44,9 +44,10 @@ export function homeFeedQueryOptions(options: HomeFeedOptions = {}) {
  * The newest runs of work and how busy each place was, kept current by the
  * Space's socket where there is one.
  */
-export function useHomeFeed(options: HomeFeedOptions = {}) {
+export function useHomeFeed(options: HomeFeedOptions = {}, enabled = true) {
   return useQuery({
     ...homeFeedQueryOptions(options),
+    enabled,
     placeholderData: keepPreviousData,
     // Home has no workspace-wide change feed yet, so it checks once a minute
     // while on screen, as Recent did before it.

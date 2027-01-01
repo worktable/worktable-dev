@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { useThreadGuests } from "./use-thread-guests"
 import { ThreadFeedback, type AddComment } from "./thread-feedback"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
@@ -974,7 +975,13 @@ function ThreadDetail({
     createMutations.create.isPending ||
     replyMutations.reply.isPending
   const selectedLocationLabel = locationLabel(selectedLocation)
-  const pageTitle = threadId ? thread?.title : "New thread"
+  const pageTitle = threadId
+    ? thread?.title
+    : guestSpace
+      ? showBack
+        ? "New Thread"
+        : "Threads"
+      : "New thread"
   const canRename = threadQuery.data?.canRename === true
   const chooseLifetime = lifetimeMutation.mutateAsync
 
@@ -1089,12 +1096,15 @@ function ThreadDetail({
               ...lifetimeActions(),
             ]
           : info,
-      primaryAction: {
-        label: "New thread",
-        displayLabel: "Thread",
-        icon: PlusIcon,
-        onClick: () => navigateNew(true),
-      },
+      primaryAction:
+        guestSpace && showBack && !threadId
+          ? undefined
+          : {
+              label: guestSpace ? "New Thread" : "New thread",
+              displayLabel: "Thread",
+              icon: PlusIcon,
+              onClick: () => navigateNew(true),
+            },
     })
     return () => setPageMeta(null)
   }, [

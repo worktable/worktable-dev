@@ -7,8 +7,11 @@ import { findTeamMemberById, listTeamMembers } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import { anyLocalSpaceLimits, localKeyReaches } from "./local-agent-spaces.ts"
 import {
+  guestAgentKey,
+  guestById,
   guestIdOf,
   guestIdOfKey,
+  isGuestAgentKey,
   guestSpace,
   openShare,
   spaceHadGuests,
@@ -1620,8 +1623,15 @@ export async function listThreadParticipants(
   const reader = identity ? guestIdOf(identity) : null
   if (reader !== null) {
     const shown = participantsOnSharedSpace(guestSpace(reader) ?? "", participants)
-    for (const { id } of participants.values())
+    for (const [key, { id }] of participants) {
       if (!shown.has(id)) withoutThreads.add(id)
+      // Former agents still identify their messages, but no longer answer.
+      if (isGuestAgentKey(key)) {
+        const guest = guestById(guestIdOfKey(key)!)
+        if (!guest?.answers || key !== guestAgentKey(guest.id, guest.answers.key))
+          withoutThreads.add(id)
+      }
+    }
   }
   return bindings
     .map((binding) => binding.participant)

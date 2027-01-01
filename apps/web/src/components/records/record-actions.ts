@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { Archive, Copy, Hash, RotateCcw, Trash } from "lucide-react"
 import { toast } from "@worktable/ui/components/sonner"
 import type { RecordFile } from "@worktable/types"
@@ -11,7 +12,7 @@ export function recordActions(
   actions: RecordPeekActions
 ): PageOverflowAction[] {
   const archived = Boolean(record.archive)
-  return [
+  const items: PageOverflowAction[] = [
     {
       id: "copy-id",
       label: "Copy Record ID",
@@ -55,4 +56,5 @@ export function recordActions(
       onSelect: () => actions.onDelete(record.id),
     },
   ]
+  return guestSpace ? items.filter((item) => item.id !== "delete") : items
 }

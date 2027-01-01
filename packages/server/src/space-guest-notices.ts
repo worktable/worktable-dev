@@ -9,21 +9,21 @@ import {
 import type { SpaceNotice } from "@worktable/hosted-contract"
 import { logError } from "./debug-log.ts"
 import { sendSpaceNotice } from "./linked-runtime.ts"
+import { hasPanelOpen } from "./mcp/panel/sockets.ts"
 import { cachedParticipants } from "./participant-store.ts"
 import { asksPerson } from "./pending.ts"
 import { onPendingChange, type PendingEntry } from "./pending-list.ts"
 import {
   guestPrincipalId,
+  guestSpace,
   guestsIn,
   openShare,
   type SpaceGuest,
 } from "./space-share-store.ts"
-import { wsManager } from "./ws.ts"
 
 /** Someone who has the Space open likely answers, or at least sees it, by then. */
 const HAS_IT_OPEN_MS = 10 * 60_000
-
-const keyOf = (guest: SpaceGuest) => `principal:${guestPrincipalId(guest.id)}`
+const AGAIN_MS = 5 * 60_000
 
 /** The guest an item in the pending list asks, when it asks one in person. */
 function guestAsked({ recipient, scope, source }: PendingEntry) {
@@ -34,8 +34,8 @@ function guestAsked({ recipient, scope, source }: PendingEntry) {
     guestsIn(share).find(
       (candidate) =>
         candidate.status === "joined" &&
-        cachedParticipants().get(keyOf(candidate))?.id ===
-          recipient.participantId
+        cachedParticipants().get(`principal:${guestPrincipalId(candidate.id)}`)
+          ?.id === recipient.participantId
     )
   return guest ? { guest, source } : null
 }
@@ -49,49 +49,68 @@ function pathOf(
     : `/spaces/${encodeURIComponent(spaceId)}/threads/${encodeURIComponent(source.threadId)}?message=${encodeURIComponent(source.messageId)}`
 }
 
-function tell(notice: SpaceNotice): void {
-  void sendSpaceNotice(notice).catch((error: unknown) => {
-    // It waits in the Space all the same.
-    console.warn("[space-guests] could not tell a guest:", logError(error))
-  })
+// What a guest is still to be told, by what it is about: until they have had
+// time to see it themselves, or while Cloud can't be reached.
+const held = new Map<string, ReturnType<typeof setTimeout>>()
+
+function drop(about: string): void {
+  clearTimeout(held.get(about))
+  held.delete(about)
+}
+
+/** Tells Cloud in `wait`, and again later while it can't. `notice` is null once it no longer holds. */
+function tell(
+  about: string,
+  notice: () => SpaceNotice | null,
+  wait: number
+): void {
+  drop(about)
+  const timer = setTimeout(() => {
+    held.delete(about)
+    const said = notice()
+    if (!said) return
+    void sendSpaceNotice(said).catch((error: unknown) => {
+      console.warn("[space-guests] could not tell a guest:", logError(error))
+      tell(about, notice, AGAIN_MS)
+    })
+  }, wait)
+  timer.unref?.()
+  held.set(about, timer)
 }
 
 /** The owner let this person in, who may have gone since they asked. */
-export function tellGuestLetIn({ share, subject }: SpaceGuest): void {
-  tell({ about: "joined", share, subject })
+export function tellGuestLetIn({ id, share, subject }: SpaceGuest): void {
+  tell(
+    id,
+    () =>
+      guestSpace(id) === null ? null : { about: "joined", share, subject },
+    0
+  )
 }
 
 /** Start telling guests what they are asked. Returns what stops it. */
 export function startSpaceGuestNotices(): () => void {
-  const held = new Map<string, ReturnType<typeof setTimeout>>()
-  const drop = (itemId: string) => {
-    clearTimeout(held.get(itemId))
-    held.delete(itemId)
-  }
   const stop = onPendingChange(({ type, entry }) => {
+    // Answered, resolved or taken back.
     if (type === "closed") return drop(entry.itemId)
     const asked = type === "added" ? guestAsked(entry) : null
     if (!asked || !asksPerson(asked.source)) return
     const { guest, source } = asked
-    const send = () => {
-      held.delete(entry.itemId)
-      // Taken out, or left, meanwhile.
-      if (!guestAsked(entry)) return
-      tell({
-        about: "asked",
-        share: guest.share,
-        subject: guest.subject,
-        from: source.from.name?.trim().slice(0, 200) || "Someone",
-        path: pathOf(guest.spaceId, source),
-      })
-    }
-    if (!wsManager.hasPerson(keyOf(guest))) return send()
-    const timer = setTimeout(send, HAS_IT_OPEN_MS)
-    timer.unref?.()
-    held.set(entry.itemId, timer)
+    tell(
+      entry.itemId,
+      () =>
+        guestAsked(entry) && {
+          about: "asked",
+          share: guest.share,
+          subject: guest.subject,
+          from: source.from.name?.trim().slice(0, 200) || "Someone",
+          path: pathOf(guest.spaceId, source),
+        },
+      hasPanelOpen(guestPrincipalId(guest.id)) ? HAS_IT_OPEN_MS : 0
+    )
   })
   return () => {
     stop()
-    for (const itemId of [...held.keys()]) drop(itemId)
+    for (const about of [...held.keys()]) drop(about)
   }
 }

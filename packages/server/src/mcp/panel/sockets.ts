@@ -123,6 +123,11 @@ function end(session: Session): void {
   session.wake?.()
 }
 
+/** Whether this person has Worktable's pages open beside a chat, or as a guest. */
+export function hasPanelOpen(principalId: string): boolean {
+  return [...sessions.keys()].some((key) => key.startsWith(`${principalId}\0`))
+}
+
 /** Ends every panel's sockets, when the server stops or its content is replaced. */
 export function endPanelSessions(): void {
   for (const session of [...sessions.values()]) end(session)

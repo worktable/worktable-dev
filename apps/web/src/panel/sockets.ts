@@ -8,7 +8,7 @@
 
 import { randomUUID } from "@/lib/client-id"
 import { guestSpace } from "@/lib/guest-space"
-import { callPanel, endGuestAccess } from "./host"
+import { callPanel } from "./host"
 import { sendAhead } from "./requests"
 import {
   AHEAD,
@@ -264,10 +264,7 @@ async function listen(): Promise<void> {
     if (mine !== round) return
     failures = 0
     if ("ended" in answer) {
-      if (guestSpace) {
-        endGuestAccess()
-        break
-      }
+      // For a guest who was taken out, the next call is refused.
       lose()
       continue
     }

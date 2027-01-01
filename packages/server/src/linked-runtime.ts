@@ -41,6 +41,7 @@ import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { linkedConnectorBinary } from "./linked-connector.ts"
 import { setLinkedSharing, setLinkedSpaceGuests } from "./linked-sharing.ts"
+import { takeGuestsLeft } from "./space-guests.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { invalidateAllDocumentShares } from "./share-store.ts"
 import { revokeAllLinks } from "./share-links-lifecycle.ts"
@@ -290,7 +291,7 @@ export function sendLinkedGrokEmailWake(
   return tellCloud(GROK_LINKED_EMAIL_WAKE_PATH, wake, options)
 }
 
-/** Something a guest of a shared Space should be emailed. */
+/** Something a guest of a shared Space should be emailed. Fails when it may work later. */
 export async function sendSpaceNotice(notice: SpaceNotice): Promise<void> {
   const response = await tellCloud(
     SPACE_NOTICES_PATH,
@@ -298,7 +299,12 @@ export async function sendSpaceNotice(notice: SpaceNotice): Promise<void> {
     { fetch, signal: AbortSignal.timeout(15_000) }
   )
   await response.body?.cancel()
-  if (!response.ok) throw new Error(`Cloud answered ${response.status}`)
+  if (response.ok) return
+  const refused = `Cloud answered ${response.status}`
+  // It won't take this one later either.
+  if (response.status === 400 || response.status === 404)
+    console.warn("[linked] a guest was not told:", refused)
+  else throw new Error(refused)
 }
 
 async function tellCloud(
@@ -1039,6 +1045,10 @@ function launch(): void {
               // Auto-reply reads On, and held events go, only once agents
               // can reach this device.
               ingress.setOnline(online)
+              if (reply.spaceGuestsLeft?.length)
+                await takeGuestsLeft(reply.spaceGuestsLeft).catch((error: unknown) => {
+                  console.warn("[linked] could not note guests who left:", logError(error))
+                })
               setLinkedSpaceGuests(
                 reply.spaceGuests && !teamsEnabled()
                   ? {

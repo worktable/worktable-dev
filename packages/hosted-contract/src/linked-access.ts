@@ -442,6 +442,12 @@ const LinkedHostReplyBase = z.object({
   members: z.array(LinkedMember).max(200).optional().catch(undefined),
   /** Cloud serves Spaces this Worktable's owner shares by link. */
   spaceGuests: z.boolean().optional(),
+  /** Guests who left a shared Space while this Worktable was away. */
+  spaceGuestsLeft: z
+    .array(z.object({ share: SpaceShareId, subject: SpaceGuestPerson.shape.subject }))
+    .max(100)
+    .optional()
+    .catch(undefined),
 })
 /** MCP-only deployments need no public document-sharing origins. */
 export const LinkedHostReply = z.union([

@@ -190,6 +190,16 @@ export async function answerSpaceGuest(
   )
 }
 
+/** These guests left while this Worktable was away, as Cloud now says. */
+export async function takeGuestsLeft(
+  left: readonly { share: string; subject: string }[]
+): Promise<void> {
+  for (const { share, subject } of left) {
+    const guest = guestInShare(share, subject)
+    if (guest) await setGuestStatus(guest.id, "left")
+  }
+}
+
 /**
  * Makes a guest, and the agent that answers for them, someone others in the
  * Space can write to, before they have written anything themselves.

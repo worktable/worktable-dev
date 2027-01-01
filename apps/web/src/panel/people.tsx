@@ -22,17 +22,16 @@ import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { guestSpace } from "@/lib/guest-space"
 import { useWorkspace } from "@/lib/queries"
 import { useThreadParticipants } from "@/lib/threads-queries"
+import {
+  guestAgentsQuery,
+  knowsGuestAgents,
+  type GuestAgents,
+} from "./guest-agent"
 import { loader, openOutside } from "./host"
-
-interface AgentChoice {
-  agents: { key: string; name: string }[]
-  answers: string | null
-  connect: string
-}
 
 export default function People({ onClose }: { onClose: () => void }) {
   const { space, owner } = guestSpace!
-  const cloud = loader.host()?.hostCapabilities?.worktable?.space === true
+  const cloud = knowsGuestAgents()
   const me = useWorkspace().data?.person
   const members = useThreadParticipants({ kind: "space", spaceId: space.id })
   const others = members.data?.participants ?? []
@@ -52,17 +51,15 @@ export default function People({ onClose }: { onClose: () => void }) {
     ...(me ? [{ kind: "human" as const, id: me.id, name: me.name }] : []),
   ]
   const choice = useQuery({
-    queryKey: ["guest-agent", space.id],
-    queryFn: () => loader.request<AgentChoice>("worktable/space", {}),
+    ...guestAgentsQuery,
     enabled: cloud,
-    gcTime: 0,
-    retry: false,
+    refetchOnMount: "always",
   })
   const change = useMutation({
     mutationFn: (key: string | null) =>
-      loader.request<AgentChoice>("worktable/space/answers", { key }),
+      loader.request<GuestAgents>("worktable/space/answers", { key }),
     onSuccess: (data, _, __, context) => {
-      context.client.setQueryData(["guest-agent", space.id], data)
+      context.client.setQueryData(guestAgentsQuery.queryKey, data)
       void members.refetch()
     },
     onError: () => toast.error("Couldn’t change your agent. Try again."),
@@ -127,9 +124,11 @@ export default function People({ onClose }: { onClose: () => void }) {
                 <h3 className="font-medium">Your Agent</h3>
                 {agent && (
                   <p className="text-muted-foreground">
-                    {agent.agents.length
-                      ? "Any of your agents can work here. People write to this one."
-                      : "It can work here too, and answer people."}
+                    {!agent.agents.length
+                      ? "It can work here too, and answer people."
+                      : agent.answers
+                        ? "Any of your agents can work here. People write to this one."
+                        : "Any of your agents can work here. People can’t write to them."}
                   </p>
                 )}
                 {agent ? (

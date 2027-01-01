@@ -104,6 +104,7 @@ export function SpaceOverview({
   pins,
   onRetryPins,
   guestThreads,
+  guestEnd,
   canEdit,
 }: {
   spaceId: string
@@ -115,6 +116,7 @@ export function SpaceOverview({
   /** Set when the details failed, so the pins show a retry. */
   onRetryPins?: () => void
   guestThreads?: ReactNode
+  guestEnd?: ReactNode
   canEdit: boolean
 }) {
   const queryClient = useQueryClient()
@@ -389,6 +391,7 @@ export function SpaceOverview({
           )}
         </section>
         {records}
+        {guestEnd}
       </div>
     )
   }

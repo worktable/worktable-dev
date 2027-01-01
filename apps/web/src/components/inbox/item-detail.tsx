@@ -15,6 +15,8 @@ import {
   GuestReviews,
   JoinRequest,
   PausedComments,
+  SpaceGuestRequest,
+  SpaceQuiet,
   Undelivered,
   VisitorComments,
 } from "@/components/inbox/other-items"
@@ -63,6 +65,10 @@ export function ItemDetail({
       return <Undelivered item={item} onUndone={onUndone} />
     case "agentJoinRequest":
       return <JoinRequest item={item} onUndone={onUndone} />
+    case "spaceGuest":
+      return <SpaceGuestRequest item={item} onUndone={onUndone} />
+    case "spaceQuiet":
+      return <SpaceQuiet item={item} onUndone={onUndone} />
     case "visitorComments":
       return <VisitorComments item={item} onUndone={onUndone} />
     case "visitorCommentsPaused":

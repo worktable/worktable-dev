@@ -21,6 +21,8 @@ import {
 import { hasScope, type TokenIdentity } from "../../token-store.ts"
 import { wsManager } from "../../ws.ts"
 import { yjsManager } from "../../yjs-manager.ts"
+import { guestIdOf, guestSpace, onSpaceShareChange } from "../../space-share-store.ts"
+import { isGuestPage } from "../../written-in-app.ts"
 import type { PanelPerson } from "./person.ts"
 
 /** How long a listen call is held: well inside every app's and proxy's limit. */
@@ -121,10 +123,24 @@ function end(session: Session): void {
   session.wake?.()
 }
 
+/** Whether this person has Worktable's pages open beside a chat, or as a guest. */
+export function hasPanelOpen(principalId: string): boolean {
+  return [...sessions.keys()].some((key) => key.startsWith(`${principalId}\0`))
+}
+
 /** Ends every panel's sockets, when the server stops or its content is replaced. */
 export function endPanelSessions(): void {
   for (const session of [...sessions.values()]) end(session)
 }
+
+// A guest who is taken out, or whose Space stops being shared, hears nothing
+// more: the call they listen with ends now.
+onSpaceShareChange(() => {
+  for (const session of [...sessions.values()]) {
+    const guest = guestIdOf(session.identity)
+    if (guest !== null && guestSpace(guest) === null) end(session)
+  }
+})
 
 async function openSocket(
   session: Session,
@@ -163,8 +179,8 @@ async function openSocket(
     ...(session.app ? { actorApp: session.app } : {}),
     spaceId: doc?.spaceId ?? url.searchParams.get("spaceId") ?? "",
     ...access,
-    // The panel shows pages, not threads.
-    canReadThreads: false,
+    // In a chat app the panel shows pages, not threads.
+    canReadThreads: isGuestPage(identity) && access.canReadThreads,
   }
   socket.client = {
     data,

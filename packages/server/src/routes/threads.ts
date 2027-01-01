@@ -1,3 +1,4 @@
+import { openShare } from "../space-share-store.ts"
 import { manageGuests, openGuestFile, hasInvitations } from "./thread-guests.ts"
 import { Hono } from "hono"
 import { z } from "zod"
@@ -27,6 +28,7 @@ import {
   canAccessWorktableThreads,
 } from "../team-policy.ts"
 import {
+  changeThreadAgentReplies,
   assignResponseRequest,
   withdrawAsk,
   listThreadParticipantsForDisplay,
@@ -66,7 +68,7 @@ import {
 import { serveFile } from "../file-response.ts"
 import { denyPlayback, servePlayback } from "../media-playback.ts"
 import { contentHashOf, pinnedFileStream } from "../file-revision.ts"
-import { ThreadError, readThread, threadsDir } from "../thread-store.ts"
+import { ThreadError, readThread, threadForClient, threadsDir } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
 import {
   participantKey,
@@ -75,7 +77,7 @@ import {
 } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { alertsPhoneOf, noteThreadRead } from "../thread-alerts.ts"
-import { writtenInAppByPerson } from "../written-in-app.ts"
+import { personInApp } from "../written-in-app.ts"
 import { answerThreadQuestions } from "../thread-questions.ts"
 
 const PostThreadSchema = z.object({
@@ -588,7 +590,7 @@ for (const [action, run] of [
     const denied = requireThreadScope(c, "threads:write")
     if (denied) return denied
     // A person in the app: not an agent, and not a connected app's token.
-    if (!writtenInAppByPerson(c.get("identity")) || !canManageThreads(c)) {
+    if (!personInApp(c.get("identity")) || !canManageThreads(c)) {
       return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
     }
     const parsed = AskOfSchema.safeParse(await c.req.json().catch(() => null))
@@ -616,7 +618,7 @@ for (const [action, run] of [
 threadsRouter.put("/:threadId/place", async (c) => {
   const denied = requireThreadScope(c, "threads:read")
   if (denied) return denied
-  if (!writtenInAppByPerson(c.get("identity"))) {
+  if (!personInApp(c.get("identity"))) {
     return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
   }
   const parsed = PlaceSchema.safeParse(await c.req.json().catch(() => null))
@@ -702,7 +704,7 @@ threadsRouter.get("/:threadId", async (c) => {
     })
     // What a person opens in the app, they have seen: replies to them on
     // this page wait no more. Agents' reads count through their tools.
-    const person = writtenInAppByPerson(c.get("identity"))
+    const person = personInApp(c.get("identity"))
     if (person) {
       await settleRepliesSeen(c.get("identity"), {
         kind: "thread",
@@ -713,9 +715,23 @@ threadsRouter.get("/:threadId", async (c) => {
     return c.json({
       ...read,
       canRename: canManageThreads(c),
+      canStopAgents: Boolean(personInApp(c.get("identity")) && canManageThreads(c) && c.req.param("spaceId") && openShare(c.req.param("spaceId")!)),
       ...((await hasInvitations(c, read.thread.id)) ? { hasGuests: true } : {}),
       ...(person && alertsPhoneOf(c.get("identity")) ? { tellRead: true } : {}),
     })
+  } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
+threadsRouter.put("/:threadId/agents", async (c) => {
+  if (!personInApp(c.get("identity")) || !canManageThreads(c))
+    return c.json({ error: "Only a person can stop or let agents reply.", code: "FORBIDDEN" }, 403)
+  const parsed = z.object({ stopped: z.boolean() }).safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: "Choose whether agents are stopped.", code: "VALIDATION_ERROR" }, 400)
+  try {
+    const thread = await changeThreadAgentReplies(c.get("identity"), { location: routeLocation(c), threadId: c.req.param("threadId"), stopped: parsed.data.stopped })
+    return c.json({ thread: threadForClient(thread) })
   } catch (error) {
     return errorResponse(c, error)
   }

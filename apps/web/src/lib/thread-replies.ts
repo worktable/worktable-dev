@@ -1,4 +1,10 @@
-import type { ParticipantRef, Thread, ThreadActivity } from "@worktable/types"
+import type {
+  ParticipantRef,
+  Thread,
+  ThreadActivity,
+  ThreadLocation,
+} from "@worktable/types"
+import type { WorkspaceInfo } from "./api"
 
 export function availableParticipantSelection(
   participants: ParticipantRef[],
@@ -7,6 +13,32 @@ export function availableParticipantSelection(
   return participants.some((participant) => participant.id === selectedId)
     ? selectedId
     : ""
+}
+
+/** A draft for No one, where one left alone would be for the other person. */
+export const CHOSE_NO_ONE = "none"
+
+/**
+ * Who a new thread in a shared Space is for unless changed: for a guest, the
+ * person who shared it; for that person, their only guest.
+ */
+export function sharedSpacePerson(
+  participants: ParticipantRef[],
+  workspace: WorkspaceInfo | undefined,
+  location: ThreadLocation
+): string {
+  if (workspace?.sharedSpace)
+    return availableParticipantSelection(
+      participants,
+      workspace.presentations?.["local:owner"]?.id ?? ""
+    )
+  if (
+    location.kind !== "space" ||
+    !workspace?.sharedSpaces?.spaces[location.spaceId]
+  )
+    return ""
+  const people = participants.filter(({ kind }) => kind === "human")
+  return people.length === 1 ? people[0]!.id : ""
 }
 
 export function pendingHumanReplyTarget(

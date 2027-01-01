@@ -17,6 +17,7 @@ import type { GuestAction } from "@/components/threads/use-thread-guests"
 import { dropPending, pendingKey } from "@/lib/activity"
 import { closedHere, holdSend } from "@/lib/held-send"
 import { HttpError, fetchJSON } from "@/lib/http"
+import { useChangeSharing } from "@/lib/space-sharing"
 import { itemWords } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
 import { updateShareLink } from "@/lib/share-link-management-api"
@@ -161,6 +162,83 @@ export function JoinRequest({
           />
         ))}
       </div>
+    </ItemFrame>
+  )
+}
+
+/** Someone with a shared Space's link, after the first person used it. */
+export function SpaceGuestRequest({
+  item,
+  onUndone,
+}: {
+  item: Kind<"spaceGuest">
+  onUndone: () => void
+}) {
+  const changeSharing = useChangeSharing(item.spaceId)
+  const close = useClose(item, onUndone)
+  const decide = (status: "joined" | "removed") => () =>
+    changeSharing({ action: "guest", guestId: item.guestId, status })
+  const { title } = itemWords(item, (actor) => actor.name ?? "")
+  return (
+    <ItemFrame
+      item={item}
+      aside={{
+        label: "Decline",
+        run: () => close(`Declined ${item.guestName}`, decide("removed")),
+      }}
+      footer={
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() => close(`Let ${item.guestName} in`, decide("joined"))}
+        >
+          Let In
+        </Button>
+      }
+    >
+      <Asks>{title}</Asks>
+      {item.guestEmail && <Context>{item.guestEmail}</Context>}
+    </ItemFrame>
+  )
+}
+
+/** A shared Space no guest has been in for a month. Asked once. */
+export function SpaceQuiet({
+  item,
+  onUndone,
+}: {
+  item: Kind<"spaceQuiet">
+  onUndone: () => void
+}) {
+  const changeSharing = useChangeSharing(item.spaceId)
+  const close = useClose(item, onUndone)
+  const { title } = itemWords(item, (actor) => actor.name ?? "")
+  return (
+    <ItemFrame
+      item={item}
+      aside={{
+        label: "Stop Sharing",
+        run: () =>
+          close("Stopped sharing", () =>
+            changeSharing({ action: "stop" })
+          ),
+      }}
+      footer={
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() =>
+            close("Still shared", () =>
+              changeSharing({ action: "keep" })
+            )
+          }
+        >
+          Keep Sharing
+        </Button>
+      }
+    >
+      <Asks>{title}</Asks>
+      <Context>No guest has been there for a month.</Context>
     </ItemFrame>
   )
 }

@@ -21,6 +21,7 @@ import {
 import { listDocuments, readDocumentCatalogSnapshot } from "./document-query.ts"
 import { listRecordCollectionNames } from "./record-store.ts"
 import { getSpaceArchiveInfo, listSpaces } from "./store.ts"
+import { canAccessWorktableThreads } from "./team-policy.ts"
 import { hasScope } from "./token-store.ts"
 
 export interface ActivityFeedOptions {
@@ -47,9 +48,10 @@ async function visibleSpacesFor(spaceId?: string): Promise<Set<string>> {
   )
 }
 
-/** Event kinds the reader's scopes let them open. */
+/** Event kinds the reader's scopes and access let them open. */
 function scopeFilters(scopes: string[]) {
   return {
+    worktableThreads: canAccessWorktableThreads("read"),
     includeThreads: hasScope(scopes, "threads:read"),
     includeRecords: hasScope(scopes, "records:read"),
     includeComments: hasScope(scopes, "annotations:read"),

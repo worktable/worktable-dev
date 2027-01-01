@@ -1,4 +1,6 @@
 import type { SpaceView } from "@/lib/api"
+import { ShareSpaceAction } from "./share-space-action"
+import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import { Link, useNavigate, useSearch } from "@tanstack/react-router"
 import {
@@ -99,6 +101,7 @@ export function SpaceOverview({
   spaceName,
   pins,
   onRetryPins,
+  guestThreads,
   canEdit,
 }: {
   spaceId: string
@@ -109,6 +112,7 @@ export function SpaceOverview({
   pins: WithPicture<WithContentRevision<ResolvedStartHerePin>>[] | undefined
   /** Set when the details failed, so the pins show a retry. */
   onRetryPins?: () => void
+  guestThreads?: ReactNode
   canEdit: boolean
 }) {
   const queryClient = useQueryClient()
@@ -116,7 +120,7 @@ export function SpaceOverview({
   const { data: documentItems, isPending: documentsPending } =
     useDocuments(spaceId)
   const { data: collections } = useRecordCollections(spaceId)
-  const feed = useHomeFeed({ spaceId })
+  const feed = useHomeFeed({ spaceId }, !guestThreads)
 
   const documents = useMemo(
     () => currentDocuments(documentItems),
@@ -233,6 +237,9 @@ export function SpaceOverview({
     )
   }
 
+  const share = space && !getSpaceArchiveInfo(space) && (
+    <ShareSpaceAction spaceId={spaceId} name={space.name} mobile={isMobile} />
+  )
   const header = (
     <header className="flex items-start justify-between gap-4">
       {spaceName === undefined ? (
@@ -248,17 +255,20 @@ export function SpaceOverview({
           </h1>
         </div>
       )}
-      {canEdit && (
-        <SpaceNewMenu
-          spaceId={spaceId}
-          trigger={
-            <Button size="sm" className="shrink-0">
-              <Plus className="size-4" />
-              New
-            </Button>
-          }
-        />
-      )}
+      <div className="flex shrink-0 items-center gap-2">
+        {share}
+        {canEdit && (
+          <SpaceNewMenu
+            spaceId={spaceId}
+            trigger={
+              <Button size="sm" className="shrink-0">
+                <Plus className="size-4" />
+                New
+              </Button>
+            }
+          />
+        )}
+      </div>
     </header>
   )
 
@@ -353,6 +363,26 @@ export function SpaceOverview({
     </section>
   )
 
+  if (guestThreads) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-7 px-4 pt-4 pb-8 sm:px-8 sm:pt-8">
+        {pinned}
+        {guestThreads}
+        <section aria-label="Files">
+          <h2 className={cn(sectionHeading, "mb-3")}>Files</h2>
+          {documentsPending ? (
+            <FileRowsSkeleton />
+          ) : files.length ? (
+            <FileRows spaceId={spaceId} files={files} />
+          ) : (
+            <EmptyPlace icon={Folder} title="No files yet" />
+          )}
+        </section>
+        {records}
+      </div>
+    )
+  }
+
   if (isMobile) {
     return (
       <div className="@container/page space-y-9 px-4 pb-8">
@@ -362,21 +392,24 @@ export function SpaceOverview({
         <MemberWelcome spaceId={spaceId} />
         <PhoneTabs
           actions={
-            canEdit && (
-              <SpaceNewMenu
-                spaceId={spaceId}
-                trigger={
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label="New"
-                    className="mr-2 size-11 text-primary-text"
-                  >
-                    <Plus className="size-4" />
-                  </Button>
-                }
-              />
-            )
+            <div className="flex items-center">
+              {share}
+              {canEdit && (
+                <SpaceNewMenu
+                  spaceId={spaceId}
+                  trigger={
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="New"
+                      className="mr-2 size-11 text-primary-text"
+                    >
+                      <Plus className="size-4" />
+                    </Button>
+                  }
+                />
+              )}
+            </div>
           }
           latest={
             <>

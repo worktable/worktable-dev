@@ -192,8 +192,12 @@ export function ThreadParticipantAvatar({
     return (
       <AgentAvatar
         name={current?.name ?? participant.name}
-        // A sign-in agent (Claude, ChatGPT on Cloud) has no agent record here.
-        platform={current?.platform ?? platformForName(participant.name)}
+        // A guest's agent has no local platform record. Look up the app
+        // in “Ana's ChatGPT” while keeping the full name on the avatar.
+        platform={
+          current?.platform ??
+          platformForName(participant.name.replace(/^\S+'s /, ""))
+        }
         icon={current?.icon}
         className={className}
       />

@@ -27,7 +27,7 @@ import {
 } from "./thread-service.ts"
 import { threadFilesIn } from "./thread-files.ts"
 import { ThreadError, readThread, withdrawThreadAsk } from "./thread-store.ts"
-import { writtenInAppByPerson } from "./written-in-app.ts"
+import { personInApp } from "./written-in-app.ts"
 
 /** A question as an agent writes it: choices and links by name. */
 export interface AskedQuestion {
@@ -264,7 +264,7 @@ export async function answerThreadQuestions(
     idempotencyKey: string
   }
 ) {
-  if (!writtenInAppByPerson(identity))
+  if (!personInApp(identity))
     throw new ThreadError("FORBIDDEN", "Only a person can answer in the app.")
   const thread = await readThread(input.location, input.threadId)
   const asked = threadQuestions(thread)[input.messageId]

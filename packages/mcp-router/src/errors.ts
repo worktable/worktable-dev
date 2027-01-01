@@ -18,7 +18,7 @@ export interface RouterError {
 }
 
 type Named = Pick<WorktableEntry, "handle" | "name" | "isDefault">
-type Kinded = Named & Pick<WorktableEntry, "kind">
+type Kinded = Named & Pick<WorktableEntry, "kind" | "shared">
 
 function listed(worktables: Named[]): RouterError["worktables"] {
   return worktables.map(({ handle, name, isDefault }) => ({ handle, name, isDefault }))
@@ -129,6 +129,7 @@ function and(items: string[]): string {
 }
 
 function kindOf(worktable: Kinded): string {
+  if (worktable.shared) return "a Space shared with the person"
   return worktable.kind === "team" ? "a Team Worktable" : "a personal Worktable"
 }
 

@@ -73,6 +73,7 @@ interface OutgoingMessage {
     | "participants_update"
     | "spaces_changed"
     | "share_policy_changed"
+    | "space_sharing_changed"
     | "navigation_changed"
     | "setup_changed"
     | "thread_guests_changed"
@@ -529,6 +530,7 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
     case "thread_guests_changed":
     case "visitor_comments_changed":
     case "pending_changed":
+    case "space_sharing_changed":
       // These private events are sent to people by name, never broadcast.
       return false
     // People's own settings and sharing; agents have no use for either.

@@ -1,3 +1,5 @@
+import { guestSpace } from "@/lib/guest-space"
+import { guestHome, guestFolder } from "./guest-pages"
 import { useQuery } from "@tanstack/react-query"
 import {
   Link,
@@ -5,6 +7,7 @@ import {
   useCanGoBack,
   useParams,
   useRouter,
+  useLocation,
 } from "@tanstack/react-router"
 import {
   ArrowLeft,
@@ -13,7 +16,13 @@ import {
   MessageCirclePlus,
   type LucideIcon,
 } from "lucide-react"
-import { useEffect, useState, useSyncExternalStore } from "react"
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { Button } from "@worktable/ui/components/button"
 import { Toaster, toast } from "@worktable/ui/components/sonner"
 import { PageHeaderActions } from "@/components/page-header-actions"
@@ -35,6 +44,14 @@ import {
 } from "./host"
 import { current } from "./links"
 import { saveTyping, typingState, watchTyping } from "./sockets"
+
+const GuestHomeHeader = lazy(() =>
+  guestHome().then((module) => ({ default: module.GuestHomeHeader }))
+)
+
+const FolderActions = lazy(() =>
+  guestFolder().then((module) => ({ default: module.FolderActions }))
+)
 
 function useHostContext(): HostContext {
   const [context, setContext] = useState(() => ({ ...loader.context() }))
@@ -127,26 +144,66 @@ function SaveButton() {
   )
 }
 
-/** The app around a page in the panel: one row, then the page. */
-export function PanelShell() {
+function GuestHeader({ isMobile }: { isMobile: boolean }) {
   const router = useRouter()
   const canGoBack = useCanGoBack()
   const title = usePageTitle()
-  const isMobile = useIsMobile()
-  useMobileVisualViewport(isMobile)
-  const context = useHostContext()
-  const { theme, setTheme } = useTheme()
-  const hostTheme = context.theme === "dark" ? "dark" : "light"
+  const { href, pathname, state } = useLocation()
+  const backToList = usePageMeta()?.backToList
+  const home = "/spaces/" + encodeURIComponent(guestSpace!.space.id)
+  const atHome = pathname === home || pathname === home + "/"
+  const folder = pathname.startsWith(home + "/folders")
+  const pageName = atHome
+    ? guestSpace!.space.name
+    : (title ?? guestSpace!.space.name)
   useEffect(() => {
-    if (theme !== hostTheme) setTheme(hostTheme)
-  }, [theme, hostTheme, setTheme])
-  const mainRef = useScrollFade<HTMLElement>()
-  useEffect(() => {
-    loader.ready()
-    const timer = setTimeout(() => void loadCommentBox(), 2_000)
-    return () => clearTimeout(timer)
-  }, [])
+    if (pathname !== "/")
+      loader.notify("worktable/location", { href, title: pageName })
+  }, [href, pathname, pageName])
+  return atHome ? (
+    <Suspense fallback={null}>
+      <GuestHomeHeader />
+    </Suspense>
+  ) : (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-11 shrink-0"
+        aria-label="Back"
+        onClick={() => {
+          if (backToList && !state.newThread && /\/threads\/?$/.test(pathname))
+            backToList.onClick()
+          else if (canGoBack) router.history.back()
+          else router.history.replace(home)
+        }}
+      >
+        <ArrowLeft />
+      </Button>
+      <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
+        {pageName}
+      </h1>
+      {folder ? (
+        <Suspense fallback={null}>
+          <FolderActions />
+        </Suspense>
+      ) : (
+        <PageHeaderActions isMobile={isMobile} inPanel />
+      )}
+    </>
+  )
+}
 
+function ChatHeader({
+  isMobile,
+  context,
+}: {
+  isMobile: boolean
+  context: HostContext
+}) {
+  const router = useRouter()
+  const canGoBack = useCanGoBack()
+  const title = usePageTitle()
   const add = async () => {
     const quote = window.getSelection()?.toString().trim().slice(0, 8_000)
     try {
@@ -162,9 +219,83 @@ export function PanelShell() {
   }
 
   return (
+    <>
+      {canGoBack ? (
+        <HeaderButton
+          label="Back"
+          icon={ArrowLeft}
+          onClick={() => router.history.back()}
+        />
+      ) : (
+        <Link
+          to="/"
+          aria-label="Recent pages"
+          className="flex size-8 shrink-0 items-center justify-center"
+        >
+          <WorktableAppIcon className="size-6" />
+        </Link>
+      )}
+      <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-medium">
+        {title}
+      </h1>
+      <SaveButton />
+      <PageHeaderActions isMobile={isMobile} inPanel />
+      {canAddToChat() ? (
+        <HeaderButton
+          label="Add to Chat"
+          icon={MessageCirclePlus}
+          onClick={() => void add()}
+        />
+      ) : null}
+      <HeaderButton
+        label="Open in Worktable"
+        icon={ExternalLink}
+        onClick={() => openOutside(worktableUrl(current(router)))}
+      />
+      {context.displayMode === "inline" &&
+      context.availableDisplayModes?.includes("fullscreen") ? (
+        <HeaderButton
+          label="Expand"
+          icon={Maximize2}
+          onClick={() =>
+            void loader
+              .request("ui/request-display-mode", { mode: "fullscreen" })
+              .catch(() => {})
+          }
+        />
+      ) : null}
+    </>
+  )
+}
+
+/** The app around a page in the panel: one row, then the page. */
+export function PanelShell() {
+  const isMobile = useIsMobile()
+  useMobileVisualViewport(isMobile)
+  const context = useHostContext()
+  const { theme, setTheme } = useTheme()
+  const hostTheme = context.theme === "dark" ? "dark" : "light"
+  useEffect(() => {
+    if (theme !== hostTheme) setTheme(hostTheme)
+  }, [theme, hostTheme, setTheme])
+  const mainRef = useScrollFade<HTMLElement>()
+  useEffect(() => {
+    loader.ready()
+    if (guestSpace) return
+    const timer = setTimeout(() => void loadCommentBox(), 2_000)
+    return () => clearTimeout(timer)
+  }, [])
+
+  return (
     <div
       className="flex h-dvh flex-col overflow-hidden bg-background text-foreground antialiased"
       style={{
+        ...(guestSpace && isMobile
+          ? {
+              height: "var(--app-visual-viewport-height, 100dvh)",
+              marginTop: "var(--app-visual-viewport-offset-top, 0px)",
+            }
+          : {}),
         paddingTop: "var(--host-inset-top, 0px)",
         paddingRight: "var(--host-inset-right, 0px)",
         paddingBottom: "var(--host-inset-bottom, 0px)",
@@ -175,50 +306,11 @@ export function PanelShell() {
         data-worktable-app-header
         className="flex h-12 shrink-0 items-center gap-1 px-2 select-none print:hidden"
       >
-        {canGoBack ? (
-          <HeaderButton
-            label="Back"
-            icon={ArrowLeft}
-            onClick={() => router.history.back()}
-          />
+        {guestSpace ? (
+          <GuestHeader isMobile={isMobile} />
         ) : (
-          <Link
-            to="/"
-            aria-label="Recent pages"
-            className="flex size-8 shrink-0 items-center justify-center"
-          >
-            <WorktableAppIcon className="size-6" />
-          </Link>
+          <ChatHeader isMobile={isMobile} context={context} />
         )}
-        <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-medium">
-          {title}
-        </h1>
-        <SaveButton />
-        <PageHeaderActions isMobile={isMobile} inPanel />
-        {canAddToChat() ? (
-          <HeaderButton
-            label="Add to Chat"
-            icon={MessageCirclePlus}
-            onClick={() => void add()}
-          />
-        ) : null}
-        <HeaderButton
-          label="Open in Worktable"
-          icon={ExternalLink}
-          onClick={() => openOutside(worktableUrl(current(router)))}
-        />
-        {context.displayMode === "inline" &&
-        context.availableDisplayModes?.includes("fullscreen") ? (
-          <HeaderButton
-            label="Expand"
-            icon={Maximize2}
-            onClick={() =>
-              void loader
-                .request("ui/request-display-mode", { mode: "fullscreen" })
-                .catch(() => {})
-            }
-          />
-        ) : null}
       </header>
       <main
         ref={mainRef}
@@ -249,12 +341,14 @@ export function PageFailed({ reset }: { reset: () => void }) {
 }
 
 /** Shown when this Worktable was replaced or updated, or access to it ended. */
-export function PanelEnded() {
+export function PanelEnded({ guest = false }: { guest?: boolean }) {
   // It can come before any page did, with the loader still covering this.
   useEffect(() => loader.ready(), [])
   return (
     <p className="flex h-dvh items-center justify-center p-6 text-center text-sm text-muted-foreground">
-      This Worktable changed. Open the page again from the conversation.
+      {guest
+        ? "This Space is no longer shared with you."
+        : "This Worktable changed. Open the page again from the conversation."}
     </p>
   )
 }

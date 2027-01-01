@@ -21,7 +21,11 @@ import { accessSnapshot } from "./team-access.ts"
 import { requireTeamDatabase, teamsEnabled } from "./team-database.ts"
 import { invitationDetails } from "./team-invitations.ts"
 import { findTeamMember, findTeamMemberById } from "./team-members.ts"
-import { currentRequestIdentity, teamMemberForIdentity } from "./team-policy.ts"
+import {
+  currentRequestIdentity,
+  isSpaceGuest,
+  teamMemberForIdentity,
+} from "./team-policy.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { wsManager } from "./ws.ts"
 
@@ -38,6 +42,8 @@ export const OWNER_SETUP_KEY = "owner"
 export function setupKeyForIdentity(
   identity: TokenIdentity | undefined
 ): string | null {
+  // A guest's work never counts as the owner's own first steps.
+  if (identity && isSpaceGuest(identity)) return null
   if (!teamsEnabled()) return OWNER_SETUP_KEY
   if (!identity) return null
   if (identity.agent || identity.principal.type !== "human") {

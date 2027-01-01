@@ -32,7 +32,7 @@ import { noteAllSpacesChanged } from "../workspace-read-model.ts";
 import { invalidateLinkGraph } from "../link-graph.ts";
 import { notifyWorkspaceChange } from "../workspace-events.ts";
 import { listSpaces } from "../store.ts";
-import { teamMemberForIdentity } from "../team-policy.ts";
+import { isSpaceGuest, teamMemberForIdentity } from "../team-policy.ts";
 import { memberAccess } from "../team-access.ts";
 import { normalizePublicUrl } from "../public-origin.ts";
 import { hasOwnerPassword } from "../session-store.ts";
@@ -300,6 +300,14 @@ systemRouter.get("/deployment", (c) => {
     publicSurfaceAuthRequired()
   )
     deployment.capabilities.threadSharingPolicy = true;
+  if (isSpaceGuest(c.get("identity"))) {
+    Object.assign(deployment.capabilities, {
+      sharedThreads: false,
+      documentSharing: false,
+      skillLibraries: false,
+      help: false,
+    });
+  }
   deployment.capabilities.shareLinks =
     deployment.capabilities.shareLinks && managesShareLinks(c);
   // Usage analytics is each Cloud person's own choice, members included.
@@ -460,7 +468,12 @@ systemRouter.post("/update", async (c) => {
 // Same open gate as /version: these are non-sensitive user preferences, and the
 // dialog must render them before any owner-gated mutation.
 systemRouter.get("/settings", (c) => {
-  return c.json(withEnvironmentOverrides(getServerSettings()));
+  const settings = getServerSettings();
+  // A guest of a shared Space writes with the same editor; the rest is about
+  // the machine and the Worktable around it.
+  if (isSpaceGuest(c.get("identity")))
+    return c.json({ version: settings.version, editor: settings.editor });
+  return c.json(withEnvironmentOverrides(settings));
 });
 
 /** The stored settings plus what the process environment overrides, so each

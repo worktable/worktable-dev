@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { useSpace } from "@/lib/queries"
 import { Suspense, useEffect, useRef, useState } from "react"
 import type { ComponentProps, ReactNode } from "react"
@@ -322,7 +323,10 @@ export function DocumentOrganizeMenuItems({
   path: string
   separatorBefore: boolean
 }) {
-  const actions = useDocumentOrganizeActions(spaceId, path)
+  const actions = useDocumentOrganizeActions(spaceId, path).filter(
+    ({ id }) =>
+      !guestSpace || ["keep", "make-temporary", "pin", "unpin"].includes(id)
+  )
   if (actions.length === 0) return null
   return (
     <>

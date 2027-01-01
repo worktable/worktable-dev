@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { Link } from "@tanstack/react-router"
 import {
   ChevronLeft,
@@ -141,7 +142,7 @@ export default function NarrowFolderPage({
   const { label, items, loading, index, canEdit } = useFolder(spaceId, folder)
   const rowMenus = useRowMenuFrame(spaceId, index)
   const { data: documentItems } = useDocuments(spaceId)
-  const { data: feed } = useHomeFeed({ spaceId })
+  const { data: feed } = useHomeFeed({ spaceId }, !guestSpace)
   const facts = useMemo(
     () => folderFacts(currentDocuments(documentItems)),
     [documentItems]
@@ -155,44 +156,48 @@ export default function NarrowFolderPage({
     "-ml-2 inline-flex min-h-9 max-w-full items-center gap-1 rounded-md pr-2 text-sm text-muted-foreground hover:text-foreground"
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-8 sm:py-8">
-      {parent ? (
-        <Link
-          to="/spaces/$spaceId/folders/$"
-          params={{ spaceId, _splat: parent }}
-          className={upClass}
-        >
-          <ChevronLeft className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">{folderLabel(parent)}</span>
-        </Link>
-      ) : (
-        <Link
-          to="/spaces/$spaceId"
-          params={{ spaceId }}
-          search={{ tab: "files" }}
-          className={upClass}
-        >
-          <ChevronLeft className="size-4 shrink-0" />
-          Files
-        </Link>
+      {!guestSpace && (
+        <>
+          {parent ? (
+            <Link
+              to="/spaces/$spaceId/folders/$"
+              params={{ spaceId, _splat: parent }}
+              className={upClass}
+            >
+              <ChevronLeft className="size-4 shrink-0" />
+              <span className="min-w-0 truncate">{folderLabel(parent)}</span>
+            </Link>
+          ) : (
+            <Link
+              to="/spaces/$spaceId"
+              params={{ spaceId }}
+              search={{ tab: "files" }}
+              className={upClass}
+            >
+              <ChevronLeft className="size-4 shrink-0" />
+              Files
+            </Link>
+          )}
+          <header className="mt-1 flex items-start justify-between gap-4">
+            <h1 className="flex min-w-0 items-center gap-3 font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground">
+              <FolderOpen className="size-6 shrink-0 text-primary/60" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+            </h1>
+            {canEdit && (
+              <SpaceNewMenu
+                spaceId={spaceId}
+                folder={folder}
+                trigger={
+                  <Button size="sm" className="shrink-0">
+                    <Plus className="size-4" />
+                    New
+                  </Button>
+                }
+              />
+            )}
+          </header>
+        </>
       )}
-      <header className="mt-1 flex items-start justify-between gap-4">
-        <h1 className="flex min-w-0 items-center gap-3 font-sans text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground">
-          <FolderOpen className="size-6 shrink-0 text-primary/60" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
-        </h1>
-        {canEdit && (
-          <SpaceNewMenu
-            spaceId={spaceId}
-            folder={folder}
-            trigger={
-              <Button size="sm" className="shrink-0">
-                <Plus className="size-4" />
-                New
-              </Button>
-            }
-          />
-        )}
-      </header>
       {place && (
         <div className="mt-5 flex items-center justify-between gap-4 text-xs text-muted-foreground">
           <Tracker days={place.days} who={place.who} className="w-[15.5rem]" />
@@ -217,7 +222,7 @@ export default function NarrowFolderPage({
               <EmptyPlace icon={FolderOpen} title="Nothing here yet" />
             )
           ) : (
-            <RowMenus.Provider value={canEdit ? rowMenus : null}>
+            <RowMenus.Provider value={canEdit && !guestSpace ? rowMenus : null}>
               <ul className="divide-y divide-border/60">
                 {shown.map((node) => (
                   <NarrowRow

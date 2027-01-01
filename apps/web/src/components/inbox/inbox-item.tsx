@@ -6,6 +6,7 @@ import {
   ListChecks,
   MessageSquareText,
   Paperclip,
+  Users,
 } from "lucide-react"
 import type { ReactNode } from "react"
 import type { ActivityActor, PendingItem } from "@worktable/types"
@@ -43,7 +44,9 @@ export function ItemAvatar({
       ? CircleAlert
       : item.kind === "skillProposal"
         ? LibraryIcon
-        : MessageSquareText
+        : item.kind === "spaceQuiet"
+          ? Users
+          : MessageSquareText
   return (
     <span
       className={cn(
@@ -136,6 +139,17 @@ export function ItemLink({
                   ? ""
                   : "pending",
           }}
+          className={className}
+        >
+          {children}
+        </Link>
+      )
+    case "spaceGuest":
+    case "spaceQuiet":
+      return (
+        <Link
+          to="/spaces/$spaceId"
+          params={{ spaceId: item.spaceId }}
           className={className}
         >
           {children}

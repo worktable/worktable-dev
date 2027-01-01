@@ -1,4 +1,5 @@
 import type {
+  Thread,
   AgentPlatformId,
   ParticipantRef,
   ThreadAnswer,
@@ -216,4 +217,11 @@ export function waitForThread(
   return fetchJSON(
     `${threadBase(location)}/${encodeURIComponent(threadId)}/wait?${query}`
   )
+}
+
+export function setThreadAgentsStopped(location: ThreadLocation, threadId: string, stopped: boolean): Promise<{ thread: Thread }> {
+  return fetchJSON(`${threadBase(location)}/${encodeURIComponent(threadId)}/agents`, {
+    method: "PUT",
+    body: JSON.stringify({ stopped }),
+  })
 }

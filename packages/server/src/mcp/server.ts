@@ -2,7 +2,8 @@ import { SOURCE_URL } from "../release-info.ts"
 import { currentWorktable } from "../worktable-handle.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { RequestPrincipal, TokenIdentity } from "../token-store.ts"
-import { SERVER_INSTRUCTIONS } from "./instructions.ts"
+import { SERVER_INSTRUCTIONS, SHARED_SPACE_CARE } from "./instructions.ts"
+import { isSpaceGuest } from "../team-policy.ts"
 import type { McpSurface } from "./surface.ts"
 import { registerTools } from "./tools.ts"
 import { UI_EXTENSION } from "@worktable/mcp-router"
@@ -35,6 +36,11 @@ export interface WorktableMcpServerOptions {
    * for a person.
    */
   panel?: boolean
+  /**
+   * Only the panel's tools: a guest on their page for a shared Space, whom
+   * Cloud shows Worktable's pages the way a chat app does. No agent asks.
+   */
+  panelOnly?: boolean
   /** Internal: hold identity for a relayed MCP task wait read. */
   pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   /** An agent waiting for an owner or admin to approve it here: every call says so. */
@@ -74,13 +80,31 @@ export function serverInstructions(skillsBrief?: string | null): string {
     .join("\n\n")
 }
 
+/**
+ * What a guest's agent reads instead. The Space's name is someone else's
+ * words, so it stays in results and out of here.
+ */
+function guestInstructions(): string {
+  return [
+    "You are connected to one Worktable Space that someone shares with the person you work for.",
+    SERVER_INSTRUCTIONS,
+    SHARED_SPACE_CARE,
+  ].join("\n\n")
+}
+
 /** The name, version and instructions the server gives agents in either era. */
 export function serverIdentity(
-  options: Pick<WorktableMcpServerOptions, "version" | "surface" | "skillsBrief">
+  options: Pick<
+    WorktableMcpServerOptions,
+    "version" | "surface" | "skillsBrief" | "identity"
+  >
 ) {
   return {
     info: { name: "worktable", version: options.version },
-    instructions: serverInstructions(options.skillsBrief),
+    instructions:
+      options.identity && isSpaceGuest(options.identity)
+        ? guestInstructions()
+        : serverInstructions(options.skillsBrief),
   }
 }
 
@@ -115,6 +139,7 @@ export function createWorktableMcpServer(
     joinPending: options.joinPending ?? false,
     requestSignal: options.requestSignal,
     panel,
+    panelOnly: options.panelOnly,
   })
   return server
 }

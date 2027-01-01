@@ -111,6 +111,7 @@ import type { PersonalGroup } from "@worktable/types"
 import { recognitionColor } from "@worktable/types/recognition"
 import {
   useSpaces,
+  useSpaceSharing,
   useRecordCollections,
   useSpace,
   queryKeys,
@@ -169,6 +170,7 @@ import { openSettings } from "@/lib/settings-open"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
 import { mayHaveDesktopUpdates } from "@/lib/desktop-updates"
+import { SharedSpaceMark } from "@/components/spaces/share-space-action"
 import { SpaceContextMenuButton } from "@/components/spaces/space-context-menu"
 import {
   NewMenu,
@@ -619,6 +621,7 @@ const SpaceSection = memo(function SpaceSection({
   const navigate = useNavigate()
   const router = useRouter()
   const archived = isSpaceArchived(space)
+  const { shared, available } = useSpaceSharing(space.id)
   const archivedShown = useShowArchived(space.id)
 
   const spaceRoute = `/spaces/${space.id}`
@@ -860,6 +863,7 @@ const SpaceSection = memo(function SpaceSection({
           >
             <SpaceIcon space={space} variant="glyph" />
             <TruncatedText text={space.name} />
+            {!archived && <SharedSpaceMark waiting={shared?.waiting} />}
           </CollapsibleTrigger>
           {/* Always visible on touch (no hover exists) and on keyboard focus;
             hover-revealed on desktop pointers. This cluster is the primary
@@ -886,6 +890,7 @@ const SpaceSection = memo(function SpaceSection({
             >
               {(newItems) => (
                 <SpaceContextMenuButton
+                  canShare={available}
                   newItems={newItems}
                   spaceId={space.id}
                   canEdit={space.permissions?.edit !== false}

@@ -14,6 +14,12 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { isHosted } from "../../hosted.ts"
+import {
+  guestById,
+  guestIdOf,
+  guestPrincipalId,
+  guestSpace,
+} from "../../space-share-store.ts"
 import { cachedParticipantForKey } from "../../participant-store.ts"
 import { teamsEnabled } from "../../team-database.ts"
 import { identityForTeamMember } from "../../team-identity.ts"
@@ -62,6 +68,26 @@ export function panelPerson(
       ? { credentialExpiresAt: request.credentialExpiresAt }
       : {}),
     through,
+  }
+
+  // A guest of a shared Space, on their page or through one of their agents.
+  const guestId = guestIdOf(request)
+  if (guestId !== null) {
+    const guest = guestSpace(guestId) === null ? null : guestById(guestId)
+    if (!guest) return null
+    const id = guestPrincipalId(guestId)
+    return {
+      identity: {
+        user: id,
+        workspace: request.workspace,
+        ...limits,
+        scopes: request.scopes,
+        agent: null,
+        principal: { id, type: "human", displayName: guest.name },
+      },
+      // "Ana's ChatGPT" beside "Ana" would say it twice.
+      app: null,
+    }
   }
 
   if (teamsEnabled()) {

@@ -57,6 +57,7 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "sharing", label: "worktable", filed: "worktable", backedUp: "all of it, as one copy; back on a rebuild onto a machine without links", why: "share links and the sharing policy" },
   { name: "document-shares", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "share links from before the sharing store, moved into it at start" },
   { name: "document-shares.json", label: "worktable", filed: "rows", why: "the oldest share links, moved into the sharing store at start" },
+  { name: "space-shares", label: "worktable", filed: "worktable", why: "Spaces shared by link and who joined them; only a Worktable on someone's own machine shares them, which Cloud doesn't back up" },
   { name: "visitor-comments", label: "worktable", filed: "worktable", backedUp: "all of it", why: "comments from visitors on shared pages" },
   { name: "activity", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "the Activity history, which nothing can rebuild" },
   { name: "cloud-tasks", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "how to wake the cloud agents connected to it" },

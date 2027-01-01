@@ -211,6 +211,29 @@ export type PendingItem =
       from: ActivityActor
     }
   | {
+      /** Someone who opened a shared Space's link and waits to be let in. */
+      kind: "spaceGuest"
+      id: string
+      /** When they asked. */
+      at: string
+      spaceId: string
+      spaceName: string
+      guestId: string
+      guestName: string
+      guestEmail?: string
+      /** The question, for apps that don't know this kind. */
+      title: string
+    }
+  | {
+      /** No guest has been in a shared Space for a month: keep sharing it? */
+      kind: "spaceQuiet"
+      id: string
+      at: string
+      spaceId: string
+      spaceName: string
+      title: string
+    }
+  | {
       kind: "deliveryFailed"
       id: string
       at: string

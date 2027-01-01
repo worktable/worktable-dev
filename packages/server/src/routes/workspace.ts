@@ -48,7 +48,13 @@ import {
 } from "../workspace-logo.ts"
 import { canReadSpaceFor, personalPreferencesKey, personSummary, readerKey } from "../personal-identity.ts"
 import { readPersonalNavigation } from "../personal-navigation-store.ts"
-import { cachedParticipantPresentations } from "../thread-service.ts"
+import { guestById, guestIdOf, openShare } from "../space-share-store.ts"
+import {
+  cachedParticipantPresentations,
+  presentationsForGuest,
+} from "../thread-service.ts"
+import { sharedSpacesSummary } from "../space-sharing.ts"
+import { worktableLabel } from "../worktable-handle.ts"
 import { setupKeyForPerson, setupSummary } from "../personal-setup.ts"
 import {
   appendWorkspaceImportChunk,
@@ -157,6 +163,8 @@ export async function workspaceSummary(
   options: { accessKeys?: boolean } = {}
 ) {
   const identity = c.get("identity");
+  const guest = identity ? guestIdOf(identity) : null;
+  if (guest !== null) return guestSummary(c, guest);
   const member = identity?.team ? teamMemberForIdentity(identity) : null;
   const team = member ? currentTeamWorktable() : null;
   const access = member && team ? memberAccess(member.id) : null;
@@ -170,6 +178,7 @@ export async function workspaceSummary(
   // The page carries each Space's content key, so the first render addresses
   // content once instead of again after the spaces list arrives. Later reads
   // take them from the spaces list, which keeps this summary small.
+  const owner = canManageUserSettings(c) && identity?.principal.type === "human";
   const accessKeys = options.accessKeys && member && access ? Object.fromEntries([...access.levels.keys()].flatMap((spaceId) => { const key = spaceAccessKey(member.id, spaceId); return key ? [[spaceId, key]] : []; })) : undefined;
   return {
     ...(member && team ? { teamContext: { worktableId: team.id, memberId: member.id, policyRevision: team.policyRevision, access: access?.fingerprint ?? null, ...(accessKeys ? { accessKeys } : {}) } } : {}),
@@ -182,8 +191,38 @@ export async function workspaceSummary(
     // request of their own.
     ...(person ? cloudPlanSummary(c) : {}),
     contentEpoch: await getWorkspaceCollaborationEpoch(),
-    canManage:
-      canManageUserSettings(c) && c.get("identity")?.principal.type === "human",
+    canManage: owner,
+    ...(owner && !team && !isHosted() ? { sharedSpaces: sharedSpacesSummary() } : {}),
+  }
+}
+
+/**
+ * What a guest of a shared Space reads instead: the Space stands for the
+ * whole Worktable, whose own name, look and people aren't theirs to see.
+ */
+async function guestSummary(c: Context, guestId: string) {
+  const guest = guestById(guestId)
+  const share = guest && openShare(guest.spaceId)
+  return {
+    id: share?.id ?? "shared",
+    name: worktableLabel()?.name ?? "Shared Space",
+    color: null,
+    logo: null,
+    createdAt: share?.createdAt ?? new Date(0).toISOString(),
+    storageVersion: ensureWorkspaceManifest().version,
+    mode: "daily" as const,
+    provenance: null,
+    onboarding: { status: "complete" as const },
+    root: null,
+    ...(hasScope(c.get("identity").scopes, "threads:read")
+      ? { presentations: await presentationsForGuest(guestId) }
+      : {}),
+    person: personSummary(c),
+    contentEpoch: await getWorkspaceCollaborationEpoch(),
+    canManage: false,
+    sharedSpace: share
+      ? { spaceId: share.spaceId, owner: share.ownerName }
+      : null,
   }
 }
 

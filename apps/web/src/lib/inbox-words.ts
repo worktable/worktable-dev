@@ -125,6 +125,24 @@ export function itemWords(
         title: `Add ${item.agentName}?`,
         opens: "Review Agent",
       }
+    case "spaceGuest":
+      return {
+        actor: {
+          kind: "person",
+          id: `guest:${item.guestId}`,
+          name: item.guestName,
+        },
+        who: item.guestName,
+        place: item.spaceName,
+        title: `Let ${item.guestName} in?`,
+        opens: "Open Space",
+      }
+    case "spaceQuiet":
+      return {
+        who: item.spaceName,
+        title: `Keep sharing ${item.spaceName}?`,
+        opens: "Open Space",
+      }
     case "skillProposal":
       return {
         ...(item.agentId

@@ -5,6 +5,7 @@ import { acceptWorkspaceContentEpoch } from "./workspace-content-epoch"
 import type {
   PersonalNavigation,
   ResolvedStartHerePin,
+  SharedSpacesSummary,
   SearchKind,
   FoundResult,
   SpaceFile,
@@ -71,6 +72,10 @@ export interface WorkspaceInfo {
     payerName: string | null
     isPayer: boolean
   }
+  /** Spaces shared by link, for the person whose Worktable it is. */
+  sharedSpaces?: SharedSpacesSummary
+  /** For a guest: the one Space they are in, and who shared it. */
+  sharedSpace?: { spaceId: string; owner: string } | null
   /** Who is using this Worktable; absent with `navigation`. */
   person?: {
     /** Their participant id, which Threads also show. */

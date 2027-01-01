@@ -20,9 +20,11 @@ import {
   LinkedHostReply,
   LINKED_PROFILE_MAX_BYTES,
   GROK_LINKED_EMAIL_WAKE_PATH,
+  SPACE_NOTICES_PATH,
   AppChoices,
   type AppFamily,
   type GrokEmailWake,
+  type SpaceNotice,
 } from "@worktable/hosted-contract"
 import { ensureAppDir } from "./app-storage.ts"
 import {
@@ -38,7 +40,9 @@ import {
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { linkedConnectorBinary } from "./linked-connector.ts"
-import { setLinkedSharing } from "./linked-sharing.ts"
+import { setLinkedSharing, setLinkedSpaceGuests } from "./linked-sharing.ts"
+import { takeGuestsLeft } from "./space-guests.ts"
+import { teamsEnabled } from "./team-database.ts"
 import { invalidateAllDocumentShares } from "./share-store.ts"
 import { revokeAllLinks } from "./share-links-lifecycle.ts"
 import { forgetLinkedApps } from "./agent-connection-store.ts"
@@ -280,30 +284,51 @@ export function linkedDeviceLabel(): string {
 const newDeviceLabel = () => hostname().slice(0, 80) || "My device"
 
 /** Uses this device's existing host credential; Cloud binds it to its live link. */
-export async function sendLinkedGrokEmailWake(
+export function sendLinkedGrokEmailWake(
   wake: GrokEmailWake,
+  options: { fetch: typeof fetch; signal: AbortSignal }
+): Promise<Response> {
+  return tellCloud(GROK_LINKED_EMAIL_WAKE_PATH, wake, options)
+}
+
+/** Something a guest of a shared Space should be emailed. Fails when it may work later. */
+export async function sendSpaceNotice(notice: SpaceNotice): Promise<void> {
+  const response = await tellCloud(
+    SPACE_NOTICES_PATH,
+    { notice },
+    { fetch, signal: AbortSignal.timeout(15_000) }
+  )
+  await response.body?.cancel()
+  if (response.ok) return
+  const refused = `Cloud answered ${response.status}`
+  // It won't take this one later either.
+  if (response.status === 400 || response.status === 404)
+    console.warn("[linked] a guest was not told:", refused)
+  else throw new Error(refused)
+}
+
+async function tellCloud(
+  to: string,
+  said: object,
   options: { fetch: typeof fetch; signal: AbortSignal }
 ): Promise<Response> {
   if (status.state !== "online") return new Response(null, { status: 503 })
   const link = await readLink(path())
   if (!link || link.disabled) return new Response(null, { status: 503 })
-  return options.fetch(
-    new URL(GROK_LINKED_EMAIL_WAKE_PATH, link.cloudOrigin).href,
-    {
-      method: "POST",
-      redirect: "error",
-      signal: options.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${link.controlSecret}`,
-      },
-      body: JSON.stringify({
-        ...wake,
-        workspaceEpoch: link.workspaceEpoch,
-        bootSequence: link.bootSequence,
-      }),
-    }
-  )
+  return options.fetch(new URL(to, link.cloudOrigin).href, {
+    method: "POST",
+    redirect: "error",
+    signal: options.signal,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${link.controlSecret}`,
+    },
+    body: JSON.stringify({
+      ...said,
+      workspaceEpoch: link.workspaceEpoch,
+      bootSequence: link.bootSequence,
+    }),
+  })
 }
 
 async function change<T>(operation: () => Promise<T>): Promise<T> {
@@ -665,6 +690,7 @@ function launch(): void {
     listener = null
     stopConnector()
     setLinkedSharing(null)
+    setLinkedSpaceGuests(null)
   }
   const wait = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -840,6 +866,7 @@ function launch(): void {
                     LINKED_CAPABILITIES.DIRECT_AGENTS,
                     LINKED_CAPABILITIES.AGENT_MOVES,
                     LINKED_CAPABILITIES.MEMBER_REPLACES,
+                    LINKED_CAPABILITIES.SPACE_GUESTS,
                     ...(mcpModernEraOverLink()
                       ? [LINKED_CAPABILITIES.MCP_HEADERS]
                       : []),
@@ -884,6 +911,7 @@ function launch(): void {
               ingress = null
               stopConnector()
               setLinkedSharing(null)
+              setLinkedSpaceGuests(null)
               status = {
                 ...status,
                 state: reply.state,
@@ -914,6 +942,7 @@ function launch(): void {
                 ingress = null
                 stopConnector()
                 setLinkedSharing(null)
+                setLinkedSpaceGuests(null)
                 renewBoot = true
               }
               if (renewBoot) {
@@ -1016,6 +1045,18 @@ function launch(): void {
               // Auto-reply reads On, and held events go, only once agents
               // can reach this device.
               ingress.setOnline(online)
+              if (reply.spaceGuestsLeft?.length)
+                await takeGuestsLeft(reply.spaceGuestsLeft).catch((error: unknown) => {
+                  console.warn("[linked] could not note guests who left:", logError(error))
+                })
+              setLinkedSpaceGuests(
+                reply.spaceGuests && !teamsEnabled()
+                  ? {
+                      origin: reply.publicOrigin,
+                      destinationId: reply.destinationId,
+                    }
+                  : null
+              )
               setLinkedSharing(
                 reply.sharingEnabled
                   ? {

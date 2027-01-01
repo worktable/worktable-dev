@@ -49,6 +49,7 @@ import {
   withHelpReset,
   withSetupItem,
 } from "../personal-setup.ts"
+import { openShares, updateShare } from "../space-share-store.ts"
 import { wsManager } from "../ws.ts"
 
 export const profileRouter = new Hono()
@@ -94,6 +95,9 @@ profileRouter.put("/", async (c) => {
   const { participant } = await resolveParticipant(c.get("identity"), {
     name,
   })
+  // Guests of a shared Space know the owner by the same name.
+  for (const { spaceId, ownerName } of openShares())
+    if (ownerName !== name) await updateShare(spaceId, { ownerName: name })
   return c.json({ id: participant.id, name: participant.name })
 })
 

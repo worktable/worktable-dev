@@ -40,7 +40,7 @@ import { verifyTeamSession } from "./team-session.ts"
 import { hasTeamOperatorAuthority } from "./team-members.ts"
 import {
   assertCurrentTeamIdentity, assertSpaceAccess, isJoinPending, JOIN_PENDING_MESSAGE,
-  requireTeamHuman, resolveTeamAgentCredential, runWithTeamIdentity, teamMemberForIdentity,
+  isSpaceGuest, requireTeamHuman, resolveTeamAgentCredential, runWithTeamIdentity, teamMemberForIdentity,
 } from "./team-policy.ts"
 
 // ============================================================
@@ -817,7 +817,7 @@ export function documentWriteAttribution(principal: {
 }): { actor: string; source: string } {
   if (principal.type === "human") {
     // On a team, each person is their own author, as restWriteActor records.
-    return { actor: teamsEnabled() ? principal.id : "user", source: "rest-api" }
+    return { actor: teamsEnabled() || isSpaceGuest({ principal }) ? principal.id : "user", source: "rest-api" }
   }
   if (principal.type === "agent") {
     return { actor: `agent:${principal.id}`, source: "rest-api" }
@@ -828,7 +828,7 @@ export function documentWriteAttribution(principal: {
 /** A credentialed agent cannot choose a human attribution through a REST body. */
 export function restWriteActor(c: Context, requested?: string): string {
   const principal = c.get("identity")?.principal
-  if (teamsEnabled() && principal) return principal.id
+  if (principal && (teamsEnabled() || (principal.type === "human" && isSpaceGuest({ principal })))) return principal.id
   if (principal?.type === "human") return requested ?? "user"
   if (principal?.type === "agent") return `agent:${principal.id}`
   return "system"

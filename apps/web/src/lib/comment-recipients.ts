@@ -91,13 +91,21 @@ export function useCommentRecipients(
     const participantOf = (id: string) =>
       presentations?.[id]?.participantId ?? presentations?.[id]?.id ?? id
     const writer = author.data?.author
-    const writerId = writer ? participantOf(writer.by) : null
+    // Who shared the Space with the reader, a guest.
+    const owner = workspace?.sharedSpace
+      ? participantOf("local:owner")
+      : undefined
     // Without Teams the owner's own writes are recorded as "user".
     const localOwner =
       !browserTeamMemberId() && ["user", "human"].includes(writer?.by ?? "")
+    const writerId = writer
+      ? localOwner && owner
+        ? owner
+        : participantOf(writer.by)
+      : null
     const self =
       writer &&
-      (localOwner ||
+      ((localOwner && !owner) ||
         writerId === person?.id ||
         writer.by === person?.activityId)
     const suggested = self
@@ -110,12 +118,16 @@ export function useCommentRecipients(
             .find((id) => offered.has(id)) ?? NO_RECIPIENT)
     return {
       options,
-      suggested,
+      // A guest's comment that suggests nobody is for who shared the Space.
+      suggested:
+        suggested === NO_RECIPIENT && owner && offered.has(owner)
+          ? owner
+          : suggested,
       settling: author.isLoading,
       ...(writerId && offered.has(writerId) ? { writer: writerId } : {}),
       ...(person?.id ? { self: person.id } : {}),
     }
-  }, [enabled, participants.data, presentations, contributors, author.data, author.isLoading, person])
+  }, [enabled, participants.data, presentations, contributors, author.data, author.isLoading, person, workspace?.sharedSpace])
 }
 
 /** Someone a comment or message can go to. */

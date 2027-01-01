@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { Fragment, Suspense, lazy, memo } from "react"
 import { Loader2, MessageSquareText, MoreVertical, Pencil } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
@@ -24,7 +25,13 @@ const HeaderActionTooltip = lazy(
   () => import("@/components/header-action-tooltip")
 )
 
-/** Page actions a chat app's panel can do; the rest need Worktable itself. */
+/** Guests can also work with threads and download files in their browser. */
+const GUEST_ACTIONS = new Set([
+  "thread-info", "stop-agents", "rename-thread", "archive-thread", "restore-thread",
+  "keep-thread", "make-thread-temporary", "duplicate", "archive", "restore", "copy-id",
+  "drawing-image", "drawing-source", "drawing-copy", "drawing-reload", "download-markdown",
+])
+
 const PANEL_ACTIONS = new Set([
   "recover-offline-edits",
   "version-history",
@@ -53,9 +60,10 @@ export const PageHeaderActions = memo(function PageHeaderActions({
   const PrimaryActionIcon = primaryAction?.icon ?? Pencil
   const secondaryAction = pageMeta?.secondaryAction
   const SecondaryActionIcon = secondaryAction?.icon
-  const organized = inPanel ? undefined : pageMeta?.document
+  const organized = inPanel && !guestSpace ? undefined : pageMeta?.document
   const overflowActions = (pageMeta?.overflowActions ?? []).filter(
-    ({ id }) => !inPanel || PANEL_ACTIONS.has(id)
+    ({ id }) =>
+      !inPanel || PANEL_ACTIONS.has(id) || (guestSpace && GUEST_ACTIONS.has(id))
   )
 
   return (

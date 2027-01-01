@@ -5,6 +5,8 @@
 import type { PanelResponse } from "./wire"
 
 export interface PanelStart {
+  guest?: { space: { id: string; name: string }; owner: string }
+  worktable?: string
   /** The page to open, as a path in Worktable. */
   href: string
   /** Where a page opens in Worktable itself, with OPEN_MARKER for its path. */
@@ -45,7 +47,12 @@ function applyInsets(): void {
   const own = openai?.safeArea?.insets
   for (const side of SIDES) {
     const inset = Math.max(Number(said?.[side]) || 0, Number(own?.[side]) || 0)
-    document.documentElement.style.setProperty(`--host-inset-${side}`, `${inset}px`)
+    document.documentElement.style.setProperty(
+      `--host-inset-${side}`,
+      loader.start().guest
+        ? `max(${inset}px, env(safe-area-inset-${side}, 0px))`
+        : `${inset}px`
+    )
   }
 }
 
@@ -66,7 +73,9 @@ interface Loader {
   context(): HostContext
   host(): {
     hostInfo?: { name?: string }
-    hostCapabilities?: Record<string, unknown>
+    hostCapabilities?: Record<string, unknown> & {
+      worktable?: { space?: boolean }
+    }
   } | null
   start(): PanelStart
   ready(): void
@@ -108,7 +117,18 @@ export async function callPanel<T>(
     )
   })
   try {
-    return (await Promise.race([loader.call(name, args), lost])).meta as T
+    const { meta } = await Promise.race([loader.call(name, args), lost])
+    if ((meta as { status?: number })?.status === 410) endGuestAccess()
+    return meta as T
+  } catch (error) {
+    // Older loaders only pass on the Cloud error's message.
+    if (
+      (error as { status?: number })?.status === 410 ||
+      (error instanceof Error &&
+        /^This Space is no longer shared( with you)?\.$/.test(error.message))
+    )
+      endGuestAccess()
+    throw error
   } finally {
     clearTimeout(timer)
   }
@@ -145,4 +165,12 @@ export async function addToChat(input: {
   await loader.request("ui/update-model-context", {
     content: [{ type: "text", text }],
   })
+}
+
+let ended = false
+export function endGuestAccess() {
+  if (!loader.start().guest || ended) return
+  ended = true
+  window.dispatchEvent(new Event("worktable:ended"))
+  loader.notify("worktable/ended", {})
 }

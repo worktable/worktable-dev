@@ -1022,6 +1022,18 @@ function awaitsConnector(
   )
 }
 
+/** Whether a guest's message waits that this agent's last claim couldn't take. */
+export async function guestMessageWaits(participantId: string): Promise<boolean> {
+  return serialized(async () =>
+    (await loadFile()).deliveries.some(
+      (record) =>
+        record.participantId === participantId &&
+        record.state === "queued" &&
+        awaitsConnector(record, {})
+    )
+  )
+}
+
 /**
  * A message carried to read in a turn that ended without an answer: it asks
  * nothing, so there is nothing to retry or confirm. It is let go.
@@ -1669,20 +1681,23 @@ export function isRetiredThreadDelivery(record: { error?: { code: string } }): b
  */
 export async function retireThreadDelivery(input: {
   participantId: string
-  messageId: string
   threadId: string
   location: ThreadLocation
-  identityId: string
-}): Promise<void> {
+} & (
+  | { messageId: string; identityId: string; messageIds?: never }
+  | { messageIds: string[]; messageId?: never; identityId?: never }
+)): Promise<void> {
   await serialized(async () => {
     const file = await loadFile()
+    const messageIds = input.messageIds ? new Set(input.messageIds) : undefined
     const changed = file.deliveries.filter(
       (record) =>
         !record.comment &&
         record.participantId === input.participantId &&
-        record.messageId === input.messageId &&
+        (input.messageId === undefined || record.messageId === input.messageId) &&
+        (!messageIds || messageIds.has(record.messageId)) &&
         record.threadId === input.threadId &&
-        record.identityId === input.identityId &&
+        (input.identityId === undefined || record.identityId === input.identityId) &&
         threadLocationKey(record.location) === threadLocationKey(input.location) &&
         !isRetiredThreadDelivery(record) &&
         record.state !== "replied"

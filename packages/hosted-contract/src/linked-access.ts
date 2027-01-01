@@ -2,6 +2,12 @@ import { z } from "zod"
 import { ShareCode, ShareName } from "./share-names.ts"
 import { ANALYTICS_CLIENTS } from "@worktable/types/analytics"
 import { LISTED_MARK_FIELDS } from "./listed-mark.ts"
+import {
+  SpaceGuestCall,
+  SpaceGuestPerson,
+  SpaceInviteToken,
+  SpaceShareId,
+} from "./space-guests.ts"
 
 /** Separate from browser assertions and from the local owner's credentials. */
 export const LINKED_ASSERTION_HEADER = "x-worktable-linked-assertion"
@@ -208,6 +214,11 @@ export const LINKED_CAPABILITIES = {
    * take over a direct connection here, before its first request lands it.
    */
   MEMBER_REPLACES: "member-replaces",
+  /**
+   * Spaces shared by link: `space-invite` and `space-guest` grants, and
+   * `guest` on MCP grants.
+   */
+  SPACE_GUESTS: "space-guests",
 } as const
 
 /**
@@ -429,6 +440,14 @@ const LinkedHostReplyBase = z.object({
   /** Cloud's members list, by revision; `members` comes when it differs. */
   membersRevision: LinkedMembersRevision.optional().catch(undefined),
   members: z.array(LinkedMember).max(200).optional().catch(undefined),
+  /** Cloud serves Spaces this Worktable's owner shares by link. */
+  spaceGuests: z.boolean().optional(),
+  /** Guests who left a shared Space while this Worktable was away. */
+  spaceGuestsLeft: z
+    .array(z.object({ share: SpaceShareId, subject: SpaceGuestPerson.shape.subject }))
+    .max(100)
+    .optional()
+    .catch(undefined),
 })
 /** MCP-only deployments need no public document-sharing origins. */
 export const LinkedHostReply = z.union([
@@ -559,6 +578,26 @@ export const LinkedRequestGrant = z.discriminatedUnion("kind", [
        * direct connection this agent takes over, from Add to Your Worktables.
        */
       replaces: z.string().min(1).max(128).optional(),
+      /**
+       * Only to a device whose current boot reported `space-guests`: the call
+       * is a guest's, not the owner's, and reaches one shared Space.
+       */
+      guest: SpaceGuestCall.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("space-invite"),
+      token: SpaceInviteToken,
+      /** Who is signed in, when anyone is. */
+      person: SpaceGuestPerson.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("space-guest"),
+      share: SpaceShareId,
+      person: SpaceGuestPerson,
     })
     .strict(),
   z
@@ -627,6 +666,8 @@ export const LinkedRequestClaims = z
       "/linked/file-links/upload",
       "/linked/file-links/download",
       "/linked/direct-agents",
+      "/linked/space-invites",
+      "/linked/space-guests",
     ]),
     bodyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })

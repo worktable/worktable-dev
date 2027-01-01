@@ -35,6 +35,7 @@ import { atomicWriteText } from "./atomic-file.ts"
 import type { DocPathMoves } from "./doc-aliases.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { FingerprintCache, readFileFingerprint } from "./file-fingerprint.ts"
+import { historyStart } from "./team-policy.ts"
 import type { RequestPrincipal } from "./token-store.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
@@ -652,6 +653,8 @@ export interface ListActivityOptions {
   spaces?: (string | null)[]
   /** Only Spaces the reader may see; events elsewhere are dropped. */
   visibleSpaces: ReadonlySet<string>
+  /** Whether the reader sees threads that are in no Space. */
+  worktableThreads: boolean
   includeThreads: boolean
   includeRecords: boolean
   includeComments: boolean
@@ -734,14 +737,23 @@ function createdKey(event: ActivityEvent, offset: number): string {
 
 type VisibilityOptions = Pick<
   ListActivityOptions,
-  "visibleSpaces" | "includeThreads" | "includeRecords" | "includeComments"
+  | "visibleSpaces"
+  | "worktableThreads"
+  | "includeThreads"
+  | "includeRecords"
+  | "includeComments"
 >
+
+/** Whether an event is in the part of its Space's history the reader sees. */
+const isRecent = ({ at, spaceId }: ActivityEvent) =>
+  spaceId === null || Date.parse(at) >= historyStart(spaceId)
 
 /** Whether the reader's Spaces and scopes let them see this event. */
 function isVisible(event: ActivityEvent, options: VisibilityOptions): boolean {
   return (
+    isRecent(event) &&
     (event.spaceId === null
-      ? options.includeThreads
+      ? options.includeThreads && options.worktableThreads
       : options.visibleSpaces.has(event.spaceId)) &&
     (options.includeThreads || event.target.kind !== "thread") &&
     (options.includeRecords || event.target.kind !== "collection") &&
@@ -846,7 +858,8 @@ export async function listDocEvents(options: {
         event.target.kind === "doc" &&
         event.actor.kind !== "system" &&
         event.spaceId !== null &&
-        options.visibleSpaces.has(event.spaceId)
+        options.visibleSpaces.has(event.spaceId) &&
+        isRecent(event)
     )
     .sort(newestFirst)
 }

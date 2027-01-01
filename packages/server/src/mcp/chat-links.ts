@@ -1,18 +1,33 @@
 import { ENV } from "@worktable/hosted-contract"
 import { documentReferenceHref } from "@worktable/types"
+import { SHARED_SPACE_PATH } from "@worktable/hosted-contract"
 import { isHosted } from "../hosted.ts"
+import { guestById, guestIdOf } from "../space-share-store.ts"
+import { currentRequestIdentity } from "../team-policy.ts"
 import { sanitizeDocPath } from "../store.ts"
 import type { ResultLinkKind } from "./operations.ts"
 
 /** A linked device's content opens through Cloud's owner-only
  * `/linked/open/<destination>`, which sends the owner to the device's own
- * address at `to`. The agent already knows the path it carries. */
+ * address at `to`. The agent already knows the path it carries.
+ *
+ * A guest of a shared Space has a page for it on Cloud instead, which reads
+ * the path after `#`. */
 export function mcpContentUrl(origin: string, path: string): string {
   const url = new URL(origin)
   const destination = /^\/api\/mcp\/d\/([a-f0-9]{32})$/.exec(url.pathname)?.[1]
+  const share = destination && sharedWithReader()
+  if (share) return `${url.origin}${SHARED_SPACE_PATH}/${share}#${path}`
   if (destination)
     return `${url.origin}/linked/open/${destination}?to=${encodeURIComponent(path)}`
   return new URL(`${cloudWorktablePrefix(url.origin)}${path}`, origin).href
+}
+
+/** The sharing this request's guest works in, if a guest makes it. */
+function sharedWithReader(): string | null {
+  const identity = currentRequestIdentity()
+  const guest = identity ? guestIdOf(identity) : null
+  return guest === null ? null : (guestById(guest)?.share ?? null)
 }
 
 /** On Cloud, links open in this Worktable's own `/t/<id>` address. */

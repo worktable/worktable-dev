@@ -62,6 +62,7 @@ import { teamsEnabled } from "./team-database.ts"
 import {
   canAccessSpace,
   currentRequestIdentity,
+  isSpaceGuest,
   listTeamAgents,
   runWithoutTeamIdentity,
   teamAgentForParticipantKey,
@@ -1659,6 +1660,8 @@ export interface SkillReader {
   actorId: string
   scopes: readonly string[]
   canAccess: (spaceId: string, access: "read" | "edit") => boolean
+  /** An agent of someone a Space is shared with: no library here is theirs. */
+  guest?: boolean
 }
 
 /**
@@ -1685,6 +1688,7 @@ export function skillReaderFor(
     actorId: identity.principal.id,
     scopes: identity.scopes,
     canAccess: (spaceId, access) => canAccessSpace(spaceId, access),
+    guest: isSpaceGuest(identity),
   }
 }
 
@@ -1723,6 +1727,7 @@ export function skillListing(reader: SkillReader, skill: AgentSkill) {
 }
 
 function libraryApplies(library: LibraryRef, reader: SkillReader): boolean {
+  if (reader.guest) return false
   if (library.kind === "worktable") return true
   if (library.kind === "space") return reader.canAccess(library.spaceId, "read")
   return reader.participantId !== null && library.participantId === reader.participantId

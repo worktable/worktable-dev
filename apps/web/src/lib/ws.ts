@@ -55,6 +55,7 @@ import type {
   AgentConnectionInventory,
 } from "@worktable/types"
 import {
+  threadLocationKey,
   isStoredThreadArchived,
   withListActivity,
   withThreadActivity,
@@ -753,6 +754,21 @@ function applyMessage(
 ): void {
   const queryClient = connection.queryClient
   if (!queryClient) return
+  if (message.type === "space_sharing_changed" && message.spaceId) {
+    // Sharing changes whether a thread's agent stop applies. Refresh only
+    // cached details in this Space, including their management capability.
+    const details = queryClient.getQueriesData<ThreadReadResult>({
+      queryKey: ["threads", "detail", threadLocationKey({ kind: "space", spaceId: message.spaceId })],
+    }).map(([queryKey]) => ({ queryKey, exact: true as const }))
+    refreshLive(queryClient, [
+      ...details,
+      { queryKey: queryKeys.spaceSharing(message.spaceId), exact: true },
+      { queryKey: queryKeys.workspace, exact: true },
+      { queryKey: activityQueryKeys.pendingIn(), exact: true },
+      { queryKey: activityQueryKeys.pendingIn(message.spaceId), exact: true },
+    ])
+    return
+  }
   if (message.type === "thread_guests_changed") {
     void import("./thread-guest-events").then(({ guestChanged }) =>
       guestChanged(queryClient, message)

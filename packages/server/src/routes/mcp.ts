@@ -25,7 +25,8 @@ import { earlierToolFor } from "../mcp/legacy-calls.ts"
 import { resolveWorkspaceOriginForRequest } from "../workspace-origin.ts"
 import type { TokenIdentity } from "../token-store.ts"
 import type { AnalyticsGrant } from "@worktable/hosted-contract"
-import { isJoinPending, runWithTeamIdentity } from "../team-policy.ts"
+import { isJoinPending, isSpaceGuest, runWithTeamIdentity } from "../team-policy.ts"
+import { isGuestPage } from "../written-in-app.ts"
 import { logError } from "../debug-log.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
 import { skillsBrief } from "../skill-notices.ts"
@@ -52,6 +53,7 @@ async function connectionSkills(
 ): Promise<string | null> {
   if (
     isJoinPending(identity) ||
+    isSpaceGuest(identity) ||
     !messages.some((message) => message.method === "initialize" || message.method === "server/discover")
   ) {
     return null
@@ -80,6 +82,7 @@ function remoteMcpServerOptions(
     version: "0.0.1",
     scopes: identity.scopes,
     ...(isJoinPending(identity) ? { joinPending: true } : {}),
+    ...(isGuestPage(identity) ? { panelOnly: true } : {}),
     urlOrigin,
     fileLinkBase: hostedFileLinkBase(request),
     surface: configuredMcpSurface(),
@@ -254,7 +257,9 @@ export async function handleRemoteMcpRequest(
   origin: string,
   options: RemoteMcpRequestOptions = {}
 ): Promise<Response> {
-  const modern = options.modernEra
+  // Kept out of what Settings and Cloud know of the owner's own agents.
+  const guest = isSpaceGuest(identity)
+  const modern = options.modernEra && !isGuestPage(identity)
     ? await modernMcpRequestBody(request)
     : undefined
   const analytics = options.analytics
@@ -263,8 +268,8 @@ export async function handleRemoteMcpRequest(
   if (modern) {
     const messages = (Array.isArray(modern.body) ? modern.body : [modern.body]) as JsonRpcMessage[]
     // Not awaited: it never delays or fails the request.
-    void noteMcpClients(identity, messages)
-    void noteRoutedCalls(identity, messages, { request, ...(options.link ? { link: options.link } : {}) })
+    if (!guest) void noteMcpClients(identity, messages)
+    if (!guest) void noteRoutedCalls(identity, messages, { request, ...(options.link ? { link: options.link } : {}) })
     const brief = await connectionSkills(identity, messages)
     const panel = await offersPanel(identity, messages, true, request.headers)
     const response = await withAnalyticsContext(analytics, () =>
@@ -332,7 +337,7 @@ export async function handleRemoteMcpRequest(
     maxRequestBodySize: 128 * 1024 * 1024,
   })
   // Not awaited: it never delays or fails the request.
-  if (request.method === "POST") {
+  if (request.method === "POST" && !guest) {
     void noteMcpClients(identity, await messagesOf())
     void noteRoutedCalls(identity, await messagesOf(), { request, ...(options.link ? { link: options.link } : {}) })
   }

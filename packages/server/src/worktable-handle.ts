@@ -3,6 +3,8 @@ import { readFileSync, statSync } from "node:fs"
 import { splitSpaceId, type HandleIdKind } from "@worktable/mcp-router"
 import { cloudRouted } from "./hosted.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
+import { guestById, guestIdOf } from "./space-share-store.ts"
+import { currentRequestIdentity } from "./team-policy.ts"
 import { getWorkspaceManifestPath, isWorkspaceManifest } from "./workspace.ts"
 
 /**
@@ -62,8 +64,30 @@ export function currentWorktable(): CurrentWorktable | null {
   }
 }
 
-/** The handle and name a result names its Worktable by. */
+/** What each shared Space was called when a guest last reached it. */
+const sharedNames = new Map<string, string>()
+
+export function noteSharedSpaceName(shareId: string, name: string): void {
+  sharedNames.set(shareId, name)
+}
+
+/**
+ * The handle and name a result names its Worktable by. For a guest of a
+ * shared Space, that Space is all there is: it has a handle of its own, since
+ * someone may share two, and the Worktable around it is never named.
+ */
 export function worktableLabel(): { handle: string; name: string } | null {
+  const identity = currentRequestIdentity()
+  const guestId = identity ? guestIdOf(identity) : null
+  if (guestId !== null) {
+    const share = guestById(guestId)?.share
+    return share
+      ? {
+          handle: worktableHandle(share),
+          name: sharedNames.get(share) ?? "Shared Space",
+        }
+      : null
+  }
   const worktable = currentWorktable()
   return worktable ? { handle: worktable.handle, name: worktable.name } : null
 }
@@ -112,7 +136,9 @@ export function ownSpaceId(spaceId: string): string {
   const named = splitSpaceId(spaceId)
   if (named.handle === null) return spaceId
   const here = worktableLabel()
-  if (here && named.handle === here.handle) return named.spaceId
+  // A guest may name the Space either way: ids made here carry the Worktable's.
+  if (here && (named.handle === here.handle || named.handle === currentWorktable()?.handle))
+    return named.spaceId
   if (!here) throw new Error(`${spaceId}: this Worktable can't check its handle right now.`)
   throw new WrongWorktableError(spaceId, here)
 }

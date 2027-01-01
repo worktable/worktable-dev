@@ -13,7 +13,7 @@ import { createHash } from "node:crypto"
 import { Hono } from "hono"
 import { runAsActivityActor } from "../../activity-log.ts"
 import { apiErrorResponse } from "../../api-error-response.ts"
-import { runWithTeamIdentity } from "../../team-policy.ts"
+import { isSpaceGuest, runWithTeamIdentity } from "../../team-policy.ts"
 import type { TokenIdentity } from "../../token-store.ts"
 import { requireWorkspaceContentEpoch } from "../../workspace-content-epoch.ts"
 
@@ -70,6 +70,38 @@ const WRITES: Rule[] = [
   rule("POST", `${SPACE}/annotations/[^/]+/(?:replies|reactions|resolve)`),
 ]
 
+/**
+ * What a guest on their page for a shared Space may ask for beside that. The
+ * page stands in for Worktable itself there, so it has the Space's Home and
+ * threads, and organizes what is in it. Never deleting, sharing or settings.
+ */
+const GUEST_READS: Rule[] = [
+  rule("GET", "^/api/(?:home|search)"),
+  rule(
+    "GET",
+    `${SPACE}/threads(?:/participants(?:/self)?|/uploads/[^/]+|/[^/]+(?:/shared|/(?:files|messages)/[^/]+)?)?`
+  ),
+]
+const GUEST_WRITES: Rule[] = [
+  rule("PUT", `${SPACE}/pins`),
+  rule("POST", `${SPACE}/docs(?:/.+)?`),
+  rule(
+    "POST",
+    `${SPACE}/documents/(?:move|archive|restore|lifetime)(?:-folder)?`
+  ),
+  rule("POST", `${SPACE}/threads(?:/[^/]+/messages)?`),
+  rule(
+    "POST",
+    `${SPACE}/threads/[^/]+/messages/[^/]+/(?:answer|reactions|retry|withdraw)`
+  ),
+  rule("PUT", `${SPACE}/threads/[^/]+/messages/[^/]+/assignment`),
+  rule("PUT", `${SPACE}/threads/[^/]+/(?:place|lifetime|agents)`),
+  rule("PATCH", `${SPACE}/threads/[^/]+`),
+  rule("PUT", `${SPACE}/threads/uploads`),
+  rule("DELETE", `${SPACE}/threads/uploads/[^/]+`),
+  rule("POST", `${SPACE}/threads/[^/]+/files/[^/]+/save`),
+]
+
 /** Pages' own origin inside the panel; only the path is ever used. */
 const ORIGIN = "http://panel.worktable.invalid"
 
@@ -83,7 +115,8 @@ export type PanelRequestKind = "load" | "save"
 export function panelRequestUrl(
   kind: PanelRequestKind,
   method: string,
-  path: string
+  path: string,
+  guestPage = false
 ): URL | null {
   if (!path.startsWith("/api/")) return null
   let url: URL
@@ -96,7 +129,11 @@ export function panelRequestUrl(
     return null
   }
   if (url.origin !== ORIGIN) return null
-  const allowed = (kind === "load" ? READS : WRITES).some(
+  const rules =
+    kind === "load"
+      ? [...READS, ...(guestPage ? GUEST_READS : [])]
+      : [...WRITES, ...(guestPage ? GUEST_WRITES : [])]
+  const allowed = rules.some(
     ([methods, pathname]) =>
       methods.split("|").includes(method) && pathname.test(url.pathname)
   )
@@ -124,6 +161,9 @@ function routes(): Promise<Hono<PanelEnv>> {
       { profileRouter },
       { workspaceRouter },
       { systemRouter },
+      { homeRouter },
+      { searchRouter },
+      { threadsRouter },
     ] = await Promise.all([
       import("../../routes/spaces.ts"),
       import("../../routes/documents.ts"),
@@ -136,6 +176,9 @@ function routes(): Promise<Hono<PanelEnv>> {
       import("../../routes/profile.ts"),
       import("../../routes/workspace.ts"),
       import("../../routes/system.ts"),
+      import("../../routes/home.ts"),
+      import("../../routes/search.ts"),
+      import("../../routes/threads.ts"),
     ])
     const hono = new Hono<PanelEnv>()
     hono.onError(apiErrorResponse)
@@ -158,6 +201,9 @@ function routes(): Promise<Hono<PanelEnv>> {
     hono.route("/api/profile", profileRouter)
     hono.route("/api/workspace", workspaceRouter)
     hono.route("/api/system", systemRouter)
+    hono.route("/api/home", homeRouter)
+    hono.route("/api/search", searchRouter)
+    hono.route("/api/spaces/:spaceId/threads", threadsRouter)
     return hono
   })().catch((error) => {
     app = undefined
@@ -171,6 +217,8 @@ function routes(): Promise<Hono<PanelEnv>> {
  * Android, and as base64 this is under half a million characters.
  */
 export const PANEL_PART_BYTES = 360_000
+/** A guest's page is Cloud's own, which carries as much as it sends. */
+const GUEST_PART_BYTES = 2_700_000
 /** The largest file read at all. */
 const MAX_BYTES = 32_400_000
 
@@ -179,6 +227,7 @@ const KEPT_HEADERS = [
   "content-type",
   "content-security-policy",
   "content-disposition",
+  "content-range",
   "etag",
   "retry-after",
 ]
@@ -254,15 +303,14 @@ export async function answerPanelRequest(
   }
   const bytes = Buffer.from(await response.arrayBuffer())
   if (bytes.length > MAX_BYTES) return tooLarge()
-  const parts = input.whole
-    ? 1
-    : Math.max(1, Math.ceil(bytes.length / PANEL_PART_BYTES))
+  const most = isSpaceGuest(identity) ? GUEST_PART_BYTES : PANEL_PART_BYTES
+  const parts = input.whole ? 1 : Math.max(1, Math.ceil(bytes.length / most))
   const part = input.part ?? 0
   if (part >= parts) return { status: 416, headers: {} }
   const slice =
     parts === 1
       ? bytes
-      : bytes.subarray(part * PANEL_PART_BYTES, (part + 1) * PANEL_PART_BYTES)
+      : bytes.subarray(part * most, (part + 1) * most)
   const type = response.headers.get("content-type") ?? ""
   // A part can end inside a character, so only a whole body goes as text.
   const readable =

@@ -57,6 +57,7 @@ import {
 } from "./settings-store.ts"
 import { admitStorageWrite, StorageLimitError } from "./storage-limit.ts"
 import { noteStorageChange } from "./storage-usage.ts"
+import { historyStart } from "./team-policy.ts"
 import { ensureRealDocumentStorageDirectory } from "./workspace-storage-v2.ts"
 import { getSpacesDir, getVersionsDir, getWorkspaceRoot } from "./workspace.ts"
 
@@ -375,7 +376,7 @@ export async function noteRecordChange(
   }
 }
 
-/** A Record's changes, newest first. */
+/** A Record's changes that the reader may see, newest first. */
 export async function readRecordHistory(
   spaceId: string,
   collectionId: string,
@@ -383,7 +384,9 @@ export async function readRecordHistory(
 ): Promise<RecordChange[]> {
   const path = recordHistoryPath(spaceId, collectionId, recordId)
   if (!path) return []
-  return (await withHistoryLock(path, () => readChanges(path))).reverse()
+  const changes = await withHistoryLock(path, () => readChanges(path))
+  const start = historyStart(spaceId)
+  return changes.filter((change) => !(Date.parse(change.at) < start)).reverse()
 }
 
 /**

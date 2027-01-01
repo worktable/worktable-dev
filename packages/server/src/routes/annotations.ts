@@ -34,11 +34,12 @@ import {
   assertMayReply,
   commentReactor,
   commentRecipients,
+  personAnswered,
   commentReplier,
 } from "../comment-recipients.ts";
 import { CommentMessageNotFoundError } from "../comment-reactions.ts";
 import { completeHelpEvidence, setupKeyForIdentity } from "../personal-setup.ts";
-import { assertSpaceAccess, commentAccess } from "../team-policy.ts";
+import { assertSpaceAccess, commentAccess, isSpaceGuest } from "../team-policy.ts";
 import { writtenInAppByPerson } from "../written-in-app.ts";
 import {
   isHtmlDocumentPath,
@@ -113,6 +114,8 @@ export const annotationsRouter = new Hono();
 function annotationAuthor(c: Context, requested?: AnnotationAuthor): AnnotationAuthor {
   const principal = c.get("identity").principal;
   if (c.get("identity").team) return { type: principal.type === "human" ? "user" : principal.type, id: principal.id, name: principal.displayName };
+  // A guest of a shared Space is named; the owner's own comments never were.
+  if (isSpaceGuest(c.get("identity"))) return { type: principal.type === "human" ? "user" : principal.type, id: principal.id, name: principal.displayName };
   if (principal.type === "human") return requested ?? { type: "user", id: "user", name: "User" };
   return { type: principal.type, id: principal.id };
 }
@@ -323,8 +326,9 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
     if (error instanceof CommentReplyRefusedError) return c.json({ error: error.message, code: error.code }, 403);
     throw error;
   }
-  const to = await recipientsFor(c, spaceId, parsed.data.to);
-  if (to instanceof Response) return to;
+  const named = await recipientsFor(c, spaceId, parsed.data.to);
+  if (named instanceof Response) return named;
+  const to = named.length ? named : await personAnswered(spaceId, annotationId, replier, parsed.data.answering);
   const result = await replyAnnotation(spaceId, annotationId, parsed.data.body, annotationAuthor(c, parsed.data.author), {
     replier,
     to,

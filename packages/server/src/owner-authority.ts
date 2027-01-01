@@ -3,7 +3,11 @@ import type { TokenIdentity } from "./token-store.ts"
 import { isHosted } from "./hosted.ts"
 import { getOwnerSubject } from "./oauth-jwt.ts"
 import { teamsEnabled } from "./team-database.ts"
-import { currentRequestIdentity, teamMemberForIdentity } from "./team-policy.ts"
+import {
+  currentRequestIdentity,
+  isSpaceGuest,
+  teamMemberForIdentity,
+} from "./team-policy.ts"
 
 /**
  * Whether a resolved identity may inspect owner-wide collaboration state.
@@ -18,7 +22,7 @@ export function hasWorkspaceOwnerAuthority(
     "agent" | "credentialClass" | "principal" | "scopes" | "through"
   >
 ): boolean {
-  if (identity.through) return false
+  if (identity.through || isSpaceGuest(identity)) return false
   if (teamsEnabled()) {
     const current = currentRequestIdentity()
     return Boolean(current && !current.through && current.principal.id === identity.principal.id && managesTeam(teamMemberForIdentity(current)?.role))

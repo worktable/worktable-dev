@@ -633,6 +633,7 @@ export async function runRetentionSweep(
     }
     try {
       const before = await listDocumentGenerationsV2({
+        every: true,
         workspaceRoot: getWorkspaceRoot(),
         spaceId,
         documentId,
@@ -649,6 +650,7 @@ export async function runRetentionSweep(
       const afterIds = new Set(
         (
           await listDocumentGenerationsV2({
+            every: true,
             workspaceRoot: getWorkspaceRoot(),
             spaceId,
             documentId,
@@ -777,6 +779,7 @@ export async function listPrunableVersions(
     if (stopped()) return found;
     try {
       const manifests = await listDocumentGenerationsV2({
+        every: true,
         workspaceRoot: getWorkspaceRoot(),
         spaceId,
         documentId,

@@ -1069,6 +1069,7 @@ export function buildTenantEnv(
   }
 }
 export * from "./linked-access.ts"
+export * from "./space-guests.ts"
 export * from "./share-names.ts"
 export * from "./listed-mark.ts"
 export * from "./grok-email.ts"

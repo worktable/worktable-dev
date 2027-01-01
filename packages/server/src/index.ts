@@ -46,6 +46,7 @@ import { startContentsBackground } from "./contents-background.ts"
 import { startCloudTaskRuntime } from "./cloud-task-runtime.ts"
 import { startAutoReplyNotices } from "./auto-reply.ts"
 import { startThreadAlerts } from "./thread-alerts.ts"
+import { startSpaceGuestNotices } from "./space-guest-notices.ts"
 import { pushRouter } from "./routes/push.ts"
 import { pendingList, savePendingList } from "./pending-list.ts"
 import { saveThreadPlaces } from "./thread-places.ts"
@@ -86,6 +87,7 @@ import { existsSync, lstatSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { healthRouter } from "./routes/health.ts"
 import { spacesRouter } from "./routes/spaces.ts"
+import { spaceSharingRouter } from "./routes/space-sharing.ts";
 import { sidebarRouter } from "./routes/sidebar.ts"
 import { viewersRouter } from "./routes/viewers.ts";
 import { docsRouter } from "./routes/docs.ts"
@@ -602,6 +604,7 @@ app.route("/api/spaces/:spaceId/records", recordsRouter);
 app.route("/api/spaces/:spaceId/annotations", annotationsRouter);
 app.route("/api/spaces/:spaceId/visitor-comments", visitorCommentsRouter);
 app.route("/api/spaces/:spaceId/threads", threadsRouter);
+app.route("/api/spaces/:spaceId/sharing", spaceSharingRouter);
 app.route("/api/threads", threadsRouter);
 app.route("/api/search", searchRouter);
 app.route("/api/recent", recentRouter);
@@ -2309,6 +2312,7 @@ export function startServer(
   const stopAutoReplyNotices = startAutoReplyNotices();
   // Cloud has no sign-in of its own that a phone's notifications could end with.
   const stopThreadAlerts = workspaceRejected || isHosted() ? () => {} : startThreadAlerts();
+  const stopSpaceGuestNotices = workspaceRejected || isHosted() ? () => {} : startSpaceGuestNotices();
   // Index what waits on each person and agent before anyone asks.
   if (!workspaceRejected) timeBootTask("pending list build", pendingList());
   const stopBackupNotifier = startWorkspaceBackupNotifier();
@@ -2416,6 +2420,7 @@ export function startServer(
     const grokBotStopping = stopGrokBot();
     stopAutoReplyNotices();
     stopThreadAlerts();
+    stopSpaceGuestNotices();
     stopDerivedSweeps();
     const contentsBackgroundStopping = stopContentsBackground();
     const mcpEventsStopping = stopMcpEvents();

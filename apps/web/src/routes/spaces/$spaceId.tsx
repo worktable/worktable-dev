@@ -16,7 +16,7 @@ import { documentsQueryOptions } from "@/lib/documents-queries"
 import { homeFeedQueryOptions } from "@/lib/home"
 import { spaceQueryOptions, useSpace, useSpaces } from "@/lib/queries"
 import { RelativeTime } from "@/lib/time"
-import { spaceTab } from "@/lib/space-tab"
+import { spaceSearch } from "@/lib/space-tab"
 import { useSpaceSubscription } from "@/lib/ws"
 import { gettingStartedSpace } from "@/lib/setup"
 import {
@@ -43,7 +43,7 @@ const GettingStartedHome = lazy(() =>
 
 export const Route = createFileRoute("/spaces/$spaceId")({
   ssr: false,
-  validateSearch: (search: Record<string, unknown>) => spaceTab(search["tab"]),
+  validateSearch: spaceSearch,
   // Warm space details without delaying SPA-shell hydration. For Space Home,
   // also its page's code, its Latest feed and its document list, which its
   // content waits for, so a hover has them in before the click; its other

@@ -1,5 +1,4 @@
 import { Users } from "lucide-react"
-import { AvatarGroup, AvatarGroupCount } from "@worktable/ui/components/avatar"
 import { Button } from "@worktable/ui/components/button"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { useSpaceSharing } from "@/lib/queries"
@@ -54,21 +53,20 @@ export function SharedWith({
     >
       <span className="relative">
         {shown.length ? (
-          <AvatarGroup>
+          <span className="flex items-center -space-x-1.5">
             {shown.map(({ id, name }) => (
-              <span key={id} data-slot="avatar" className="rounded-full">
-                <ThreadParticipantAvatar
-                  participant={{ kind: "human", id: `guest:${id}`, name }}
-                  className="size-7 text-xs"
-                />
-              </span>
+              <ThreadParticipantAvatar
+                key={id}
+                participant={{ kind: "human", id: `guest:${id}`, name }}
+                className="size-7 text-xs ring-2 ring-background"
+              />
             ))}
             {guests.length > shown.length && (
-              <AvatarGroupCount className="size-7 text-xs tabular-nums">
+              <span className="flex size-7 items-center justify-center rounded-full bg-muted text-xs tabular-nums ring-2 ring-background">
                 +{guests.length - shown.length}
-              </AvatarGroupCount>
+              </span>
             )}
-          </AvatarGroup>
+          </span>
         ) : (
           <Users />
         )}

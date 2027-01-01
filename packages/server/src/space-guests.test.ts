@@ -360,6 +360,38 @@ it("tells each person what the other answers, in a thread and on a comment", asy
   const { annotation } = await asOwner(() => createAnnotation("house", { target: { type: "doc", docPath: "boiler" }, category: "comment", body: "Still out?", author: { type: "user", id: "user", name: "Olu" } }))
   expect((await ana.save("POST", `/api/spaces/house/annotations/${annotation.id}/replies`, { body: "Lit it again.", author: { type: "user", id: "user", name: "Ana" } })).status).toBe(200)
   expect((await waitsOnOwner()).map(([kind]) => kind)).toEqual(["commentRequest"])
+
+  // Her agent passes on what she said: that is for him too, quiet as his own agents' replies are.
+  const agentSays = (name: string, args: object) => rpc(ANA, "agent", "tools/call", { name, arguments: { spaceId: "house", ...args } })
+  const { messageId } = await post({ threadId, body: "Cut the frame?" })
+  for (const preview of ["0", "1"]) {
+    process.env["WORKTABLE_MCP_PREVIEW"] = preview
+    const body = `She says yes, ${preview}.`
+    await agentSays("worktable_threads_post", { threadId, inReplyTo: messageId, body, idempotencyKey: body })
+    expect(await waitsOnOwner()).toContainEqual(["threadRequest", body])
+  }
+
+  // Each side's agent may be asleep, so its person hears what the other asks it, until they have seen it or it answers.
+  const agents = await asOwner(() => listThreadParticipants(ownerIdentity(), { kind: "space", spaceId: "house" }))
+  const hers = agents.find(({ name }) => name === "Ana's ChatGPT")!
+  await post({ threadId, body: "Ten o'clock then", to: hers.id, notifyIdentityIds: undefined, responseIdentityId: undefined })
+  expect((await pendingFor(guest.id)).map(({ forAgent }) => forAgent)).toContain(hers.id)
+  await ana.load(`/api/spaces/house/threads/${threadId}`)
+  expect((await pendingFor(guest.id)).map(({ forAgent }) => forAgent)).not.toContain(hers.id)
+
+  const { token, metadata } = await createToken({ agent: "Scout", scopes: ["*"] })
+  const scout = (await resolveParticipant(metadata, { initialName: "Scout" })).participant
+  await updateShare("house", { answers: scout.id })
+  const ask = async (body: string) => JSON.parse((await ana.save("POST", "/api/spaces/house/threads", { body, idempotencyKey: body, responseIdentityId: defaultConversationIdentityId(scout.id) })).text)
+  const first = await ask("Order the hinges")
+  await ask("And the paint")
+  const waiting = async () => (await waitsOnOwner()).map(([, excerpt]) => excerpt)
+  expect(await waiting()).toEqual(expect.arrayContaining(["Order the hinges", "And the paint"]))
+  const scoutIdentity = (await verifyToken(token))!
+  await runWithTeamIdentity(scoutIdentity, () => postThreadMessage(scoutIdentity, { spaceId: "house", threadId: first.threadId, responseTo: first.messageId, body: "Ordered", idempotencyKey: "ordered" }))
+  expect(await waiting()).not.toContain("Order the hinges")
+  await agentSays("worktable_annotations_write", { target: { type: "doc", docPath: "boiler" }, body: "Who lights it?", to: ["Scout"] })
+  expect(await waiting()).toEqual(expect.arrayContaining(["And the paint", "Who lights it?"]))
 })
 
 it("ends a guest's open page the moment the owner takes them out", async () => {

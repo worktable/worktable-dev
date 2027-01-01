@@ -70,6 +70,7 @@ import { denyPlayback, servePlayback } from "../media-playback.ts"
 import { contentHashOf, pinnedFileStream } from "../file-revision.ts"
 import { ThreadError, readThread, threadForClient, threadsDir } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
+import { settleRepliesAnswered } from "../pending.ts"
 import {
   participantKey,
   resolveParticipant,
@@ -829,6 +830,12 @@ threadsRouter.post("/:threadId/messages", async (c) => {
       guestAudience: parsed.data.privateToAgent ? "private" : undefined,
       ...(parsed.data.privateToAgent === false ? { forGuests: true } : {}),
     })
+    if (personInApp(c.get("identity")))
+      await settleRepliesAnswered(
+        c.get("identity"),
+        { threadId: posted.result.threadId },
+        posted.message.createdAt
+      )
     return c.json({ ...posted.result, message: posted.message })
   } catch (error) {
     return errorResponse(c, error)

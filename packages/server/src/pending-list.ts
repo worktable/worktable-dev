@@ -35,6 +35,12 @@ import { getAppDir } from "./app-storage.ts"
 import { askingTextHash } from "./annotation-requests.ts"
 import { logError } from "./debug-log.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
+import {
+  cachedParticipants,
+  guestOfParticipant,
+  OWNER_PARTICIPANT_KEY,
+} from "./participant-store.ts"
+import { guestPrincipalId, openShare } from "./space-share-store.ts"
 import { listSpaces } from "./store.ts"
 import { runWithoutTeamIdentity } from "./team-policy.ts"
 import {
@@ -174,6 +180,11 @@ export interface PendingEntry {
   itemId: string
   kind: PendingKind
   recipient: { participantId: string; identityId?: string }
+  /**
+   * The agent it asks, when the recipient is the person that agent works for:
+   * they are told what someone else asks of it in a shared Space.
+   */
+  forAgent?: string
   scope: { spaceId: string | null; documentId?: string; threadId?: string }
   /** The recipient's revision when the list first saw this item. */
   revision: number
@@ -374,6 +385,42 @@ function close(
 }
 
 /**
+ * What one side of a shared Space asks the other's agent, for that agent's
+ * person as well: the asker can't tell whether it is running, and can't start
+ * it. Theirs leaves when the agent answers, or once they have seen it.
+ */
+function andTheirPerson(item: Derived): Derived[] {
+  const { source, scope, recipient } = item
+  if (
+    (source.kind !== "comment" && source.kind !== "threadRequest") ||
+    scope.spaceId === null ||
+    !openShare(scope.spaceId)
+  )
+    return [item]
+  const guest = guestOfParticipant(recipient.participantId)
+  const person = cachedParticipants().get(
+    guest === null
+      ? OWNER_PARTICIPANT_KEY
+      : `principal:${guestPrincipalId(guest)}`
+  )
+  return !person ||
+    person.id === recipient.participantId ||
+    guestOfParticipant(source.from.id) === guest
+    ? [item]
+    : [
+        item,
+        {
+          ...item,
+          itemId: `${FOR_AGENT}${item.itemId}`,
+          recipient: { participantId: person.id },
+          forAgent: recipient.participantId,
+        },
+      ]
+}
+
+const FOR_AGENT = "for:"
+
+/**
  * Make one source group hold exactly these items. Items it no longer holds
  * are closed, for the reason the source gives.
  */
@@ -387,10 +434,10 @@ function replaceGroup(
   let items: Derived[] = []
   for (const item of indexed) {
     if ("closed" in item) past.push(item)
-    else items.push(item)
+    else items.push(...andTheirPerson(item))
   }
   current.history.replace(group, past)
-  // A reply its recipient has seen stays in its source but waits no more.
+  // What only tells its recipient stays in its source once seen, but waits no more.
   const settled = current.marks.settled
   if (settled) {
     items = items.filter((item) => {
@@ -914,7 +961,7 @@ function threadRoomItems(digest: ThreadDigest): Derived[] {
 function threadCloseReason(digest: ThreadDigest | undefined) {
   return (itemId: string): PendingCloseReason => {
     if (itemId.startsWith("rpl:") || itemId.startsWith("room:")) return "replied"
-    const messageId = itemId.split(":")[2]
+    const messageId = itemId.replace(FOR_AGENT, "").split(":")[2]
     const request = digest?.requests.find(
       (candidate) => candidate.messageId === messageId
     )
@@ -1015,10 +1062,12 @@ async function build(current: ListState): Promise<void> {
     }
     // With previews off no reply is read from its source, so none can be
     // told apart from one that is gone: keep them all until they are back.
-    if (current.replies) {
-      for (const itemId of Object.keys(current.marks.settled ?? {})) {
-        if (!settledStillShown.has(itemId)) delete current.marks.settled![itemId]
-      }
+    for (const itemId of Object.keys(current.marks.settled ?? {})) {
+      if (
+        (current.replies || itemId.startsWith(FOR_AGENT)) &&
+        !settledStillShown.has(itemId)
+      )
+        delete current.marks.settled![itemId]
     }
   }
   settledStillShown.clear()
@@ -1500,9 +1549,10 @@ export function announcePendingReleased(released: readonly PendingEntry[]): void
 }
 
 /**
- * Replies their recipient has seen: read, let go, or handled by its runtime.
- * They leave the list and stay gone; requests are never settled this way, as
- * only an answer or Done ends a request. Returns the items it closed.
+ * Replies their recipient has seen: read, let go, or handled by its runtime,
+ * and what a person was told their agent is asked. They leave the list and
+ * stay gone; requests are never settled this way, as only an answer or Done
+ * ends a request. Returns the items it closed.
  */
 export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[] {
   const current = state
@@ -1513,14 +1563,15 @@ export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[]
     const entry = current.entries.get(itemId)
     if (
       !entry ||
-      (entry.source.kind !== "threadReply" &&
+      (!entry.forAgent &&
+        entry.source.kind !== "threadReply" &&
         entry.source.kind !== "commentReply" &&
         entry.source.kind !== "threadRoom")
     )
       continue
     current.marks.settled = { ...current.marks.settled, [itemId]: at }
     const group =
-      entry.source.kind === "commentReply"
+      "annotationId" in entry.source
         ? commentGroup(entry.source.spaceId, entry.source.annotationId)
         : threadGroup(entry.source.location, entry.source.threadId)
     close(current, group, itemId, "withdrawn")

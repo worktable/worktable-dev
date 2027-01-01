@@ -11,7 +11,7 @@ import { resolveParticipant } from "./participant-store.ts"
 import {
   commentWriterParticipant,
   listThreadParticipants,
-  peopleOnSharedSpace,
+  othersOnSharedSpace,
 } from "./thread-service.ts"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
 import {
@@ -53,8 +53,8 @@ export async function assertMayReply(
 }
 
 /**
- * Whom a person's reply in a shared Space is for when it names nobody: the
- * person it answers.
+ * Whom a reply in a shared Space is for when it names nobody: the person it
+ * answers, unless the writer is their own agent.
  */
 export async function personAnswered(
   spaceId: string,
@@ -62,9 +62,8 @@ export async function personAnswered(
   replier: CommentReplier,
   answering?: string
 ): Promise<AnnotationRecipient[]> {
-  if (replier.kind !== "human") return []
-  const people = await peopleOnSharedSpace(spaceId)
-  if (!people) return []
+  const others = await othersOnSharedSpace(spaceId, replier.participantId)
+  if (!others) return []
   const answers = await commentReplyAnswers(
     await readAnnotation(spaceId, annotationId),
     replier.participantId,
@@ -72,7 +71,7 @@ export async function personAnswered(
     commentWriterParticipant,
     answering
   )
-  return answers && people.has(answers.to.id) ? [answers.to] : []
+  return answers && others.has(answers.to.id) ? [answers.to] : []
 }
 
 type CommenterIdentity = Pick<

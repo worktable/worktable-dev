@@ -388,26 +388,24 @@ export async function retireLinesOf(
     await retireSeenLines({ participantId, ...group })
 }
 
-/** The replies among these items that an opened comment or page shows. */
+/** What among these items only tells its recipient, and an opened comment or page shows. */
 export function repliesOpened(
   entries: readonly PendingEntry[],
   opened:
     | { kind: "comment"; annotationId: string }
     | { kind: "thread"; threadId: string; messageIds: readonly string[] }
 ): string[] {
-  return entries.flatMap((entry) => {
-    const source = entry.source
-    if (opened.kind === "comment") {
-      return source.kind === "commentReply" &&
-        source.annotationId === opened.annotationId
-        ? [entry.itemId]
-        : []
-    }
-    return (source.kind === "threadReply" || source.kind === "threadRoom") &&
-      source.threadId === opened.threadId &&
-      opened.messageIds.includes(source.messageId)
-      ? [entry.itemId]
-      : []
+  return entries.flatMap(({ itemId, forAgent, source }) => {
+    if (!forAgent && (source.kind === "comment" || source.kind === "threadRequest"))
+      return []
+    const shown =
+      "annotationId" in source
+        ? opened.kind === "comment" &&
+          source.annotationId === opened.annotationId
+        : opened.kind === "thread" &&
+          source.threadId === opened.threadId &&
+          opened.messageIds.includes(source.messageId)
+    return shown ? [itemId] : []
   })
 }
 

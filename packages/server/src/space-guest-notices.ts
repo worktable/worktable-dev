@@ -1,6 +1,7 @@
 // A guest of a shared Space lives on Cloud's page for it, and may not have it
-// open when someone asks or answers them, or when the owner lets them in. Cloud
-// emails them then. It is told who and where, never what was written.
+// open when someone asks or answers them or their agent, or when the owner lets
+// them in. Cloud emails them then. It is told who and where, never what was
+// written.
 
 import {
   COMMENT_HASH_PREFIX,
@@ -21,14 +22,13 @@ import {
   type SpaceGuest,
 } from "./space-share-store.ts"
 
-/** Someone who has the Space open likely answers, or at least sees it, by then. */
-const HAS_IT_OPEN_MS = 10 * 60_000
+/** Someone who has the Space open, or their agent, likely answers by then. */
+const MAY_ANSWER_MS = 10 * 60_000
 const AGAIN_MS = 5 * 60_000
 
 /** The guest an item in the pending list is for, when it asks or answers one in person. */
 function guestTold({ recipient, scope, source }: PendingEntry) {
   if (source.kind !== "threadRequest" && source.kind !== "threadReply" && source.kind !== "comment") return null
-  if (source.kind !== "threadReply" && !asksPerson(source)) return null
   const share = scope.spaceId === null ? null : openShare(scope.spaceId)
   const guest =
     share &&
@@ -38,7 +38,10 @@ function guestTold({ recipient, scope, source }: PendingEntry) {
         cachedParticipants().get(`principal:${guestPrincipalId(candidate.id)}`)
           ?.id === recipient.participantId
     )
-  return guest ? { guest, source } : null
+  return guest &&
+    (source.kind === "threadReply" || asksPerson(source, guest.id))
+    ? { guest, source }
+    : null
 }
 
 function pathOf(
@@ -107,7 +110,9 @@ export function startSpaceGuestNotices(): () => void {
           from: source.from.name?.trim().slice(0, 200) || "Someone",
           path: pathOf(guest.spaceId, source),
         },
-      hasPanelOpen(guestPrincipalId(guest.id)) ? HAS_IT_OPEN_MS : 0
+      entry.forAgent || hasPanelOpen(guestPrincipalId(guest.id))
+        ? MAY_ANSWER_MS
+        : 0
     )
   })
   return () => {

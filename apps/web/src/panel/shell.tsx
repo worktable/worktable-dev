@@ -1,4 +1,5 @@
 import { guestSpace } from "@/lib/guest-space"
+import { guestHome, guestFolder } from "./guest-pages"
 import { useQuery } from "@tanstack/react-query"
 import {
   Link,
@@ -45,11 +46,11 @@ import { current } from "./links"
 import { saveTyping, typingState, watchTyping } from "./sockets"
 
 const GuestHomeHeader = lazy(() =>
-  import("./guest-home").then((module) => ({ default: module.GuestHomeHeader }))
+  guestHome().then((module) => ({ default: module.GuestHomeHeader }))
 )
 
 const FolderActions = lazy(() =>
-  import("./guest-folder").then((module) => ({ default: module.FolderActions }))
+  guestFolder().then((module) => ({ default: module.FolderActions }))
 )
 
 function useHostContext(): HostContext {

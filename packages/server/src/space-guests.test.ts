@@ -327,8 +327,13 @@ it("ends a guest's open page the moment the owner takes them out", async () => {
   const ana = await page(ANA, "/spaces/house/documents/boiler")
   const session = crypto.randomUUID()
   const opened = await ana.listen({ session, ack: null, open: [{ socket: "events", address: "/ws?spaceId=house" }] })
-  const held = ana.listen({ session, ack: opened.seq })
-  await Bun.sleep(50)
+  // A replacement listen releases its predecessor. Once either returns,
+  // the other is listening, regardless of which request reached the server first.
+  const listen = () => ana.listen({ session, ack: opened.seq })
+  const calls = [listen(), listen()]
+  const first = await Promise.race(calls.map(async (call, index) => ({ result: await call, index })))
+  expect(first.result).toEqual({ frames: [], seq: opened.seq })
+  const held = calls[1 - first.index]!
   const [guest] = guestsIn(share)
   await setGuestStatus(guest!.id, "removed")
   const ended = await Promise.race([held, Bun.sleep(2_000).then(() => "still listening")])

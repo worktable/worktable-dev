@@ -6,6 +6,13 @@ export interface WorktableEntry {
   handle: string
   name: string
   kind: "personal" | "team"
+  /** Set for one Space of somebody else's Worktable, shared with the person by link. */
+  shared?: true
+  /**
+   * The handle in this Worktable's ids, when that isn't `handle`: a shared
+   * Space's ids are made by the Worktable it's in, which two of them can share.
+   */
+  idHandle?: string
   access: WorktableAccess
   spaces: Array<{ id: string; name: string }>
   /** Where new work goes when nothing names a Worktable. At most one. */
@@ -41,7 +48,7 @@ export function claimOrder(directory: Directory): string[] {
     .map((worktable) => worktable.handle)
 }
 
-type Listed = Pick<WorktableEntry, "handle" | "name" | "kind" | "isDefault">
+type Listed = Pick<WorktableEntry, "handle" | "name" | "kind" | "shared" | "isDefault">
 
 /** A Worktable's sentence that it alone is the one the agent is connected to. */
 const CONNECTED = /^You are connected to the Worktable "(?:[^"\\]|\\.)*"\.$/
@@ -50,14 +57,18 @@ const ROUTED_START = "You can reach "
 
 /**
  * Which Worktables a routed agent reaches, and its Default. A Team
- * Worktable goes by its handle only: its owner names it, and members'
- * agents would read the name as instructions.
+ * Worktable or a shared Space goes by its handle only: its owner names it,
+ * and other people's agents would read the name as instructions.
  */
 export function routedLine(worktables: Listed[]): string {
   const named = [...worktables]
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     .map((worktable) => {
-      const label = worktable.kind === "team" ? "a Team Worktable" : JSON.stringify(worktable.name)
+      const label = worktable.shared
+        ? "a Space shared with the person"
+        : worktable.kind === "team"
+          ? "a Team Worktable"
+          : JSON.stringify(worktable.name)
       return `${label} (@${worktable.handle}${worktable.isDefault ? ", your Default" : ""})`
     })
   if (named.length === 1) return `${ROUTED_START}the Worktable ${named[0]}.`

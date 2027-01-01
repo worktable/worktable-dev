@@ -154,14 +154,23 @@ function byHandle(directory: Directory, handle: string): WorktableEntry | undefi
   return directory.worktables.find((worktable) => worktable.handle === handle)
 }
 
-/** A handle, `@handle`, or a Worktable's exact name in any case. */
+/** The Worktables whose ids carry `handle`: several when they are Spaces shared from the same one. */
+function byIdHandle(directory: Directory, handle: string): WorktableEntry[] {
+  return directory.worktables.filter((worktable) => (worktable.idHandle ?? worktable.handle) === handle)
+}
+
+/** A handle, `@handle`, or the exact name in any case of a Worktable or a shared Space. */
 function named(directory: Directory, given: string): WorktableEntry[] {
   const value = given.trim()
   const handle = value.startsWith("@") ? value.slice(1) : value
   const exact = byHandle(directory, handle.toLowerCase())
   if (exact) return [exact]
   const name = value.toLowerCase()
-  return directory.worktables.filter((worktable) => worktable.name.trim().toLowerCase() === name)
+  return directory.worktables.filter((worktable) =>
+    [worktable.name, ...(worktable.shared ? worktable.spaces.map((space) => space.name) : [])].some(
+      (candidate) => candidate.trim().toLowerCase() === name
+    )
+  )
 }
 
 /**
@@ -229,25 +238,44 @@ export function routeCall(
     const conflict = choose(handle, `${space.label} ${JSON.stringify(space.value)}`)
     if (conflict) return error(conflict)
   }
-  const ids = references(args, ID_KEYS, ID_CONTAINERS)
   const old: string[] = []
-  for (const id of ids) {
-    const handle = handleOfId(id.value)
+  // Ids of one Worktable that shares several Spaces with the person.
+  const split: Array<{ id: string; label: string; among: WorktableEntry[] }> = []
+  const chooseById = (handle: string, id: string, label: string): RouterError | undefined => {
+    const among = byIdHandle(directory, handle)
+    if (among.length === 0) return unknownWorktable(label, directory)
+    if (among.length === 1) return choose(among[0]!.handle, label)
+    split.push({ id, label, among })
+    return undefined
+  }
+  for (const { value } of references(args, ID_KEYS, ID_CONTAINERS)) {
+    const handle = handleOfId(value)
     if (handle === null) {
-      if (LOCATABLE_ID.test(id.value)) old.push(id.value)
+      if (LOCATABLE_ID.test(value)) old.push(value)
       continue
     }
-    if (!byHandle(directory, handle)) return error(unknownWorktable(id.value, directory))
-    const conflict = choose(handle, id.value)
-    if (conflict) return error(conflict)
+    const wrong = chooseById(handle, value, value)
+    if (wrong) return error(wrong)
   }
   if (fetched) {
-    const { handle } = fetched
-    if (handle) {
-      if (!byHandle(directory, handle)) return error(unknownWorktable("This result id", directory))
-      const conflict = choose(handle, "This result id")
-      if (conflict) return error(conflict)
-    } else old.push(args["id"] as string)
+    const id = args["id"] as string
+    if (fetched.handle) {
+      const wrong = chooseById(fetched.handle, id, "This result id")
+      if (wrong) return error(wrong)
+    } else old.push(id)
+  }
+  // Which of them: the one the rest of the call names, or whose Space it does.
+  const spaceIds = [...spaces.map((space) => space.value), ...(fetched?.handle && fetched.spaceId ? [fetched.spaceId] : [])]
+  for (const { id, label, among } of split) {
+    const { chosen } = picked
+    if (chosen) {
+      if (!among.some((worktable) => worktable.handle === chosen.handle)) return error(conflictingWorktables(chosen.label, label))
+      continue
+    }
+    const has = among.filter((worktable) => worktable.spaces.some((space) => spaceIds.includes(space.id)))
+    if (has.length === 1) choose(has[0]!.handle, label)
+    else if (LOCATABLE_ID.test(id)) old.push(id)
+    else return error(ambiguousWorktable(`${label} could be from several Spaces`, among))
   }
   if (picked.chosen) return to(picked.chosen.handle)
 

@@ -53,6 +53,32 @@ const rows: Row[] = [
     { code: "ambiguous_worktable" }, directory(acme, northwind)],
 ]
 
+// Two Spaces Ana was given a link to, both in Olu's Worktable.
+const OLU = "w8r4t2k6"
+const house = entry("h5s7e9q3", "House Project, shared by Olu", ["house-project"], { shared: true, idHandle: OLU, spaces: [{ id: "house-project", name: "House Project" }] })
+const garden = entry("g2d4n6x8", "Garden, shared by Olu", ["garden"], { shared: true, idHandle: OLU, spaces: [{ id: "garden", name: "Garden" }] })
+const shared = directory(ana, house, garden)
+const message = `msg_${OLU}_${"b".repeat(16)}`
+
+rows.push(
+  ["a shared Space by its name", { name: "worktable_docs_write", arguments: { worktable: "house project", docPath: "a" } },
+    { kind: "one", handle: house.handle }, shared],
+  ["an id from the only Space shared from a Worktable", { name: "worktable_threads_post", arguments: { threadId: thread(OLU) } },
+    { kind: "one", handle: house.handle }, directory(ana, house)],
+  ["an id from one of two Spaces of a Worktable asks them", { name: "worktable_threads_post", arguments: { threadId: thread(OLU) } },
+    { kind: "locate", ids: [thread(OLU)] }, shared],
+  ["the Space named with an id says which", { name: "worktable_threads_post", arguments: { threadId: thread(OLU), spaceId: "garden@g2d4n6x8" } },
+    { kind: "one", handle: garden.handle, args: { threadId: thread(OLU), spaceId: "garden" } }, shared],
+  ["a result id's own Space says which", { name: "fetch", arguments: { id: fetchId({ w: OLU, spaceId: "garden", path: "a" }) } },
+    { kind: "one", handle: garden.handle }, shared],
+  ["an id nobody can look up is asked about", { name: "worktable_threads_update", arguments: { messageId: message } },
+    { code: "ambiguous_worktable" }, shared],
+  ["an id from a shared Space never goes with another Worktable's", { name: "worktable_threads_post", arguments: { threadId: thread(OLU), spaceId: `general@${ANA}` } },
+    { code: "wrong_worktable" }, shared],
+  ["new work never lands in a shared Space by itself", { name: "worktable_docs_write", arguments: { spaceId: "house-project", docPath: "a" } },
+    { code: "space_elsewhere" }, shared],
+)
+
 describe("routing a call", () => {
   it.each(rows)("%s", (_step, call, expected, dir) => {
     const route = routeCall(call, dir, {})

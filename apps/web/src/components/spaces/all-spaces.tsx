@@ -4,11 +4,13 @@ import { When } from "@/components/home/home-latest"
 import { Faces } from "@/components/home/space-groups"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import { useHomeFeed } from "@/lib/home"
-import { useSpaces } from "@/lib/queries"
+import { SharedSpaceMark } from "./share-space-action"
+import { useSpaces, useWorkspace } from "@/lib/queries"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 
 /** Every Space, the most recently active first. */
 export function AllSpaces() {
+  const shared = useWorkspace().data?.sharedSpaces
   const { data: spaces } = useSpaces()
   const { data: feed } = useHomeFeed()
   const places = new Map((feed?.places ?? []).map((place) => [place.id, place]))
@@ -39,8 +41,11 @@ export function AllSpaces() {
               />
               <SpaceIcon space={space} size="lg" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[0.9375rem] leading-5 font-medium text-foreground">
-                  {space.name}
+                <span className="flex items-center gap-2 text-[0.9375rem] leading-5 font-medium text-foreground">
+                  <span className="truncate">{space.name}</span>
+                  <SharedSpaceMark
+                    waiting={shared?.spaces[space.id]?.waiting}
+                  />
                 </span>
                 {place && (
                   <Tracker

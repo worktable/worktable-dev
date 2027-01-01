@@ -17,6 +17,7 @@ import type { GuestAction } from "@/components/threads/use-thread-guests"
 import { dropPending, pendingKey } from "@/lib/activity"
 import { closedHere, holdSend } from "@/lib/held-send"
 import { HttpError, fetchJSON } from "@/lib/http"
+import { useChangeSharing } from "@/lib/space-sharing"
 import { itemWords } from "@/lib/inbox-words"
 import { useActorName } from "@/lib/queries"
 import { updateShareLink } from "@/lib/share-link-management-api"
@@ -165,9 +166,6 @@ export function JoinRequest({
   )
 }
 
-const sharingPath = (spaceId: string) =>
-  `/api/spaces/${encodeURIComponent(spaceId)}/sharing`
-
 /** Someone with a shared Space's link, after the first person used it. */
 export function SpaceGuestRequest({
   item,
@@ -176,12 +174,10 @@ export function SpaceGuestRequest({
   item: Kind<"spaceGuest">
   onUndone: () => void
 }) {
+  const changeSharing = useChangeSharing(item.spaceId)
   const close = useClose(item, onUndone)
   const decide = (status: "joined" | "removed") => () =>
-    fetchJSON(
-      `${sharingPath(item.spaceId)}/guests/${encodeURIComponent(item.guestId)}`,
-      { method: "POST", body: JSON.stringify({ status }), keepalive: true }
-    )
+    changeSharing({ action: "guest", guestId: item.guestId, status })
   const { title } = itemWords(item, (actor) => actor.name ?? "")
   return (
     <ItemFrame
@@ -214,6 +210,7 @@ export function SpaceQuiet({
   item: Kind<"spaceQuiet">
   onUndone: () => void
 }) {
+  const changeSharing = useChangeSharing(item.spaceId)
   const close = useClose(item, onUndone)
   const { title } = itemWords(item, (actor) => actor.name ?? "")
   return (
@@ -223,10 +220,7 @@ export function SpaceQuiet({
         label: "Stop Sharing",
         run: () =>
           close("Stopped sharing", () =>
-            fetchJSON(sharingPath(item.spaceId), {
-              method: "DELETE",
-              keepalive: true,
-            })
+            changeSharing({ action: "stop" })
           ),
       }}
       footer={
@@ -235,11 +229,7 @@ export function SpaceQuiet({
           className="w-full"
           onClick={() =>
             close("Still shared", () =>
-              fetchJSON(sharingPath(item.spaceId), {
-                method: "PATCH",
-                body: JSON.stringify({ keep: true }),
-                keepalive: true,
-              })
+              changeSharing({ action: "keep" })
             )
           }
         >

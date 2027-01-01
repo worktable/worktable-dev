@@ -127,6 +127,11 @@ export function itemWords(
       }
     case "spaceGuest":
       return {
+        actor: {
+          kind: "person",
+          id: `guest:${item.guestId}`,
+          name: item.guestName,
+        },
         who: item.guestName,
         place: item.spaceName,
         title: `Let ${item.guestName} in?`,

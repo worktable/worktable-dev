@@ -26,6 +26,7 @@ export interface RecordPageParams {
 export const queryKeys = {
   spaces: ["spaces"] as const,
   workspace: ["workspace"] as const,
+  spaceSharing: (id: string) => ["space-sharing", id] as const,
   storageUpgrade: ["workspace-storage-upgrade"] as const,
   // The Worktable menu's sources; Settings refreshes both when the Cloud
   // account or Link changes.
@@ -156,21 +157,28 @@ export function useWorkspace() {
   return useQuery(workspaceQueryOptions())
 }
 
+export function useSpaceSharing(spaceId: string) {
+  const summary = useWorkspace().data?.sharedSpaces
+  const shared = summary?.spaces[spaceId]
+  return { shared, available: summary?.available || !!shared }
+}
+
 // Who the reader is and what to call someone are read from the workspace on
 // every kind of screen, so they stay here, in the part every screen loads.
 /**
- * Whether an activity actor is the reader. Without Teams there is one
- * person, so every person but a guest is the reader. On a team, only the
- * reader's own id is; if it is unknown, nobody is.
+ * Activity uses principal ids, while a thread in the Inbox names its
+ * author by participant id. Older solo activity also has unnamed owners.
  */
 export function useIsSelf(): (actor: Pick<ActivityActor, "id">) => boolean {
   const { data } = useWorkspace()
-  const me = data?.person?.activityId
-  const team = Boolean(data?.teamContext)
-  return (actor) =>
-    team
-      ? me !== undefined && actor.id === me
-      : !actor.id.startsWith("guest:")
+  const me = data?.person
+  return ({ id }) => {
+    if (id === me?.activityId || id === me?.id) return true
+    if (data?.teamContext || data?.sharedSpace || id.startsWith("guest:"))
+      return false
+    const person = data?.presentations?.[id]?.id
+    return !person || person === me?.id
+  }
 }
 
 /**

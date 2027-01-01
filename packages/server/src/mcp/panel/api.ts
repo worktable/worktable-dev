@@ -95,7 +95,7 @@ const GUEST_WRITES: Rule[] = [
     `${SPACE}/threads/[^/]+/messages/[^/]+/(?:answer|reactions|retry|withdraw)`
   ),
   rule("PUT", `${SPACE}/threads/[^/]+/messages/[^/]+/assignment`),
-  rule("PUT", `${SPACE}/threads/[^/]+/(?:place|lifetime)`),
+  rule("PUT", `${SPACE}/threads/[^/]+/(?:place|lifetime|agents)`),
   rule("PATCH", `${SPACE}/threads/[^/]+`),
   rule("PUT", `${SPACE}/threads/uploads`),
   rule("DELETE", `${SPACE}/threads/uploads/[^/]+`),

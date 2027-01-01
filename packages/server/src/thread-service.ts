@@ -105,8 +105,12 @@ import {
 import { reconcileCommentTurns } from "./session-turns.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
 import { moveThreadPlace, threadPlaces } from "./thread-places.ts"
-import { writtenInAppByPerson } from "./written-in-app.ts"
+import { personInApp, writtenInAppByPerson } from "./written-in-app.ts"
 import {
+  assertThreadAgentsReply,
+  setThreadAgentsStopped,
+  stoppedThreadAgents,
+  threadAgentMessageAllowed,
   appendThreadMessage,
   assignThreadMessage,
   roomReadersWaiting,
@@ -573,7 +577,8 @@ async function readResult(
   const chat = configuredMcpSurface() === "preview"
   const view = await getThreadDeliveryView(location, threadId)
   const activities = view.activities.filter((activity) =>
-    messageIds.has(activity.messageId)
+    messageIds.has(activity.messageId) && (!stoppedThreadAgents(thread) ||
+      !thread.members.some((member) => member.id === activity.participantId && member.kind === "agent"))
   )
   // What an agent is shown, it has read: its place moves to the newest of it.
   // A person's read can be a preload on hover, so their place moves only
@@ -614,7 +619,7 @@ async function readResult(
     ...(chat
       ? {
           places: await threadPlaces(location, threadId),
-          turns: view.turns,
+          turns: stoppedThreadAgents(thread) ? [] : view.turns,
           turnsVersion: view.version,
           openAsks: threadOpenAsks(thread),
           openAsksRevision: thread.revision,
@@ -735,6 +740,7 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     const existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
+    if (actor.kind === "agent") assertThreadAgentsReply(existing)
     // A retry is checked against what its saved message was, whatever has
     // changed since.
     const saved = existing.messages.find(
@@ -1337,7 +1343,7 @@ export async function postThreadMessageWithStored(
   }
   // Agents in the middle of a turn here read it in their next one. A replay
   // notes it again, in case the first try was saved but stopped before this.
-  await noteThreadMessage({
+  if (threadAgentMessageAllowed(result.thread, result.message)) await noteThreadMessage({
     location: resultLocation,
     threadId: result.thread.id,
     messageId: result.message.id,
@@ -2111,6 +2117,27 @@ async function threadForManagement(
     thread,
     actor: (await participantForIdentity(identity)).participant,
   }
+}
+
+/** A person stops or releases every agent in this shared thread. */
+export async function changeThreadAgentReplies(
+  identity: ThreadIdentity,
+  input: { location: ThreadLocation; threadId: string; stopped: boolean }
+): Promise<Thread> {
+  if (!personInApp(identity)) throw new ThreadError("FORBIDDEN", "Only a person can stop or let agents reply.")
+  const { actor } = await threadForManagement(identity, input.location, input.threadId)
+  const thread = await setThreadAgentsStopped(input.location, input.threadId, actor, input.stopped)
+  if (input.stopped) {
+    for (const member of thread.members.filter((member) => member.kind === "agent")) {
+      await retireThreadDelivery({
+        participantId: member.id,
+        location: input.location,
+        threadId: thread.id,
+        messageIds: thread.messages.map((message) => message.id),
+      })
+    }
+  }
+  return thread
 }
 
 export async function renameThreadTitle(input: {
@@ -2945,6 +2972,7 @@ export async function claimNextDelivery(
         missing ||= !message
         const applies =
           message !== undefined &&
+          threadAgentMessageAllowed(thread, message) &&
           present &&
           (member.ask
             ? messageAsks(thread, message, mentions).some(

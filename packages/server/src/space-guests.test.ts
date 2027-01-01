@@ -34,7 +34,7 @@ import {
 import { createManualDocCheckpoint, docExists, listDocVersions, readDoc, writeDoc, writeSpace } from "./store.ts"
 import { runWithTeamIdentity } from "./team-policy.ts"
 import { pendingFor } from "./pending-list.ts"
-import { claimNextDelivery, listThreadParticipants, postThreadMessage } from "./thread-service.ts"
+import { changeThreadAgentReplies, claimNextDelivery, listThreadParticipants, postThreadMessage } from "./thread-service.ts"
 import { defaultConversationIdentityId } from "@worktable/types"
 import { readThread } from "./thread-store.ts"
 import { createToken, verifyToken } from "./token-store.ts"
@@ -389,4 +389,53 @@ it("starts only the agent each person named with a message to everyone", async (
   const asked = await ana.save("POST", `/api/spaces/house/threads/${threadId}/messages`, { body: "Which valve is it?", idempotencyKey: "ana-1" })
   expect(await told(JSON.parse(asked.text).messageId)).toEqual([true, false, true])
   expect(await told((await post({ threadId, body: "The left one" })).messageId)).toEqual([true, true, true])
+})
+
+it("lets a guest stop every agent in one thread and starts nothing until a new message after release", async () => {
+  const { token, metadata } = await createToken({ agent: "Claw", scopes: ["*"] })
+  const claw = (await resolveParticipant(metadata, { initialName: "Claw" })).participant
+  const agent = (await verifyToken(token))!
+  await updateShare("house", { answers: claw.id })
+  await invite("join", ANA)
+  const ana = await page(ANA)
+  const location = { kind: "space" as const, spaceId: "house" }
+  const { threadId } = await asOwner(() => postThreadMessage(ownerIdentity(), {
+    location, to: claw.id, body: "Check the valve", idempotencyKey: "start",
+  }))
+  const path = `/api/spaces/house/threads/${threadId}`
+  const claim = () => runWithTeamIdentity(agent, () => claimNextDelivery(agent, 0, 2, { turns: true, guestMessages: true }))
+  await expect(runWithTeamIdentity(agent, () => changeThreadAgentReplies(agent, { location, threadId, stopped: true }))).rejects.toThrow("Only a person")
+  const inFlight = await claim()
+  expect(inFlight).not.toBeNull()
+  expect((await ana.save("PUT", `${path}/agents`, { stopped: true })).status).toBe(200)
+  const stopped = await readThread(location, threadId)
+  expect(stopped.messages[0]!.responseRequest?.status).toBe("withdrawn")
+  expect((await ana.load(path)).status).toBe(200)
+  await expect(runWithTeamIdentity(agent, () => postThreadMessage(agent, {
+    location, threadId, body: "The valve is ready", idempotencyKey: "late",
+  }))).rejects.toThrow("Ana Costa stopped the agents")
+  const quiet = await ana.save("POST", `${path}/messages`, {
+    body: "@Claw wait while we measure", responseIdentityId: defaultConversationIdentityId(claw.id), idempotencyKey: "quiet",
+  })
+  expect(quiet.status).toBe(200)
+  const retry = await ana.save("POST", `${path}/messages`, {
+    body: "@Claw wait while we measure", responseIdentityId: defaultConversationIdentityId(claw.id), idempotencyKey: "quiet",
+  })
+  expect(JSON.parse(retry.text).messageId).toBe(JSON.parse(quiet.text).messageId)
+  expect((await readThread(location, threadId)).messages.at(-1)?.responseRequest).toBeUndefined()
+  expect((await pendingFor(claw.id)).filter(({ source }) => "threadId" in source && source.threadId === threadId)).toEqual([])
+  expect(await claim()).toBeNull()
+  expect((await ana.save("PUT", `${path}/agents`, { stopped: false })).status).toBe(200)
+  expect(await claim()).toBeNull()
+  expect((await pendingFor(claw.id)).filter(({ source }) => "threadId" in source && source.threadId === threadId)).toEqual([])
+  const next = await ana.save("POST", `${path}/messages`, { body: "It is 42 mm", idempotencyKey: "next" })
+  expect(next.status).toBe(200)
+  const nextId = JSON.parse(next.text).messageId
+  expect((await pendingFor(claw.id)).some(({ source }) => "messageId" in source && source.messageId === nextId)).toBe(true)
+  expect(await claim()).toMatchObject({ message: { id: nextId } })
+  expect((await ana.save("PUT", `${path}/agents`, { stopped: true })).status).toBe(200)
+  await stopShare("house")
+  await expect(runWithTeamIdentity(agent, () => postThreadMessage(agent, {
+    location, threadId, body: "The owner can continue here", idempotencyKey: "unshared",
+  }))).resolves.toMatchObject({ threadId })
 })

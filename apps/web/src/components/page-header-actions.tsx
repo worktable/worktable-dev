@@ -27,7 +27,7 @@ const HeaderActionTooltip = lazy(
 
 /** Guests can also work with threads and download files in their browser. */
 const GUEST_ACTIONS = new Set([
-  "thread-info", "rename-thread", "archive-thread", "restore-thread",
+  "thread-info", "stop-agents", "rename-thread", "archive-thread", "restore-thread",
   "keep-thread", "make-thread-temporary", "duplicate", "archive", "restore", "copy-id",
   "drawing-image", "drawing-source", "drawing-copy", "drawing-reload", "download-markdown",
 ])

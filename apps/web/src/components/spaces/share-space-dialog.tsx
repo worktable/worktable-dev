@@ -96,16 +96,21 @@ function Contents({ contents }: { contents: SharedSpaceContents }) {
     contents.comments && count(contents.comments, "comment"),
     contents.archived && count(contents.archived, "archived item"),
   ].filter(Boolean)
-  if (!kinds.length) return null
+  if (!kinds.length && !also.length) return null
   return (
     <div>
-      <ul className="divide-y divide-border/60 rounded-xl card-surface">
-        {kinds.map((kind) => (
-          <Kind key={kind.label} {...kind} />
-        ))}
-      </ul>
+      {kinds.length > 0 && (
+        <ul className="divide-y divide-border/60 rounded-xl card-surface">
+          {kinds.map((kind) => (
+            <Kind key={kind.label} {...kind} />
+          ))}
+        </ul>
+      )}
       {also.length > 0 && (
-        <p className={cn(note, "mt-2")}>Also {also.join(" and ")}.</p>
+        <p className={cn(note, kinds.length > 0 && "mt-2")}>
+          {kinds.length > 0 && "Also "}
+          {also.join(" and ")}
+        </p>
       )}
     </div>
   )

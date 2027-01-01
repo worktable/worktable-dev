@@ -1,6 +1,6 @@
 // A guest of a shared Space lives on Cloud's page for it, and may not have it
-// open when someone asks them something, or when the owner lets them in. Cloud
-// emails them then. It is told who and where, never what was asked.
+// open when someone asks or answers them, or when the owner lets them in. Cloud
+// emails them then. It is told who and where, never what was written.
 
 import {
   COMMENT_HASH_PREFIX,
@@ -25,9 +25,10 @@ import {
 const HAS_IT_OPEN_MS = 10 * 60_000
 const AGAIN_MS = 5 * 60_000
 
-/** The guest an item in the pending list asks, when it asks one in person. */
-function guestAsked({ recipient, scope, source }: PendingEntry) {
-  if (source.kind !== "threadRequest" && source.kind !== "comment") return null
+/** The guest an item in the pending list is for, when it asks or answers one in person. */
+function guestTold({ recipient, scope, source }: PendingEntry) {
+  if (source.kind !== "threadRequest" && source.kind !== "threadReply" && source.kind !== "comment") return null
+  if (source.kind !== "threadReply" && !asksPerson(source)) return null
   const share = scope.spaceId === null ? null : openShare(scope.spaceId)
   const guest =
     share &&
@@ -42,7 +43,7 @@ function guestAsked({ recipient, scope, source }: PendingEntry) {
 
 function pathOf(
   spaceId: string,
-  source: Extract<PendingEntry["source"], { kind: "threadRequest" | "comment" }>
+  source: Extract<PendingEntry["source"], { kind: "threadRequest" | "threadReply" | "comment" }>
 ): string {
   return source.kind === "comment"
     ? `${documentReferenceHref(spaceId, source.path)}#${COMMENT_HASH_PREFIX}${source.annotationId}`
@@ -88,18 +89,18 @@ export function tellGuestLetIn({ id, share, subject }: SpaceGuest): void {
   )
 }
 
-/** Start telling guests what they are asked. Returns what stops it. */
+/** Start telling guests who wrote to them. Returns what stops it. */
 export function startSpaceGuestNotices(): () => void {
   const stop = onPendingChange(({ type, entry }) => {
-    // Answered, resolved or taken back.
+    // Answered, read, resolved or taken back.
     if (type === "closed") return drop(entry.itemId)
-    const asked = type === "added" ? guestAsked(entry) : null
-    if (!asked || !asksPerson(asked.source)) return
-    const { guest, source } = asked
+    const told = type === "added" ? guestTold(entry) : null
+    if (!told) return
+    const { guest, source } = told
     tell(
       entry.itemId,
       () =>
-        guestAsked(entry) && {
+        guestTold(entry) && {
           about: "asked",
           share: guest.share,
           subject: guest.subject,

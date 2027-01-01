@@ -68,7 +68,7 @@ export async function personAnswered(
     await readAnnotation(spaceId, annotationId),
     replier.participantId,
     [],
-    commentWriterParticipant,
+    (message) => commentWriterParticipant(message, spaceId),
     answering
   )
   return answers && others.has(answers.to.id) ? [answers.to] : []

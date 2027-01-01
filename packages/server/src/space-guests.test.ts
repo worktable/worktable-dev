@@ -33,7 +33,7 @@ import {
 } from "./space-share-store.ts"
 import { createManualDocCheckpoint, docExists, listDocVersions, readDoc, writeDoc, writeSpace } from "./store.ts"
 import { runWithTeamIdentity } from "./team-policy.ts"
-import { createAnnotation } from "./annotation-store.ts"
+import { createAnnotation, listAnnotations, replyAnnotation } from "./annotation-store.ts"
 import { listPending } from "./pending.ts"
 import { pendingFor } from "./pending-list.ts"
 import { changeThreadAgentReplies, claimNextDelivery, listThreadParticipants, postThreadMessage } from "./thread-service.ts"
@@ -392,6 +392,18 @@ it("tells each person what the other answers, in a thread and on a comment", asy
   expect(await waiting()).not.toContain("Order the hinges")
   await agentSays("worktable_annotations_write", { target: { type: "doc", docPath: "boiler" }, body: "Who lights it?", to: ["Scout"] })
   expect(await waiting()).toEqual(expect.arrayContaining(["And the paint", "Who lights it?"]))
+
+  // Her agent is in two of his Spaces under one credential: a reply reaches it in the Space it wrote in.
+  const asked = (await asOwner(() => listAnnotations("house"))).annotations.find(({ body }) => body === "Who lights it?")!
+  await space("garden", "Garden")
+  share = await startShare({ spaceId: "garden", epoch: share.epoch, ownerName: "Olu", answers: null })
+  await invite("join", ANA)
+  await tool(ANA, "worktable_state")
+  const owner = (await resolveParticipant(ownerIdentity())).participant
+  const answered = await asOwner(() =>
+    replyAnnotation("house", asked.id, "I do.", { type: "user", id: "user", name: "Olu" }, { replier: { participantId: owner.id, kind: "human" } })
+  )
+  expect(answered.annotation.thread.at(-1)?.answers?.to.id).toBe(hers.id)
 })
 
 it("ends a guest's open page the moment the owner takes them out", async () => {

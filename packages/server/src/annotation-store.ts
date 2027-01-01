@@ -470,7 +470,7 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
  * author of the answered message is told of it.
  */
 export async function replyBookkeeping(
-  annotation: Pick<Annotation, "id" | "author" | "thread">,
+  annotation: Pick<Annotation, "id" | "spaceId" | "author" | "thread">,
   replyId: string,
   requests: readonly AnnotationRequest[],
   options: AnnotationReplyOptions
@@ -483,7 +483,7 @@ export async function replyBookkeeping(
     replier.participantId,
     // Only what this reply asks: an older ask still open says nothing of it.
     requests.filter((request) => request.requestedIn === replyId),
-    commentWriterParticipant,
+    (message) => commentWriterParticipant(message, annotation.spaceId),
     options.answering
   );
   return { by: replier.participantId, ...(answers ? { answers } : {}) };

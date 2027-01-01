@@ -22,6 +22,7 @@ import { logError } from "./debug-log.ts"
 import { movedAgentKey } from "./local-agent-spaces.ts"
 import {
   guestAgentKey,
+  guestById,
   guestIdOfKey,
   isGuestAgentKey,
 } from "./space-share-store.ts"
@@ -437,22 +438,36 @@ export const OWNER_PARTICIPANT_KEY = "principal:local:owner"
 /**
  * The guest of a shared Space a participant is or works for; null for the
  * Worktable's owner and their agents. Comments name their writer by
- * credential, which does as well.
+ * credential, which does as well with the Space they are in.
  */
-export function guestOfParticipant(id: string): string | null {
+export function guestOfParticipant(
+  id: string,
+  spaceId?: string
+): string | null {
   for (const [key, participant] of cachedParticipants())
     if (participant.id === id) return guestIdOfKey(key)
-  const writer = guestKeyOfCredential(id)
+  const writer = spaceId ? guestKeyOfCredential(id, spaceId) : null
   return writer === null ? null : guestIdOfKey(writer)
 }
 
-/** The key of the guest, or of the guest's agent, that a credential is for. */
-export function guestKeyOfCredential(id: string): string | null {
+/**
+ * The key of the guest, or of the guest's agent, that a credential is for in
+ * a Space. An agent has one credential and a key in each Space it is in.
+ */
+export function guestKeyOfCredential(
+  id: string,
+  spaceId: string
+): string | null {
   const person = `principal:${id}`
   if (guestIdOfKey(person) !== null) return person
   for (const key of cachedParticipants().keys()) {
     const guest = isGuestAgentKey(key) ? guestIdOfKey(key) : null
-    if (guest !== null && key === guestAgentKey(guest, id)) return key
+    if (
+      guest !== null &&
+      guestById(guest)?.spaceId === spaceId &&
+      key === guestAgentKey(guest, id)
+    )
+      return key
   }
   return null
 }

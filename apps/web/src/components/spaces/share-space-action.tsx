@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react"
+import { useNavigate, useSearch } from "@tanstack/react-router"
 import { Share2, Users } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
 import { useSpaceSharing } from "@/lib/queries"
@@ -32,8 +33,20 @@ export function ShareSpaceAction({
   name: string
   mobile: boolean
 }) {
+  // An agent that gathered a Space sends its person here to share it.
+  const asked = useSearch({ strict: false, select: (search) => search.share })
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const { shared, available } = useSpaceSharing(spaceId)
+  const close = () => {
+    setOpen(false)
+    if (asked)
+      void navigate({
+        to: ".",
+        search: ({ share: _, ...rest }) => rest,
+        replace: true,
+      })
+  }
   if (!available) return null
   return (
     <>
@@ -56,12 +69,12 @@ export function ShareSpaceAction({
         )}
         {!mobile && "Share"}
       </Button>
-      {open && (
+      {(open || asked) && (
         <Suspense fallback={null}>
           <ShareSpaceDialog
             spaceId={spaceId}
             name={name}
-            close={() => setOpen(false)}
+            close={close}
           />
         </Suspense>
       )}

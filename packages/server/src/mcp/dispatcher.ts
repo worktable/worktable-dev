@@ -221,7 +221,7 @@ import { stageUploadBody } from "../file-uploads.ts"
 import { ReadThreadFileInput, UploadThreadFileInput } from "./schemas.ts"
 import { withResultMedia } from "./media.ts"
 import { assertGuestMay } from "./guest-rules.ts"
-import { sharedSpaceNote } from "./shared-space-note.ts"
+import { sharedSpaceNote, sharingNote } from "./shared-space-note.ts"
 import { OperationFailure } from "./operation-failure.ts"
 import { filesEnabled } from "../files-enabled.ts"
 import {
@@ -1355,6 +1355,12 @@ async function _dispatchOperationInner(
   const sharedWith = (spaceId: string) => {
     const note = sharedSpaceNote(spaceId, identity)
     return note === null ? {} : { sharedSpace: note }
+  }
+  const sharing = (spaceId?: string) => {
+    const note = context.contentOrigin
+      ? sharingNote(context.contentOrigin, spaceId, identity)
+      : null
+    return note === null ? {} : { sharing: note }
   }
   const threadLocationInput = (
     location:
@@ -3400,6 +3406,7 @@ async function _dispatchOperationInner(
             spaces.length === 1 && isGettingStartedSpace(spaces[0]!)
               ? FIRST_SPACE_HINT
               : "List a Space's files in every format with worktable_files_read, or search with worktable_search. Drawing previews and objects are available through worktable_drawings_read.",
+          ...sharing(),
           ...storageNotice(context.surface),
           ...(await skills()),
         }
@@ -3437,6 +3444,7 @@ async function _dispatchOperationInner(
           ...(live.length > 0 ? { pins: live } : {}),
           ...orientItems(listed),
           ...sharedWith(spaceId),
+          ...sharing(spaceId),
           hint: SPACE_ORIENT_HINT,
           ...storageNotice(context.surface),
           ...(await skills()),

@@ -31,7 +31,7 @@ import {
   updateShare,
   type SpaceShare,
 } from "./space-share-store.ts"
-import { docExists, readDoc, writeDoc, writeSpace } from "./store.ts"
+import { createManualDocCheckpoint, docExists, listDocVersions, readDoc, writeDoc, writeSpace } from "./store.ts"
 import { runWithTeamIdentity } from "./team-policy.ts"
 import { claimNextDelivery, postThreadMessage } from "./thread-service.ts"
 import { defaultConversationIdentityId } from "@worktable/types"
@@ -80,6 +80,9 @@ beforeEach(async () => {
   invalidateSearchIndex()
   await space("house", "House")
   await space("money", `${PRIVATE} Money`)
+  // Taken out of the Doc before the Space was shared.
+  await writeDoc("house", "boiler", `# Boiler\n\n${PRIVATE} quote.`, { managedIdentity: true })
+  await createManualDocCheckpoint("house", "boiler")
   await writeDoc("house", "boiler", "# Boiler\n\nThe pilot light is out. See [taxes](/spaces/money/documents/taxes).")
   await writeDoc("money", "taxes", `# ${PRIVATE} taxes\n\nThe boiler cost ${PRIVATE} 900.`)
   share = await startShare({ spaceId: "house", epoch: await getWorkspaceCollaborationEpoch(), ownerName: "Olu", answers: null })
@@ -223,6 +226,18 @@ it("shows a guest and their agent the shared Space and nothing else of the Workt
     const answer = await ana.load(path)
     expect([path, JSON.stringify(answer).includes(PRIVATE)]).toEqual([path, false])
   }
+
+  // A Doc's history starts the day the Space was shared.
+  const versions = `${inSpace}/documents/versions?path=boiler&all=true`
+  const [before] = await listDocVersions("house", "boiler")
+  expect(JSON.parse((await ana.load(versions)).text).versions).toEqual([])
+  expect((await ana.load(`${inSpace}/docs/boiler/versions/${before!.id}`)).status).toBe(404)
+  const { sourceRevision: expectedRevision } = (await tool(ANA, "worktable_files_read", { spaceId: "house", path: "boiler", source: true })).structuredContent
+  const restored = await tool(ANA, "worktable_files_write", { spaceId: "house", path: "boiler", fromVersionId: before!.id, expectedRevision })
+  expect(JSON.stringify(restored)).toContain("version not found")
+  await createManualDocCheckpoint("house", "boiler")
+  const [since] = await listDocVersions("house", "boiler")
+  expect(JSON.parse((await ana.load(versions)).text).versions.map(({ id }: { id: string }) => id)).toEqual([since!.id])
 
   const calls: [string, object][] = [
     ["worktable_state", {}], ["worktable_state", { spaceId: "house" }], ["worktable_state", { spaceId: "money" }], ["worktable_search", { query: "boiler" }],

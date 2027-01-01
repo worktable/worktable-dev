@@ -35,6 +35,7 @@ import { atomicWriteText } from "./atomic-file.ts"
 import type { DocPathMoves } from "./doc-aliases.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { FingerprintCache, readFileFingerprint } from "./file-fingerprint.ts"
+import { historyStart } from "./team-policy.ts"
 import type { RequestPrincipal } from "./token-store.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
@@ -743,9 +744,14 @@ type VisibilityOptions = Pick<
   | "includeComments"
 >
 
+/** Whether an event is in the part of its Space's history the reader sees. */
+const isRecent = ({ at, spaceId }: ActivityEvent) =>
+  spaceId === null || Date.parse(at) >= historyStart(spaceId)
+
 /** Whether the reader's Spaces and scopes let them see this event. */
 function isVisible(event: ActivityEvent, options: VisibilityOptions): boolean {
   return (
+    isRecent(event) &&
     (event.spaceId === null
       ? options.includeThreads && options.worktableThreads
       : options.visibleSpaces.has(event.spaceId)) &&
@@ -852,7 +858,8 @@ export async function listDocEvents(options: {
         event.target.kind === "doc" &&
         event.actor.kind !== "system" &&
         event.spaceId !== null &&
-        options.visibleSpaces.has(event.spaceId)
+        options.visibleSpaces.has(event.spaceId) &&
+        isRecent(event)
     )
     .sort(newestFirst)
 }

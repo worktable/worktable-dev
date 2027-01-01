@@ -30,7 +30,7 @@ import {
   teamCredentialAccepted,
 } from "./team-access.ts"
 import { localSpaceLimit } from "./local-agent-spaces.ts"
-import { guestIdOf, guestSpace } from "./space-share-store.ts"
+import { guestIdOf, guestSpace, openShare } from "./space-share-store.ts"
 
 export class TeamAccessError extends Error {
   readonly code: string
@@ -126,6 +126,17 @@ export function isSpaceGuest(
   identity: Parameters<typeof guestIdOf>[0] | undefined = currentRequestIdentity()
 ): boolean {
   return identity !== undefined && guestIdOf(identity) !== null
+}
+
+/**
+ * When the history the reader may see begins, in epoch ms: a guest sees what
+ * a Space held from the day it was shared, never what was taken out before.
+ * Asked by the readers of kept versions and Record changes themselves.
+ */
+export function historyStart(spaceId: string): number {
+  if (!isSpaceGuest()) return -Infinity
+  const share = openShare(spaceId)
+  return share ? Date.parse(share.createdAt) : Infinity
 }
 
 export function runWithTeamIdentity<T>(

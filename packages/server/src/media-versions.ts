@@ -57,6 +57,7 @@ export async function currentMediaVersion(spaceId: string, file: CurrentFile) {
   await settlePlaybackRevision(file.pinned)
   const hash = await contentHashOf(file.pinned)
   const versions = await listDocumentGenerationsV2({
+    every: true,
     workspaceRoot: getWorkspaceRoot(),
     spaceId,
     documentId: file.documentId,
@@ -83,6 +84,7 @@ export async function openMediaVersion(
   if (version.fileId !== file.documentId) return null
   const workspaceRoot = getWorkspaceRoot()
   const manifest = await readDocumentGenerationManifestV2({
+    every: true,
     workspaceRoot,
     spaceId,
     documentId: file.documentId,

@@ -23,6 +23,9 @@ import { resolveParticipant } from "./participant-store.ts"
 import { historyFor, pendingFor, settlePendingReplies } from "./pending-list.ts"
 import { canAccessWorktableThreads, canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
 import { accessSnapshot } from "./team-access.ts"
+import { teamsEnabled } from "./team-database.ts"
+import { pendingSpaceSharing } from "./space-sharing.ts"
+import { writtenInAppByPerson } from "./written-in-app.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
 import { participantsByKey } from "./participant-store.ts"
 import { decidedSkillProposals, isPerson, pendingSkillProposals } from "./skill-libraries.ts"
@@ -63,6 +66,10 @@ export async function listPending(
   ])
   const all = [
     ...requests,
+    // For the person whose Worktable it is, never a guest or an agent.
+    ...(!teamsEnabled() && writtenInAppByPerson(identity)
+      ? pendingSpaceSharing(spaces)
+      : []),
     ...threadRequests(threadWork.requests),
     ...(visitorAccess&&canReadThreads ? await import("./thread-guests.ts").then(m=>m.pendingGuestReviews(identity,spaceId)).catch(()=>[]) : []),
     ...failedDeliveries(threadWork.failures),

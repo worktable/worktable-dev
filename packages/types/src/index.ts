@@ -22,6 +22,7 @@ export * from "./records";
 export * from "./link-grants";
 export * from "./abilities";
 export * from "./sharing";
+export * from "./space-sharing";
 export * from "./mcp-clients";
 export * from "./doc-links";
 export * from "./document-reference";

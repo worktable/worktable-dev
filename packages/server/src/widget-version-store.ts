@@ -217,6 +217,7 @@ export async function getWidgetProvenance(spaceId: string, widgetId: string): Pr
     const owner = await resolveHtmlDocumentStorageV2(spaceId, widgetId);
     if (!owner || owner.identity !== "durable") return undefined;
     const generations = await listDocumentGenerationsV2({
+      every: true,
       workspaceRoot: getWorkspaceRoot(),
       spaceId,
       documentId: owner.documentId,

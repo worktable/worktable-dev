@@ -37,6 +37,7 @@ import {
 } from "./document-format-registry.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { requireSafeLegacySpaceId } from "./legacy-space-id.ts"
+import { historyStart } from "./team-policy.ts"
 import { versionIdTimestamp } from "./version-store.ts"
 import { copyStagedFileInto, type StagedFile } from "./staged-file.ts"
 import { noteStorageChange } from "./storage-usage.ts"
@@ -755,7 +756,7 @@ async function pruneDocumentGenerationsAt(
     minimumCreatedAt?: string
   }
 ): Promise<number> {
-  const manifests = await listDocumentGenerationsV2(input)
+  const manifests = await generationsOf(input)
   const minimumCreatedAt = retention.minimumCreatedAt
     ? Date.parse(retention.minimumCreatedAt)
     : null
@@ -844,7 +845,7 @@ export async function writeDocumentGenerationV2(
           throw new Error(`document generation already exists: ${collision}`)
         }
         const replaced = input.coalesceWith
-          ? await readDocumentGenerationManifestV2({
+          ? await manifestOf({
               workspaceRoot: input.workspaceRoot,
               spaceId: input.spaceId,
               documentId: input.documentId,
@@ -918,7 +919,7 @@ export async function retireReplacedGenerationV2(input: {
       join(parent, ".write-lock"),
       { label: `Document ${input.documentId} version history` },
       async () => {
-        const replaced = await readDocumentGenerationManifestV2({
+        const replaced = await manifestOf({
           workspaceRoot: input.workspaceRoot,
           spaceId: input.spaceId,
           documentId: input.documentId,
@@ -1060,7 +1061,7 @@ export async function commitDocumentAgentMutationV2(input: {
       join(parent, ".write-lock"),
       { label: "Document mutation receipt" },
       async () => {
-        const generation = await readDocumentGenerationV2(input)
+        const generation = await generationOf(input)
         if (!generation?.manifest.agentMutation)
           throw new Error("Mutation receipt is unavailable")
         const manifest = DocumentGenerationManifestV2Schema.parse({
@@ -1087,8 +1088,49 @@ export async function commitDocumentAgentMutationV2(input: {
   })
 }
 
+// ---- What a reader may see -------------------------------------------------
+//
+// Everything outside this file reads versions through these and the
+// compatible reads below. A guest of a shared Space sees what it held from
+// the day it was shared, and their first change to a Document keeps what it
+// replaced as a version of its own, so they can go back to it. `every` is for
+// upkeep, and for finding which version is what a Document holds now.
+
+/** Whether a version's content was still in the Space when history begins. */
+const shown = (manifest: DocumentGenerationManifestV2) =>
+  // A version that merged later saves holds what the last of them saved.
+  Date.parse(manifest.updatedAt ?? manifest.createdAt) >=
+  historyStart(manifest.spaceId)
+
 /** Read one generation's manifest without loading any of its payload. */
-export async function readDocumentGenerationManifestV2(input: {
+export async function readDocumentGenerationManifestV2({
+  every,
+  ...input
+}: Parameters<typeof manifestOf>[0] & { every?: true }) {
+  const manifest = await manifestOf(input)
+  return manifest && (every || shown(manifest)) ? manifest : null
+}
+
+export async function readDocumentGenerationV2({
+  every,
+  ...input
+}: Parameters<typeof generationOf>[0] & { every?: true }) {
+  const generation = await generationOf(input)
+  return generation && (every || shown(generation.manifest))
+    ? generation
+    : null
+}
+
+/** A Document's versions, newest first. */
+export async function listDocumentGenerationsV2({
+  every,
+  ...input
+}: Parameters<typeof generationsOf>[0] & { every?: true }) {
+  const manifests = await generationsOf(input)
+  return every ? manifests : manifests.filter(shown)
+}
+
+async function manifestOf(input: {
   workspaceRoot: string
   spaceId: string
   documentId: DocumentId
@@ -1164,7 +1206,7 @@ export async function documentGenerationSourceEntryPathV2(input: {
   return { path, bytes: entry.bytes, sha256: entry.sha256 }
 }
 
-export async function readDocumentGenerationV2(input: {
+async function generationOf(input: {
   workspaceRoot: string
   spaceId: string
   documentId: DocumentId
@@ -1190,7 +1232,7 @@ export async function readDocumentGenerationV2(input: {
   return result
 }
 
-export async function listDocumentGenerationsV2(input: {
+async function generationsOf(input: {
   workspaceRoot: string
   spaceId: string
   documentId: DocumentId
@@ -1313,7 +1355,7 @@ export async function reclaimableAfterReplacementV2(input: {
   /** The save, when known: whether it continues the current version is then exact. */
   save?: Parameters<typeof continuesDocumentGeneration>[1]
 }): Promise<number> {
-  const newestFirst = await listDocumentGenerationsV2(input).catch(() => [])
+  const newestFirst = await generationsOf(input).catch(() => [])
   const current = newestFirst[0]
   if (!current) return 0
   const before = protectedDocumentGenerations(newestFirst)
@@ -1386,7 +1428,7 @@ export async function removeDocumentGenerationsV2(input: {
       join(parent, ".write-lock"),
       { label: `Document ${input.documentId} version retention` },
       async () => {
-        const manifests = await listDocumentGenerationsV2(input)
+        const manifests = await generationsOf(input)
         const kept = protectedDocumentGenerations(manifests)
         const wanted = new Set(input.generationIds)
         const removed: DocumentGenerationManifestV2[] = []
@@ -1705,10 +1747,15 @@ export async function listCompatibleDocumentVersionsV2(input: {
     })
   )
   const legacy = input.legacy
-    ? await listLegacyDocumentVersionsV1({
-        ...input,
-        locator: input.legacy,
-      })
+    ? (
+        await listLegacyDocumentVersionsV1({
+          ...input,
+          locator: input.legacy,
+        })
+      ).filter(
+        ({ createdAt }) =>
+          !(Date.parse(createdAt) < historyStart(input.spaceId))
+      )
     : []
   const seen = new Set<string>()
   return [...current, ...legacy]
@@ -1746,7 +1793,8 @@ export async function readCompatibleDocumentVersionV2(input: {
     ...input,
     locator: input.legacy,
   })
-  return legacy
+  return legacy &&
+    !(Date.parse(legacy.summary.createdAt) < historyStart(input.spaceId))
     ? {
         store: "legacy-v1",
         legacyKind: input.legacy.kind,

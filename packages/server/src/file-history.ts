@@ -40,6 +40,7 @@ import {
   FileRevisionError,
   sha256Check,
 } from "./file-revision.ts"
+import { historyStart } from "./team-policy.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 
 /** Copies one restore makes at most, and their bytes together. */
@@ -48,6 +49,7 @@ const RESTORE_COPY_BYTES_MAX = 256 * 1024 * 1024
 
 /** The version that holds what a file had at `at` (epoch ms), if one was kept. */
 export async function fileVersionAsOf(spaceId: string, path: string, at: number) {
+  if (at < historyStart(spaceId)) return null
   const catalog = await readDocumentCatalogSnapshot(spaceId)
   // Paths compare as the current file read compares them, so a link that
   // differs from the file's name only in case finds it here too.
@@ -67,7 +69,9 @@ export async function fileVersionAsOf(spaceId: string, path: string, at: number)
     fileAt(path) ?? fileAt(resolveDocAliasIn(catalog.aliases, path))
   if (!entry || entry.kind !== "document") return null
   const workspaceRoot = getWorkspaceRoot()
+  // What the file held then may have been saved before the Space was shared.
   const generations = await listDocumentGenerationsV2({
+    every: true,
     workspaceRoot,
     spaceId,
     documentId: entry.descriptor.documentId,
@@ -107,6 +111,7 @@ export async function readFileAsOf(
   const then = await fileVersionAsOf(spaceId, path, at)
   if (!then) return null
   const read = await readDocumentGenerationV2({
+    every: true,
     workspaceRoot: then.workspaceRoot,
     spaceId,
     documentId: then.manifest.documentId,

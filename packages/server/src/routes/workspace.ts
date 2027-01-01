@@ -53,6 +53,7 @@ import {
   cachedParticipantPresentations,
   presentationsForGuest,
 } from "../thread-service.ts"
+import { sharedSpacesSummary } from "../space-sharing.ts"
 import { worktableLabel } from "../worktable-handle.ts"
 import { setupKeyForPerson, setupSummary } from "../personal-setup.ts"
 import {
@@ -177,6 +178,7 @@ export async function workspaceSummary(
   // The page carries each Space's content key, so the first render addresses
   // content once instead of again after the spaces list arrives. Later reads
   // take them from the spaces list, which keeps this summary small.
+  const owner = canManageUserSettings(c) && identity?.principal.type === "human";
   const accessKeys = options.accessKeys && member && access ? Object.fromEntries([...access.levels.keys()].flatMap((spaceId) => { const key = spaceAccessKey(member.id, spaceId); return key ? [[spaceId, key]] : []; })) : undefined;
   return {
     ...(member && team ? { teamContext: { worktableId: team.id, memberId: member.id, policyRevision: team.policyRevision, access: access?.fingerprint ?? null, ...(accessKeys ? { accessKeys } : {}) } } : {}),
@@ -189,8 +191,8 @@ export async function workspaceSummary(
     // request of their own.
     ...(person ? cloudPlanSummary(c) : {}),
     contentEpoch: await getWorkspaceCollaborationEpoch(),
-    canManage:
-      canManageUserSettings(c) && c.get("identity")?.principal.type === "human",
+    canManage: owner,
+    ...(owner && !team && !isHosted() ? { sharedSpaces: sharedSpacesSummary() } : {}),
   }
 }
 

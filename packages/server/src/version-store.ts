@@ -1,4 +1,4 @@
-import { assertSpaceAccess } from "./team-policy.ts";
+import { assertSpaceAccess, historyStart } from "./team-policy.ts";
 // ============================================================
 // Shared version store — kind-parameterized snapshot primitives.
 //
@@ -408,7 +408,9 @@ export async function readVersionSnapshot<S extends VersionSnapshotBase>(
     const parsed = JSON.parse(await Bun.file(path).text()) as S
     if (
       parsed?.type !== VERSION_SNAPSHOT_TYPES[kind] ||
-      parsed.id !== versionId
+      parsed.id !== versionId ||
+      // Taken out before the Space was shared with the reader.
+      Date.parse(parsed.createdAt) < historyStart(spaceId)
     )
       return null
     return parsed

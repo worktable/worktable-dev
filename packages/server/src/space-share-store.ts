@@ -63,6 +63,8 @@ export interface SpaceShare {
   ownerName: string
   /** The owner's agent that answers guests, by participant id. */
   answers: string | null
+  /** When the owner last said to keep sharing a Space that had gone quiet. */
+  keptAt?: string
   endedAt?: string
 }
 
@@ -243,6 +245,25 @@ export function guestsIn(share: SpaceShare): SpaceGuest[] {
   )
 }
 
+const QUIET_MS = 30 * 24 * 60 * 60_000
+
+/**
+ * Since when no guest has been in a shared Space, once that is a month and
+ * the owner hasn't said to keep sharing it since. Null otherwise.
+ */
+export function quietSince(share: SpaceShare, now = Date.now()): string | null {
+  const last = [
+    share.createdAt,
+    ...guestsIn(share).flatMap(({ askedAt, joinedAt, lastSeenAt }) => [
+      askedAt,
+      joinedAt ?? "",
+      lastSeenAt ?? "",
+    ]),
+  ].reduce((a, b) => (a > b ? a : b))
+  if (now - Date.parse(last) < QUIET_MS) return null
+  return share.keptAt && share.keptAt > last ? null : last
+}
+
 // ------------------------------------------------------------
 // Changes
 // ------------------------------------------------------------
@@ -350,7 +371,7 @@ export function stopShare(spaceId: string): Promise<boolean> {
 
 export function updateShare(
   spaceId: string,
-  update: Partial<Pick<SpaceShare, "answers" | "ownerName">>
+  update: Partial<Pick<SpaceShare, "answers" | "keptAt" | "ownerName">>
 ): Promise<SpaceShare | null> {
   return change<SpaceShare | null>((file) => {
     const share = file.shares.find(

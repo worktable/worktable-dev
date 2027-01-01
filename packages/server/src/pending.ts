@@ -74,7 +74,10 @@ export async function listPending(
       ? pendingSpaceSharing(spaces)
       : []),
     ...threadRequests(
-      threadWork.requests.filter(({ forAgent }) => !starts.has(forAgent))
+      threadWork.requests.filter(
+        ({ forAgent, location }) =>
+          location.kind !== "space" || !starts(forAgent, location.spaceId)
+      )
     ),
     ...(visitorAccess&&canReadThreads ? await import("./thread-guests.ts").then(m=>m.pendingGuestReviews(identity,spaceId)).catch(()=>[]) : []),
     ...failedDeliveries(threadWork.failures),
@@ -151,21 +154,24 @@ export function asksPerson(
 }
 
 /**
- * The agents that answer by themselves, when any of these items is there
- * because one of the reader's was asked: only the others need their person.
+ * Whether the agent an item is for answers in a Space by itself: what it is
+ * asked there needs no one else. Looked up only when there is such an item.
  */
 async function selfAnswering(
   items: readonly { forAgent?: string }[]
-): Promise<Set<string | undefined>> {
-  if (!items.some(({ forAgent }) => forAgent)) return new Set()
-  return new Set(
-    (await withAutoReply(await listAgentConnections())).flatMap(
+): Promise<(agentId: string | undefined, spaceId: string) => boolean> {
+  const agents = items.some(({ forAgent }) => forAgent)
+    ? await withAutoReply(await listAgentConnections())
+    : []
+  return (agentId, spaceId) =>
+    agentId !== undefined &&
+    agents.some(
       ({ autoReply, mode, participant }) =>
-        participant && (mode === "always-on" || autoReply?.state === "on")
-          ? [participant.id]
-          : []
+        participant?.id === agentId &&
+        (mode === "always-on" ||
+          (autoReply?.state === "on" &&
+            autoReply.spaceIds?.includes(spaceId) !== false))
     )
-  )
 }
 
 /**
@@ -228,7 +234,7 @@ async function commentRequests(
   const starts = await selfAnswering(entries)
   const waiting = entries.flatMap((entry) =>
     entry.source.kind === "comment" &&
-    !starts.has(entry.forAgent) &&
+    !starts(entry.forAgent, entry.source.spaceId) &&
     active.has(entry.source.spaceId) &&
     canAccessSpace(entry.source.spaceId, "read", identity)
       ? [{ entry, source: entry.source }]
@@ -396,24 +402,27 @@ function failedDeliveries(failures: ViewerDeliveryFailure[]): PendingItem[] {
 
 /**
  * A person wrote in one thread or on one comment: what only told them
- * something there leaves. Never throws: their words are saved.
+ * something there before then leaves. Never throws: their words are saved.
  */
 export async function settleRepliesAnswered(
   identity: TokenIdentity,
-  where: Parameters<typeof settleRepliesIn>[1]
+  where: Parameters<typeof settleRepliesIn>[1],
+  writtenAt: string
 ): Promise<void> {
-  await settleRepliesIn(identity, where).catch(() => undefined)
+  await settleRepliesIn(identity, where, writtenAt).catch(() => undefined)
 }
 
 /** What only told the reader something in one thread or on one comment is let go. */
 async function settleRepliesIn(
   identity: TokenIdentity,
-  where: { threadId: string } | { annotationId: string }
+  where: { threadId: string } | { annotationId: string },
+  through?: string
 ): Promise<void> {
   const reader = (await resolveParticipant(identity)).participant
   const entries = await pendingFor(reader.id)
   settlePendingReplies(
-    entries.flatMap(({ itemId, forAgent, source }) => {
+    entries.flatMap(({ itemId, createdAt, forAgent, source }) => {
+      if (through && createdAt > through) return []
       const here =
         "threadId" in where
           ? "threadId" in source && source.threadId === where.threadId

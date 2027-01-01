@@ -339,8 +339,8 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
   });
   if (result.created) {
     broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });
+    if (byPerson(c)) await settleRepliesAnswered(c.get("identity"), { annotationId }, result.annotation.updatedAt);
   }
-  if (byPerson(c)) await settleRepliesAnswered(c.get("identity"), { annotationId });
   return c.json({ ok: true, replyId: result.replyId, annotation: shown(c, result.annotation) });
 });
 

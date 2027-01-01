@@ -831,9 +831,11 @@ threadsRouter.post("/:threadId/messages", async (c) => {
       ...(parsed.data.privateToAgent === false ? { forGuests: true } : {}),
     })
     if (personInApp(c.get("identity")))
-      await settleRepliesAnswered(c.get("identity"), {
-        threadId: posted.result.threadId,
-      })
+      await settleRepliesAnswered(
+        c.get("identity"),
+        { threadId: posted.result.threadId },
+        posted.message.createdAt
+      )
     return c.json({ ...posted.result, message: posted.message })
   } catch (error) {
     return errorResponse(c, error)

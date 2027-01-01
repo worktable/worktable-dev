@@ -165,6 +165,94 @@ export function JoinRequest({
   )
 }
 
+const sharingPath = (spaceId: string) =>
+  `/api/spaces/${encodeURIComponent(spaceId)}/sharing`
+
+/** Someone with a shared Space's link, after the first person used it. */
+export function SpaceGuestRequest({
+  item,
+  onUndone,
+}: {
+  item: Kind<"spaceGuest">
+  onUndone: () => void
+}) {
+  const close = useClose(item, onUndone)
+  const decide = (status: "joined" | "removed") => () =>
+    fetchJSON(
+      `${sharingPath(item.spaceId)}/guests/${encodeURIComponent(item.guestId)}`,
+      { method: "POST", body: JSON.stringify({ status }), keepalive: true }
+    )
+  const { title } = itemWords(item, (actor) => actor.name ?? "")
+  return (
+    <ItemFrame
+      item={item}
+      aside={{
+        label: "Decline",
+        run: () => close(`Declined ${item.guestName}`, decide("removed")),
+      }}
+      footer={
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() => close(`Let ${item.guestName} in`, decide("joined"))}
+        >
+          Let In
+        </Button>
+      }
+    >
+      <Asks>{title}</Asks>
+      {item.guestEmail && <Context>{item.guestEmail}</Context>}
+    </ItemFrame>
+  )
+}
+
+/** A shared Space no guest has been in for a month. Asked once. */
+export function SpaceQuiet({
+  item,
+  onUndone,
+}: {
+  item: Kind<"spaceQuiet">
+  onUndone: () => void
+}) {
+  const close = useClose(item, onUndone)
+  const { title } = itemWords(item, (actor) => actor.name ?? "")
+  return (
+    <ItemFrame
+      item={item}
+      aside={{
+        label: "Stop Sharing",
+        run: () =>
+          close("Stopped sharing", () =>
+            fetchJSON(sharingPath(item.spaceId), {
+              method: "DELETE",
+              keepalive: true,
+            })
+          ),
+      }}
+      footer={
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={() =>
+            close("Still shared", () =>
+              fetchJSON(sharingPath(item.spaceId), {
+                method: "PATCH",
+                body: JSON.stringify({ keep: true }),
+                keepalive: true,
+              })
+            )
+          }
+        >
+          Keep Sharing
+        </Button>
+      }
+    >
+      <Asks>{title}</Asks>
+      <Context>No guest has been there for a month.</Context>
+    </ItemFrame>
+  )
+}
+
 /** What an item is about couldn't be read. */
 function Unread({ what, retry }: { what: string; retry: () => void }) {
   return (

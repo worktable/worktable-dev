@@ -141,6 +141,17 @@ export function ItemLink({
           {children}
         </Link>
       )
+    case "spaceGuest":
+    case "spaceQuiet":
+      return (
+        <Link
+          to="/spaces/$spaceId"
+          params={{ spaceId: item.spaceId }}
+          className={className}
+        >
+          {children}
+        </Link>
+      )
     case "threadRequest":
     case "deliveryFailed":
       return (

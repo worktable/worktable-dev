@@ -64,7 +64,9 @@ const note = "text-sm text-muted-foreground"
 /** What one press of Create Link shares, by kind. Each opens in place. */
 function Contents({ contents }: { contents: SharedSpaceContents }) {
   const titles = (kind: "doc" | "file") =>
-    contents.items.filter((item) => item.kind === kind).map(({ title }) => title)
+    contents.items
+      .filter((item) => item.kind === kind)
+      .map(({ title }) => title)
   const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
   const docs = titles("doc")
   const files = titles("file")
@@ -100,7 +102,7 @@ function Contents({ contents }: { contents: SharedSpaceContents }) {
         {kinds.map(({ icon: Icon, label, names, warns }) => (
           <li key={label}>
             <Collapsible>
-              <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left press-row outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+              <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2.5 rounded-xl press-row px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
                 <Icon
                   className={cn(
                     "size-4 shrink-0",

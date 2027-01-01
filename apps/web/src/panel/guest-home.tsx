@@ -107,7 +107,7 @@ function Threads() {
         </Button>
       ) : threads.data.threads.length ? (
         <TooltipProvider delay={350}>
-          <ItemGroup className="-mx-3 mt-2 gap-1">
+          <ItemGroup className="-mx-3 mt-2 w-auto gap-1">
             {threads.data.threads.slice(0, 4).map((thread) => (
               <ThreadListRow
                 key={thread.id}

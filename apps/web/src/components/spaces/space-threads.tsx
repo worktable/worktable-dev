@@ -124,7 +124,7 @@ export default function SpaceThreads({ spaceId }: { spaceId: string }) {
       ) : (
         <>
           <TooltipProvider delay={350}>
-            <ItemGroup className="-mx-3 gap-1">
+            <ItemGroup className="-mx-3 w-auto gap-1">
               {shown.slice(0, THREAD_ROWS).map((thread) => (
                 <ThreadListRow
                   key={thread.id}

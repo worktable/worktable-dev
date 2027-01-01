@@ -177,18 +177,22 @@ export async function spaceSharing(spaceId: string): Promise<SpaceSharing> {
   }
 }
 
-/** Which Spaces are shared, and who waits. In memory: every page carries it. */
+/** Which Spaces are shared, with whom, and who waits. In memory: every page carries it. */
 export function sharedSpacesSummary(): SharedSpacesSummary {
   return {
     available: canShareSpaces(),
     spaces: Object.fromEntries(
-      openShares().map((share) => [
-        share.spaceId,
-        {
-          waiting: guestsIn(share).filter(({ status }) => status === "waiting")
-            .length,
-        },
-      ])
+      openShares().map((share) => {
+        const guests = guestsIn(share)
+        const joined = guests.filter(({ status }) => status === "joined")
+        return [
+          share.spaceId,
+          {
+            waiting: guests.length - joined.length,
+            guests: joined.map(({ id, name }) => ({ id, name })),
+          },
+        ]
+      })
     ),
   }
 }
@@ -217,7 +221,7 @@ export function pendingSpaceSharing(spaces: SpaceFile[]): PendingItem[] {
           guestId: guest.id,
           guestName: guest.name,
           ...(guest.email ? { guestEmail: guest.email } : {}),
-          title: `Let ${guest.name} into ${spaceName}?`,
+          title: `${guest.name} wants to join ${spaceName}`,
         })),
       ...(quiet
         ? [

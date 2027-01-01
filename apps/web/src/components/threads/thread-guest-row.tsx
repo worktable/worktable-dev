@@ -313,7 +313,7 @@ export default function GuestRow({
                 onClick={() => void send("approve")}
               >
                 <Check />
-                Let in
+                Approve
               </Button>
               <Button
                 size="sm"

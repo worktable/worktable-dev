@@ -18,6 +18,8 @@ export type ThreadListScope = { kind: "all" } | ThreadLocation
 export type ThreadParticipant = ParticipantRef & {
   defaultIdentityId: string
   alwaysOn: boolean
+  /** In a shared Space, to a guest: the person whose agent it is. */
+  of?: string
   /** For a connected agent: where it comes from and the icon its owner chose. */
   platform?: AgentPlatformId
   icon?: string | null

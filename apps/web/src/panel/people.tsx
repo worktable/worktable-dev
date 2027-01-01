@@ -36,6 +36,12 @@ export default function People({ onClose }: { onClose: () => void }) {
   const me = useWorkspace().data?.person
   const members = useThreadParticipants({ kind: "space", spaceId: space.id })
   const others = members.data?.participants ?? []
+  // "Ana's Claude Code" stands under Ana.
+  const agentOf = (id: string) =>
+    others
+      .filter((agent) => agent.kind === "agent" && agent.of === id)
+      .map((agent) => agent.name.replace(/^\S+'s /, ""))
+      .join(", ")
   const people = others.filter(
     (person) => person.kind === "human" && person.id !== me?.id
   )
@@ -44,7 +50,6 @@ export default function People({ onClose }: { onClose: () => void }) {
     sharer ?? { kind: "human" as const, id: "owner", name: owner },
     ...people.filter((person) => person !== sharer),
     ...(me ? [{ kind: "human" as const, id: me.id, name: me.name }] : []),
-    ...others.filter((person) => person.kind === "agent"),
   ]
   const choice = useQuery({
     queryKey: ["guest-agent", space.id],
@@ -82,26 +87,35 @@ export default function People({ onClose }: { onClose: () => void }) {
           </ResponsiveDialogHeader>
           <ResponsiveDialogBody className="space-y-5">
             <ul className="space-y-3">
-              {everyone.map((person, index) => (
-                <li key={person.id} className="flex items-center gap-3 text-sm">
-                  <ThreadParticipantAvatar
-                    participant={person}
-                    className="size-8"
-                  />
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {person.name}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {index === 0
-                      ? "Owner"
-                      : person.id === me?.id
-                        ? "You"
-                        : person.kind === "agent"
-                          ? "Agent"
+              {everyone.map((person, index) => {
+                const agent = person.id !== me?.id && agentOf(person.id)
+                return (
+                  <li
+                    key={person.id}
+                    className="flex items-center gap-3 text-sm"
+                  >
+                    <ThreadParticipantAvatar
+                      participant={person}
+                      className="size-8"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{person.name}</p>
+                      {agent && (
+                        <p className="truncate text-muted-foreground">
+                          {agent}
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-muted-foreground">
+                      {index === 0
+                        ? "Owner"
+                        : person.id === me?.id
+                          ? "You"
                           : "Guest"}
-                  </span>
-                </li>
-              ))}
+                    </span>
+                  </li>
+                )
+              })}
             </ul>
             {members.isError && (
               <Button variant="outline" onClick={() => void members.refetch()}>
@@ -109,8 +123,15 @@ export default function People({ onClose }: { onClose: () => void }) {
               </Button>
             )}
             {cloud && (
-              <div className="space-y-2 border-t pt-4">
-                <h3 className="text-sm font-medium">Your Agent</h3>
+              <div className="space-y-2 border-t pt-4 text-sm">
+                <h3 className="font-medium">Your Agent</h3>
+                {agent && (
+                  <p className="text-muted-foreground">
+                    {agent.agents.length
+                      ? "Any of your agents can work here. People write to this one."
+                      : "It can work here too, and answer people."}
+                  </p>
+                )}
                 {agent ? (
                   agent.agents.length ? (
                     <Select

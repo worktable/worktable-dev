@@ -579,6 +579,13 @@
     0 0 0 3px color-mix(in oklch, var(--ring) 45%, transparent);
 }
 
+/* Centered over the page, not under a sidebar beside it. */
+@media (min-width: 601px) {
+  [data-sonner-toaster][data-sonner-theme][data-x-position="center"] {
+    left: calc(50% + var(--page-start, 0px) / 2);
+  }
+}
+
 /* Sonner scopes these behavioral rules to its styled mode. Worktable owns the
    visuals in unstyled mode, so preserve the stack and description behavior
    with selectors scoped to the shared adapter. */

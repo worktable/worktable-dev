@@ -405,7 +405,7 @@ function andTheirPerson(item: Derived): Derived[] {
   )
   return !person ||
     person.id === recipient.participantId ||
-    guestOfParticipant(source.from.id) === guest
+    guestOfParticipant(source.from.id, scope.spaceId) === guest
     ? [item]
     : [
         item,

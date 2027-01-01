@@ -3302,7 +3302,7 @@ async function commentClaim(
       body,
       from: rewritten
         ? { id: "", kind: "system", name: "an edited comment" }
-        : await commentAuthor(author),
+        : await commentAuthor(author, spaceId),
       replies: annotation.thread.map((message) => ({
         from: message.author.name ?? message.author.id,
         body: message.body,
@@ -3412,13 +3412,15 @@ function commentMissing(error: unknown): boolean {
  * The thread member an agent's comments come from. Comments name the
  * agent's credential; members are bound to it by its participant key.
  */
-async function agentParticipantId(principalId: string): Promise<string | null> {
-  const seen = participantForPrincipal(principalId)
+async function agentParticipantId(
+  principalId: string,
+  spaceId: string
+): Promise<string | null> {
+  const guest = guestKeyOfCredential(principalId, spaceId)
+  const seen = guest === null && participantForPrincipal(principalId)
   if (seen) return seen
   const byKey = await participantsByKey()
-  const direct =
-    byKey.get(`principal:${principalId}`) ??
-    byKey.get(guestKeyOfCredential(principalId) ?? "")
+  const direct = byKey.get(guest ?? `principal:${principalId}`)
   if (direct) return direct.id
   const workspace = getWorkspaceRoot()
   for (const token of await listTokens()) {
@@ -3431,11 +3433,10 @@ async function agentParticipantId(principalId: string): Promise<string | null> {
 }
 
 /** A comment's author as a thread member, when they are one. */
-async function commentAuthor(author: {
-  type: string
-  id: string
-  name?: string
-}): Promise<ClaimedComment["from"]> {
+async function commentAuthor(
+  author: { type: string; id: string; name?: string },
+  spaceId: string
+): Promise<ClaimedComment["from"]> {
   const kind =
     author.type === "user" ? "human" : author.type === "agent" ? "agent" : "system"
   const name = author.name ?? (kind === "human" ? "Owner" : author.id)
@@ -3458,7 +3459,7 @@ async function commentAuthor(author: {
     return { id: participant.id, kind, name }
   }
   if (kind === "agent") {
-    const id = await agentParticipantId(author.id)
+    const id = await agentParticipantId(author.id, spaceId)
     if (id) return { id, kind, name }
   }
   return { id: author.id, kind, name }
@@ -3468,17 +3469,20 @@ async function commentAuthor(author: {
  * Who wrote a message on a comment, as a person or agent a reply can be
  * told to: the participant a newer reply names, or the author mapped to one.
  */
-export async function commentWriterParticipant(message: {
-  author: { type: string; id: string; name?: string }
-  by?: string
-}): Promise<AnnotationRecipient | null> {
+export async function commentWriterParticipant(
+  message: {
+    author: { type: string; id: string; name?: string }
+    by?: string
+  },
+  spaceId: string
+): Promise<AnnotationRecipient | null> {
   if (message.by) {
     const participant = await findParticipant(message.by).catch(() => null)
     if (participant && participant.kind !== "system") {
       return { id: participant.id, kind: participant.kind, name: participant.name }
     }
   }
-  const from = await commentAuthor(message.author)
+  const from = await commentAuthor(message.author, spaceId)
   if (from.kind === "system" || !from.id.startsWith("ptc_")) return null
   return { id: from.id, kind: from.kind, name: from.name }
 }

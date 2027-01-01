@@ -15,6 +15,9 @@ export function availableParticipantSelection(
     : ""
 }
 
+/** A draft for No one, where one left alone would be for the other person. */
+export const CHOSE_NO_ONE = "none"
+
 /**
  * Who a new thread in a shared Space is for unless changed: for a guest, the
  * person who shared it; for that person, their only guest.

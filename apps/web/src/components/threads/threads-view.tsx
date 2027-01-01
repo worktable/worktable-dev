@@ -104,9 +104,9 @@ import {
   setThreadDraft,
   type ThreadDraftCollection,
 } from "@/lib/thread-drafts"
-import { NO_RECIPIENT } from "@/lib/comment-recipients"
 import {
   availableParticipantSelection,
+  CHOSE_NO_ONE,
   sharedSpacePerson,
 } from "@/lib/thread-replies"
 import {
@@ -484,7 +484,7 @@ function ThreadDetail({
     ? ""
     : sharedSpacePerson(participants, workspace, draftLocation)
   const chosenRecipient =
-    activeDraft.recipientId === NO_RECIPIENT
+    activeDraft.recipientId === CHOSE_NO_ONE
       ? ""
       : (activeDraft.recipientId ?? otherPerson)
   const selectedRecipient = availableParticipantSelection(
@@ -768,8 +768,7 @@ function ThreadDetail({
           value: "",
           updatedAt: 0,
         }),
-        // Kept apart from a draft nobody chose for, which starts with the other person.
-        recipientId: recipientId || (otherPerson && NO_RECIPIENT),
+        recipientId: recipientId || (otherPerson && CHOSE_NO_ONE),
         submission: undefined,
         updatedAt: Date.now(),
       })

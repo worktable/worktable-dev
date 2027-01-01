@@ -41,7 +41,7 @@ import {
 import { CommentMessageNotFoundError } from "../comment-reactions.ts";
 import { completeHelpEvidence, setupKeyForIdentity } from "../personal-setup.ts";
 import { assertSpaceAccess, commentAccess, isSpaceGuest } from "../team-policy.ts";
-import { writtenInAppByPerson } from "../written-in-app.ts";
+import { personInApp, writtenInAppByPerson } from "../written-in-app.ts";
 import {
   isHtmlDocumentPath,
   usesHtmlDocumentStorageV2,
@@ -339,7 +339,7 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
   });
   if (result.created) {
     broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });
-    if (byPerson(c)) await settleRepliesAnswered(c.get("identity"), { annotationId }, result.annotation.updatedAt);
+    if (personInApp(c.get("identity"))) await settleRepliesAnswered(c.get("identity"), { annotationId }, result.annotation.updatedAt);
   }
   return c.json({ ok: true, replyId: result.replyId, annotation: shown(c, result.annotation) });
 });

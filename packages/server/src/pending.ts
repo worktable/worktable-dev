@@ -163,14 +163,16 @@ async function selfAnswering(
   const agents = items.some(({ forAgent }) => forAgent)
     ? await withAutoReply(await listAgentConnections())
     : []
+  const covers = (spaceIds: string[] | null | undefined, spaceId: string) =>
+    !spaceIds || spaceIds.includes(spaceId)
   return (agentId, spaceId) =>
     agentId !== undefined &&
     agents.some(
-      ({ autoReply, mode, participant }) =>
+      ({ autoReply, mode, participant, spaceIds }) =>
         participant?.id === agentId &&
+        covers(spaceIds, spaceId) &&
         (mode === "always-on" ||
-          (autoReply?.state === "on" &&
-            autoReply.spaceIds?.includes(spaceId) !== false))
+          (autoReply?.state === "on" && covers(autoReply.spaceIds, spaceId)))
     )
 }
 
@@ -354,7 +356,7 @@ export async function markPendingDone(
       ...(through ? { through } : {}),
     })
     // Done lets go of the whole thread: replies to the reader there too.
-    await settleRepliesIn(identity, { threadId: item.threadId })
+    await settleRepliesIn(identity, { threadId: item.threadId }, through)
     return {}
   }
   if (item.kind === "commentRequest") {
@@ -368,7 +370,11 @@ export async function markPendingDone(
       item.annotationId,
       reader.id
     )
-    await settleRepliesIn(identity, { annotationId: item.annotationId })
+    await settleRepliesIn(
+      identity,
+      { annotationId: item.annotationId },
+      through
+    )
     return {
       comment: {
         spaceId: item.spaceId,

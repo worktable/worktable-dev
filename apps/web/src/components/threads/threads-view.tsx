@@ -595,8 +595,13 @@ function ThreadDetail({
     ? undefined
     : normalizedActiveDraft.responseIdentityId
   const activeIdentityKey = [...targetIdentityIds].sort().join("\0")
+  // Past members still sign their messages. Only people and agents who
+  // can take part in this Space now belong in the mention picker.
+  const recipients = new Set(participants.map(({ id }) => id))
   const otherIdentities = targetIdentities.filter(
-    (identity) => identity.memberId !== viewerMemberId
+    (identity) =>
+      identity.memberId !== viewerMemberId &&
+      (selectedLocation.kind !== "space" || recipients.has(identity.memberId))
   )
   const selectedResponseMention =
     typeof responseIdentityId === "string"

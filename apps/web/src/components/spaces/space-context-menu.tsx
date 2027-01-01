@@ -23,6 +23,7 @@ import {
 import { Button } from "@worktable/ui/components/button"
 import { Input } from "@worktable/ui/components/input"
 import {
+  Share2,
   Eye,
   MoreVertical,
   Pencil,
@@ -48,6 +49,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import type { PersonalGroup } from "@worktable/types"
 import { sortedGroups } from "@/lib/personal-navigation"
 import type { DocSortMode } from "@/lib/tree"
+import { ShareSpaceDialog } from "./share-space-action"
 import { NewSubmenu } from "@/components/spaces/space-new-menu"
 
 // Loaded when first opened: the icon catalog and colors stay off startup.
@@ -62,6 +64,7 @@ const SpaceAccessEditor = lazy(() => import("./space-access-editor").then(module
 
 interface SpaceContextMenuProps {
   spaceId?: string
+  canShare?: boolean
   canEdit?: boolean
   canManageAccess?: boolean
   spaceName: string
@@ -107,6 +110,7 @@ const DOC_SORT_OPTIONS: {
 
 export function SpaceContextMenuButton({
   spaceId,
+  canShare,
   canEdit = true,
   canManageAccess = false,
   spaceName,
@@ -125,6 +129,7 @@ export function SpaceContextMenuButton({
   onRestore,
   onDelete,
 }: SpaceContextMenuProps) {
+  const [shareOpen, setShareOpen] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -137,6 +142,7 @@ export function SpaceContextMenuButton({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger
+          aria-label={`Actions for ${spaceName}`}
           className="flex size-9 items-center justify-center rounded-md text-sidebar-foreground/30 transition-colors hover:bg-sidebar-hover hover:text-sidebar-foreground data-[popup-open]:bg-sidebar-accent data-[popup-open]:text-sidebar-foreground sm:size-6"
           render={<button type="button" />}
         >
@@ -144,6 +150,12 @@ export function SpaceContextMenuButton({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={4} className="min-w-48">
           {newItems && <NewSubmenu>{newItems}</NewSubmenu>}
+          {canShare && !archived && spaceId && (
+            <DropdownMenuItem onClick={() => setShareOpen(true)}>
+              <Share2 className="mr-2 size-4" />
+              Share
+            </DropdownMenuItem>
+          )}
           {personal && (
             <>
               <DropdownMenuItem onClick={personal.onTogglePin}>
@@ -250,6 +262,15 @@ export function SpaceContextMenuButton({
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {shareOpen && spaceId && !archived && canShare && (
+        <Suspense fallback={null}>
+          <ShareSpaceDialog
+            spaceId={spaceId}
+            name={spaceName}
+            close={() => setShareOpen(false)}
+          />
+        </Suspense>
+      )}
       {accessOpen && spaceId && <Suspense fallback={null}><SpaceAccessEditor spaceId={spaceId} onClose={() => setAccessOpen(false)} /></Suspense>}
       <DeferredMount active={renameOpen}>
         <SpaceRenameDialog

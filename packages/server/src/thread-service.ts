@@ -141,6 +141,7 @@ import {
   listParticipantBindings,
   participantForPrincipal,
   participantKey,
+  guestOfParticipant,
   participantsByKey,
   requireParticipant,
   resolveParticipant,
@@ -406,21 +407,26 @@ function participantsOnSharedSpace(
 }
 
 /**
- * The people on a shared Space, the owner and everyone who joined, or null
- * when it isn't shared. They aren't in one app together, so what one of them
- * says to nobody in particular is for the person it answers.
+ * The others on a shared Space: its owner and everyone who joined, without
+ * the person the writer is or works for, or null when it isn't shared. They
+ * aren't in one app together, so what one of them or their agent says to
+ * nobody in particular is for the person it answers.
  */
-export async function peopleOnSharedSpace(
-  spaceId: string
+export async function othersOnSharedSpace(
+  spaceId: string,
+  writerId: string
 ): Promise<Set<string> | null> {
   if (!openShare(spaceId)) return null
+  const writer = guestOfParticipant(writerId)
   return new Set(
-    [...(await participantsByKey())].flatMap(([key, { id }]) =>
-      key === OWNER_PARTICIPANT_KEY ||
-      (!isGuestAgentKey(key) && guestSpace(guestIdOfKey(key) ?? "") === spaceId)
-        ? [id]
-        : []
-    )
+    [...(await participantsByKey())].flatMap(([key, { id }]) => {
+      const guest = guestIdOfKey(key)
+      const person =
+        guest === null
+          ? key === OWNER_PARTICIPANT_KEY
+          : !isGuestAgentKey(key) && guestSpace(guest) === spaceId
+      return person && guest !== writer ? [id] : []
+    })
   )
 }
 
@@ -968,11 +974,10 @@ export async function postThreadMessageWithStored(
       }
       const replyLocation = location
       const sharedWith =
-        actor.kind === "human" &&
         !input.guestDelivery &&
         !input.guestAudience &&
         replyLocation.kind === "space"
-          ? await peopleOnSharedSpace(replyLocation.spaceId)
+          ? await othersOnSharedSpace(replyLocation.spaceId, actor.id)
           : null
       // The turn is the unit: a reply under its lease answers every ask the
       // turn handed this identity, not only the one it names.

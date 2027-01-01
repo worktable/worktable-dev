@@ -20,6 +20,7 @@ import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
 import { movedAgentKey } from "./local-agent-spaces.ts"
+import { guestIdOfKey } from "./space-share-store.ts"
 
 interface ParticipantBinding {
   key: string
@@ -425,6 +426,16 @@ export function cachedParticipants(): ReadonlyMap<string, ParticipantRef> {
     namesCache = { path, names }
   }
   return namesCache.names
+}
+
+/**
+ * The guest of a shared Space a participant is or works for; null for the
+ * Worktable's owner and their agents.
+ */
+export function guestOfParticipant(participantId: string): string | null {
+  for (const [key, { id }] of cachedParticipants())
+    if (id === participantId) return guestIdOfKey(key)
+  return null
 }
 
 /** A participant, for summaries that ride along with every page. */

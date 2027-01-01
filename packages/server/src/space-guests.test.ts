@@ -360,6 +360,16 @@ it("tells each person what the other answers, in a thread and on a comment", asy
   const { annotation } = await asOwner(() => createAnnotation("house", { target: { type: "doc", docPath: "boiler" }, category: "comment", body: "Still out?", author: { type: "user", id: "user", name: "Olu" } }))
   expect((await ana.save("POST", `/api/spaces/house/annotations/${annotation.id}/replies`, { body: "Lit it again.", author: { type: "user", id: "user", name: "Ana" } })).status).toBe(200)
   expect((await waitsOnOwner()).map(([kind]) => kind)).toEqual(["commentRequest"])
+
+  // Her agent passes on what she said: that is for him too, quiet as his own agents' replies are.
+  const agentSays = (name: string, args: object) => rpc(ANA, "agent", "tools/call", { name, arguments: { spaceId: "house", ...args } })
+  const { messageId } = await post({ threadId, body: "Cut the frame?" })
+  for (const preview of ["0", "1"]) {
+    process.env["WORKTABLE_MCP_PREVIEW"] = preview
+    const body = `She says yes, ${preview}.`
+    await agentSays("worktable_threads_post", { threadId, inReplyTo: messageId, body, idempotencyKey: body })
+    expect(await waitsOnOwner()).toContainEqual(["threadRequest", body])
+  }
 })
 
 it("ends a guest's open page the moment the owner takes them out", async () => {

@@ -10,6 +10,7 @@ import {
   commentReactor,
   commentReplier,
   commentRecipients,
+  personAnswered,
 } from "../comment-recipients.ts"
 import { markOpened, readPending } from "../pending-read.ts"
 import { askInThread, withdrawQuestion } from "../thread-questions.ts"
@@ -3623,6 +3624,11 @@ async function _dispatchOperationInner(
         parsed.annotationId,
         replier
       )
+      const named = await commentRecipients(
+        identity,
+        parsed.spaceId,
+        (parsed as { to?: string[] }).to
+      )
       const result = await replyAnnotation(
         parsed.spaceId,
         parsed.annotationId,
@@ -3630,11 +3636,9 @@ async function _dispatchOperationInner(
         await commentAuthor(),
         {
           replier,
-          to: await commentRecipients(
-            identity,
-            parsed.spaceId,
-            (parsed as { to?: string[] }).to
-          ),
+          to: named.length
+            ? named
+            : await personAnswered(parsed.spaceId, parsed.annotationId, replier),
           ...(context.surface === "preview" && parsed.idempotencyKey
             ? { idempotencyKey: parsed.idempotencyKey }
             : {}),

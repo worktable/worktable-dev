@@ -28,7 +28,6 @@ const AGAIN_MS = 5 * 60_000
 /** The guest an item in the pending list is for, when it asks or answers one in person. */
 function guestTold({ recipient, scope, source }: PendingEntry) {
   if (source.kind !== "threadRequest" && source.kind !== "threadReply" && source.kind !== "comment") return null
-  if (source.kind !== "threadReply" && !asksPerson(source)) return null
   const share = scope.spaceId === null ? null : openShare(scope.spaceId)
   const guest =
     share &&
@@ -38,7 +37,10 @@ function guestTold({ recipient, scope, source }: PendingEntry) {
         cachedParticipants().get(`principal:${guestPrincipalId(candidate.id)}`)
           ?.id === recipient.participantId
     )
-  return guest ? { guest, source } : null
+  return guest &&
+    (source.kind === "threadReply" || asksPerson(source, guest.id))
+    ? { guest, source }
+    : null
 }
 
 function pathOf(

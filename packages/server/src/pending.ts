@@ -19,7 +19,7 @@ import type {
   SpaceFile,
 } from "@worktable/types"
 import { readDocumentIdentities } from "./document-query.ts"
-import { resolveParticipant } from "./participant-store.ts"
+import { guestOfParticipant, resolveParticipant } from "./participant-store.ts"
 import { historyFor, pendingFor, settlePendingReplies } from "./pending-list.ts"
 import { canAccessWorktableThreads, canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
 import { accessSnapshot } from "./team-access.ts"
@@ -125,18 +125,23 @@ async function agentJoinRequests(identity: TokenIdentity): Promise<PendingItem[]
 /**
  * Whether what was sent to a person needs them. An agent that can ask with
  * worktable_ask says so when it needs an answer; its other messages wait in
- * Threads.
+ * Threads, unless it speaks for someone else in a shared Space. `guestId`
+ * names the person when they are a guest there.
  */
-export function asksPerson(source: {
-  kind: string
-  from: { kind: string }
-  question?: unknown
-}): boolean {
+export function asksPerson(
+  source: {
+    kind: string
+    from: { kind: string; id: string }
+    question?: unknown
+  },
+  guestId: string | null = null
+): boolean {
   return (
     source.kind === "comment" ||
     source.from.kind !== "agent" ||
     source.question !== undefined ||
-    configuredMcpSurface() !== "preview"
+    configuredMcpSurface() !== "preview" ||
+    guestOfParticipant(source.from.id) !== guestId
   )
 }
 

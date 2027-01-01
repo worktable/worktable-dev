@@ -19,6 +19,7 @@ import {
   type AnyRouter,
 } from "@tanstack/react-router"
 import { guestSpace } from "@/lib/guest-space"
+import { guestHome, guestFolder } from "./guest-pages"
 import { threadViewSearch, threadMessageSearch } from "@/lib/thread-list-view"
 import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
@@ -116,13 +117,13 @@ const spaceHome = createRoute({
   getParentRoute: () => space,
   path: "/",
   component: guestSpace
-    ? lazyRouteComponent(() => import("./guest-home"))
+    ? lazyRouteComponent(guestHome)
     : () => <Navigate to="/" replace />,
 })
 const folders = createRoute({
   getParentRoute: () => space,
   path: "/folders/$",
-  component: lazyRouteComponent(() => import("./guest-folder")),
+  component: lazyRouteComponent(guestFolder),
 })
 const threads = createRoute({
   getParentRoute: () => space,

@@ -50,31 +50,35 @@ export function SharedWith({
   return (
     <Button
       variant="ghost"
-      className="relative px-2 text-muted-foreground max-md:h-11"
+      className="px-2 text-muted-foreground max-md:h-11"
       aria-label={label}
       title={label}
       onClick={onOpen}
     >
-      {shown.length ? (
-        <AvatarGroup>
-          {shown.map(({ id, name }) => (
-            <span key={id} data-slot="avatar" className="rounded-full">
-              <ThreadParticipantAvatar
-                participant={{ kind: "human", id: `guest:${id}`, name }}
-                className="size-7 text-xs"
-              />
-            </span>
-          ))}
-          {guests.length > shown.length && (
-            <AvatarGroupCount className="size-7 text-xs tabular-nums">
-              +{guests.length - shown.length}
-            </AvatarGroupCount>
-          )}
-        </AvatarGroup>
-      ) : (
-        <Users />
-      )}
-      {waiting > 0 && <span className={`${waitingDot} top-1 right-1`} />}
+      <span className="relative">
+        {shown.length ? (
+          <AvatarGroup>
+            {shown.map(({ id, name }) => (
+              <span key={id} data-slot="avatar" className="rounded-full">
+                <ThreadParticipantAvatar
+                  participant={{ kind: "human", id: `guest:${id}`, name }}
+                  className="size-7 text-xs"
+                />
+              </span>
+            ))}
+            {guests.length > shown.length && (
+              <AvatarGroupCount className="size-7 text-xs tabular-nums">
+                +{guests.length - shown.length}
+              </AvatarGroupCount>
+            )}
+          </AvatarGroup>
+        ) : (
+          <Users />
+        )}
+        {waiting > 0 && (
+          <span className={`${waitingDot} -top-0.5 -right-0.5`} />
+        )}
+      </span>
     </Button>
   )
 }

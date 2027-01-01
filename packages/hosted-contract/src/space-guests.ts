@@ -75,7 +75,7 @@ export const SpaceInviteReply = z
   .object({
     share: SpaceShareId,
     space: SharedSpaceLook.extend({
-      /** Once joined. */
+      /** Once joined, and for the person who shared it. */
       id: z.string().min(1).max(200).optional(),
     }),
     /** Once joined. */

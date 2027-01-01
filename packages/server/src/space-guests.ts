@@ -103,7 +103,9 @@ export async function answerSpaceInvite(
         share: share.id,
         space: {
           ...space,
-          ...(standsAs === "joined" ? { id: share.spaceId } : {}),
+          ...(standsAs === "joined" || standsAs === "owner"
+            ? { id: share.spaceId }
+            : {}),
         },
         ...(standsAs === "joined" ? { handles: handlesOf(share) } : {}),
         owner: { name: share.ownerName },

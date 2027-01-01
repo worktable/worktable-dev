@@ -109,7 +109,7 @@ function Contents({ contents }: { contents: SharedSpaceContents }) {
       {also.length > 0 && (
         <p className={cn(note, kinds.length > 0 && "mt-2")}>
           {kinds.length > 0 && "Also "}
-          {also.join(" and ")}
+          {also.join(" and ")}.
         </p>
       )}
     </div>

@@ -236,7 +236,7 @@ function Guest({
 }) {
   const waiting = guest.status === "waiting"
   return (
-    <li className="flex min-h-12 items-center gap-2.5 max-md:flex-wrap">
+    <li className="flex min-h-12 items-center gap-2.5 py-1.5 max-md:flex-wrap">
       <ThreadParticipantAvatar
         participant={{
           kind: "human",
@@ -247,9 +247,7 @@ function Guest({
       <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="font-medium">{guest.name}</p>
         <p className={note}>
-          {waiting
-            ? ["Wants to join", guest.email].filter(Boolean).join(" · ")
-            : lastVisit(guest)}
+          {waiting ? guest.email || "Wants to join" : lastVisit(guest)}
         </p>
       </div>
       {waiting ? (

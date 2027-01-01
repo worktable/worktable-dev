@@ -1,11 +1,9 @@
-import { lazy } from "react"
 import { Users } from "lucide-react"
 import { AvatarGroup, AvatarGroupCount } from "@worktable/ui/components/avatar"
 import { Button } from "@worktable/ui/components/button"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { useSpaceSharing } from "@/lib/queries"
 
-export const ShareSpaceDialog = lazy(() => import("./share-space-dialog"))
 
 const waitingDot = "absolute size-2 rounded-full bg-primary"
 
@@ -75,9 +73,7 @@ export function SharedWith({
         ) : (
           <Users />
         )}
-        {waiting > 0 && (
-          <span className={`${waitingDot} -top-0.5 -right-0.5`} />
-        )}
+        {waiting > 0 && <span className={`${waitingDot} top-0 right-0`} />}
       </span>
     </Button>
   )

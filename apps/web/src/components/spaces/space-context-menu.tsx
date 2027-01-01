@@ -39,7 +39,7 @@ import { spaceRights, useSpaceChanges } from "@/lib/space-changes"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 import type { DocSortMode } from "@/lib/tree"
 import { NewSubmenu } from "@/components/spaces/space-new-menu"
-import { SpaceDialogs, type SpaceDialog } from "./space-dialogs"
+import { SpaceDialogHost, type SpaceDialog } from "./space-dialog-host"
 
 // ── Context Menu Button ──────────────────────────────────────
 
@@ -120,7 +120,9 @@ export function SpaceContextMenuButton({
                   Change Group
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
-                  <DropdownMenuItem onClick={() => personal.onChangeGroup(null)}>
+                  <DropdownMenuItem
+                    onClick={() => personal.onChangeGroup(null)}
+                  >
                     <LayoutGrid className="mr-2 h-4 w-4" />
                     None
                     {!personal.groupId && (
@@ -226,7 +228,7 @@ export function SpaceContextMenuButton({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <SpaceDialogs space={space} open={open} close={() => setOpen(null)} />
+      <SpaceDialogHost space={space} open={open} close={() => setOpen(null)} />
     </>
   )
 }

@@ -14,10 +14,10 @@ import {
   ResponsiveDialogFooter,
 } from "@worktable/ui/components/responsive-dialog"
 import { useIsMobile } from "@/hooks/use-mobile"
-import type { SpaceView } from "@/lib/api"
 import { useSpaceChanges } from "@/lib/space-changes"
-import { ShareSpaceDialog } from "./share-space-action"
+import type { SpaceDialogsProps } from "./space-dialog-host"
 
+const ShareSpaceDialog = lazy(() => import("./share-space-dialog"))
 // Loaded when first opened: the icon catalog and colors stay off startup.
 const SpaceAppearanceDialog = lazy(() =>
   import("./space-appearance-dialog").then((module) => ({
@@ -30,24 +30,22 @@ const SpaceAccessEditor = lazy(() =>
   }))
 )
 
-export type SpaceDialog = "share" | "access" | "rename" | "look" | "delete"
-
 /** The one that is open, for what a menu only starts. */
-export function SpaceDialogs({
+export default function SpaceDialogs({
   space,
   open,
   close,
-}: {
-  space: SpaceView
-  open: SpaceDialog | null
-  close: () => void
-}) {
+}: SpaceDialogsProps) {
   const { rename, look, remove } = useSpaceChanges(space.id)
   return (
     <>
       {open === "share" && (
         <Suspense fallback={null}>
-          <ShareSpaceDialog spaceId={space.id} name={space.name} close={close} />
+          <ShareSpaceDialog
+            spaceId={space.id}
+            name={space.name}
+            close={close}
+          />
         </Suspense>
       )}
       {open === "access" && (

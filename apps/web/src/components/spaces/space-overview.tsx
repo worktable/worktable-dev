@@ -1,6 +1,6 @@
 import type { SpaceView } from "@/lib/api"
 import { SharedWith } from "./share-space-action"
-import type { SpaceDialog } from "./space-dialogs"
+import type { SpaceDialog } from "./space-dialog-host"
 import { SpaceOptions } from "./space-options"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { SpaceIcon } from "@/components/spaces/space-icon"

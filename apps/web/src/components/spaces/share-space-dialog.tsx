@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import {
-  ChevronDown,
+  ChevronRight,
   Copy,
   Database,
   FileText,
@@ -12,6 +12,7 @@ import {
   QrCode,
   Share2,
   TriangleAlert,
+  type LucideIcon,
 } from "lucide-react"
 import type {
   SharedSpaceContents,
@@ -99,39 +100,54 @@ function Contents({ contents }: { contents: SharedSpaceContents }) {
   return (
     <div>
       <ul className="divide-y divide-border/60 rounded-xl card-surface">
-        {kinds.map(({ icon: Icon, label, names, warns }) => (
-          <li key={label}>
-            <Collapsible>
-              <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2.5 rounded-xl press-row px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-                <Icon
-                  className={cn(
-                    "size-4 shrink-0",
-                    warns ? "text-warning" : "text-muted-foreground"
-                  )}
-                />
-                <span className="shrink-0 font-medium">{label}</span>
-                <span className="min-w-0 flex-1 truncate text-muted-foreground group-data-panel-open:opacity-0">
-                  {names.join(", ")}
-                </span>
-                <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <ul className="space-y-1.5 pr-3 pb-3 pl-[2.375rem] text-muted-foreground">
-                  {names.map((name, index) => (
-                    <li key={index} className="wrap-anywhere">
-                      {name}
-                    </li>
-                  ))}
-                </ul>
-              </CollapsibleContent>
-            </Collapsible>
-          </li>
+        {kinds.map((kind) => (
+          <Kind key={kind.label} {...kind} />
         ))}
       </ul>
       {also.length > 0 && (
         <p className={cn(note, "mt-2")}>Also {also.join(" and ")}.</p>
       )}
     </div>
+  )
+}
+
+interface KindProps {
+  icon: LucideIcon
+  label: string
+  names: string[]
+  warns?: boolean
+}
+
+/** One kind of thing in the Space: how many, and which when opened. */
+function Kind({ icon: Icon, label, names, warns }: KindProps) {
+  const [open, setOpen] = useState(false)
+  return (
+    <li>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger className="flex min-h-11 w-full items-center gap-2 rounded-xl press-row px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&[data-panel-open]>svg:last-child]:rotate-90">
+          <Icon
+            className={cn(
+              "size-4 shrink-0",
+              warns ? "text-warning" : "text-muted-foreground"
+            )}
+          />
+          <span className="shrink-0 font-medium">{label}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {!open && names.join(", ")}
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform" />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <ul className="space-y-1.5 pr-3 pb-3 pl-9 text-muted-foreground">
+            {names.map((name, index) => (
+              <li key={index} className="wrap-anywhere">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
   )
 }
 
@@ -238,7 +254,7 @@ function Guest({
 }) {
   const waiting = guest.status === "waiting"
   return (
-    <li className="flex min-h-12 items-center gap-2.5 py-1.5 max-md:flex-wrap">
+    <li className="flex min-h-12 flex-wrap items-center gap-2.5 py-1.5">
       <ThreadParticipantAvatar
         participant={{
           kind: "human",
@@ -246,14 +262,14 @@ function Guest({
           name: guest.name,
         }}
       />
-      <div className="min-w-0 flex-1 wrap-anywhere">
+      <div className="min-w-40 flex-1 wrap-anywhere">
         <p className="font-medium">{guest.name}</p>
         <p className={note}>
           {waiting ? guest.email || "Wants to join" : lastVisit(guest)}
         </p>
       </div>
       {waiting ? (
-        <div className="flex shrink-0 gap-1 max-md:w-full max-md:pl-[2.625rem]">
+        <div className="ml-auto flex shrink-0 gap-1">
           <Button size="sm" disabled={busy} onClick={() => decide("joined")}>
             Approve
           </Button>
@@ -434,7 +450,7 @@ export default function ShareSpaceDialog({
             sharing.isError ? (
               <InlineError>Couldn’t load sharing. Try again.</InlineError>
             ) : (
-              <Skeleton className="h-44 rounded-xl" />
+              <Skeleton className="h-40 rounded-xl" />
             )
           ) : (
             <div className="space-y-5">
@@ -532,7 +548,7 @@ export default function ShareSpaceDialog({
           ) : share ? (
             <Button
               variant="ghost"
-              className="-mr-4 text-destructive"
+              className="-mr-3 px-3 text-destructive"
               disabled={busy}
               onClick={() => setView("stop")}
             >

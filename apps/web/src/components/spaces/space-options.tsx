@@ -15,7 +15,7 @@ import type { SpaceView } from "@/lib/api"
 import { useSpaceSharing } from "@/lib/queries"
 import { spaceRights, useSpaceChanges } from "@/lib/space-changes"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
-import { SpaceDialogs, type SpaceDialog } from "./space-dialogs"
+import { SpaceDialogHost, type SpaceDialog } from "./space-dialog-host"
 
 /** What can be done with the open Space, in the header's menu like any page's. */
 export function SpaceOptions({
@@ -112,7 +112,7 @@ export function SpaceOptions({
       })
   }
   return (
-    <SpaceDialogs
+    <SpaceDialogHost
       space={space}
       open={open ?? (asked && canShare ? "share" : null)}
       close={close}

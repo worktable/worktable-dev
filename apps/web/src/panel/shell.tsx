@@ -164,7 +164,7 @@ function GuestHeader({ isMobile }: { isMobile: boolean }) {
     // The name stands where the header puts it, so only its icons come later.
     <Suspense
       fallback={
-        <h1 className="ml-8 min-w-0 flex-1 truncate px-2 text-base font-semibold">
+        <h1 className="ms-8 min-w-0 flex-1 truncate px-2 text-base font-semibold">
           {pageName}
         </h1>
       }

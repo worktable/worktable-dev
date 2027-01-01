@@ -17,14 +17,12 @@ import { buttonVariants } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
 
 const defaultClassNames: ToastClassnames = {
-  // One line sits level with its icon and button; with a description, both
-  // start at the top. Centered on a wide screen, it is as wide as what it says.
   toast:
-    "worktable-toast overlay-floating relative flex w-(--width) items-center gap-2.5 rounded-lg bg-popover px-3 py-2.5 font-sans text-sm text-popover-foreground has-data-button:py-1.5 has-data-button:pr-1.5 has-data-description:items-start has-data-description:py-2.5 min-[601px]:data-[x-position=center]:inset-x-0 min-[601px]:data-[x-position=center]:mx-auto min-[601px]:data-[x-position=center]:w-fit min-[601px]:data-[x-position=center]:max-w-full",
+    "worktable-toast overlay-floating relative flex w-(--width) items-center gap-2.5 rounded-lg bg-popover px-3 py-2.5 font-sans text-sm text-popover-foreground",
   content: "flex min-w-0 flex-1 flex-col gap-0.5",
   title: "font-medium leading-snug",
   description: "text-xs leading-relaxed text-muted-foreground",
-  icon: "relative flex h-[1.1875rem] w-4 shrink-0 items-center justify-center [&_svg]:size-4",
+  icon: "relative flex h-5 w-4 shrink-0 items-center justify-center [&_svg]:size-4",
   actionButton: cn(
     buttonVariants({ variant: "outline", size: "xs" }),
     "ms-auto self-center"

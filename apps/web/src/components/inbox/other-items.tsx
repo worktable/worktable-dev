@@ -184,20 +184,33 @@ export function SpaceGuestRequest({
       item={item}
       aside={{
         label: "Decline",
-        run: () => close(`Declined ${item.guestName}`, decide("removed")),
+        run: () =>
+          close(
+            `Declined ${item.guestName} for ${item.spaceName}`,
+            decide("removed")
+          ),
       }}
       footer={
         <Button
           size="lg"
           className="w-full"
-          onClick={() => close(`Let ${item.guestName} in`, decide("joined"))}
+          onClick={() =>
+            close(
+              `Added ${item.guestName} to ${item.spaceName}`,
+              decide("joined")
+            )
+          }
         >
-          Let In
+          Approve
         </Button>
       }
     >
       <Asks>{title}</Asks>
       {item.guestEmail && <Context>{item.guestEmail}</Context>}
+      <Context>
+        Once in, they and their agents can see and change everything.
+      </Context>
+      <div className="h-4" />
     </ItemFrame>
   )
 }
@@ -219,7 +232,7 @@ export function SpaceQuiet({
       aside={{
         label: "Stop Sharing",
         run: () =>
-          close("Stopped sharing", () =>
+          close(`Stopped sharing ${item.spaceName}`, () =>
             changeSharing({ action: "stop" })
           ),
       }}
@@ -228,7 +241,7 @@ export function SpaceQuiet({
           size="lg"
           className="w-full"
           onClick={() =>
-            close("Still shared", () =>
+            close(`Still sharing ${item.spaceName}`, () =>
               changeSharing({ action: "keep" })
             )
           }

@@ -1,5 +1,7 @@
 import type { SpaceView } from "@/lib/api"
-import { ShareSpaceAction } from "./share-space-action"
+import { SharedWith } from "./share-space-action"
+import type { SpaceDialog } from "./space-dialog-host"
+import { SpaceOptions } from "./space-options"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import { Link, useNavigate, useSearch } from "@tanstack/react-router"
@@ -102,6 +104,7 @@ export function SpaceOverview({
   pins,
   onRetryPins,
   guestThreads,
+  guestEnd,
   canEdit,
 }: {
   spaceId: string
@@ -113,6 +116,7 @@ export function SpaceOverview({
   /** Set when the details failed, so the pins show a retry. */
   onRetryPins?: () => void
   guestThreads?: ReactNode
+  guestEnd?: ReactNode
   canEdit: boolean
 }) {
   const queryClient = useQueryClient()
@@ -237,8 +241,16 @@ export function SpaceOverview({
     )
   }
 
-  const share = space && !getSpaceArchiveInfo(space) && (
-    <ShareSpaceAction spaceId={spaceId} name={space.name} mobile={isMobile} />
+  const [dialog, setDialog] = useState<SpaceDialog | null>(null)
+  const options = space && (
+    <SpaceOptions space={space} open={dialog} setOpen={setDialog} />
+  )
+  const sharedWith = space && !getSpaceArchiveInfo(space) && (
+    <SharedWith
+      spaceId={spaceId}
+      max={isMobile ? 2 : 4}
+      onOpen={() => setDialog("share")}
+    />
   )
   const header = (
     <header className="flex items-start justify-between gap-4">
@@ -256,7 +268,7 @@ export function SpaceOverview({
         </div>
       )}
       <div className="flex shrink-0 items-center gap-2">
-        {share}
+        {sharedWith}
         {canEdit && (
           <SpaceNewMenu
             spaceId={spaceId}
@@ -379,6 +391,7 @@ export function SpaceOverview({
           )}
         </section>
         {records}
+        {guestEnd}
       </div>
     )
   }
@@ -389,11 +402,12 @@ export function SpaceOverview({
         <h1 className="sr-only" data-perf="space-title">
           {spaceName}
         </h1>
+        {options}
         <MemberWelcome spaceId={spaceId} />
         <PhoneTabs
           actions={
             <div className="flex items-center">
-              {share}
+              {sharedWith}
               {canEdit && (
                 <SpaceNewMenu
                   spaceId={spaceId}
@@ -497,6 +511,7 @@ export function SpaceOverview({
       className="xl:h-auto xl:min-h-0 xl:flex-1"
     >
       {header}
+      {options}
       <MemberWelcome spaceId={spaceId} />
       <PendingSection spaceId={spaceId} />
       {pinned}

@@ -768,7 +768,12 @@ function RootLayout({ Embedded }: { Embedded?: ComponentType }) {
               />
             </Suspense>
           ) : null}
-          <Toaster theme={theme} />
+          <Toaster
+            theme={theme}
+            style={
+              { "--page-start": `${effectiveSidebarWidth}px` } as CSSProperties
+            }
+          />
         </WelcomeHost>
         <MoveHost />
         {/* After the login guard above, so an unauthenticated page never polls. */}

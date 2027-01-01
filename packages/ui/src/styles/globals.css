@@ -579,6 +579,33 @@
     0 0 0 3px color-mix(in oklch, var(--ring) 45%, transparent);
 }
 
+/* One line sits level with its icon and button. With a description, all of
+   them start at the top. */
+.worktable-toast:has([data-button]) {
+  padding-block: 0.375rem;
+  padding-right: 0.375rem;
+}
+
+.worktable-toast:has([data-description]) {
+  align-items: flex-start;
+  padding-block: 0.625rem;
+}
+
+/* Centered over the page, not under a sidebar beside it, and as wide as what
+   it says. */
+@media (min-width: 601px) {
+  [data-sonner-toaster][data-sonner-theme][data-x-position="center"] {
+    left: calc(50% + var(--page-start, 0px) / 2);
+  }
+
+  .worktable-toast[data-x-position="center"] {
+    inset-inline: 0;
+    margin-inline: auto;
+    width: fit-content;
+    max-width: 100%;
+  }
+}
+
 /* Sonner scopes these behavioral rules to its styled mode. Worktable owns the
    visuals in unstyled mode, so preserve the stack and description behavior
    with selectors scoped to the shared adapter. */

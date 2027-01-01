@@ -2,7 +2,6 @@ import { Dialog } from "@base-ui/react/dialog"
 import { useInboxCount } from "@/lib/activity"
 import { TruncatedText } from "@worktable/ui/components/truncated-text"
 import type { SpaceView } from "@/lib/api"
-import { browserTeamMemberId } from "@/lib/team-context"
 import { DeferredMount } from "@worktable/ui/components/deferred-mount"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { DrawingUnsavedError } from "@/lib/drawing-drafts"
@@ -108,7 +107,6 @@ import {
   usePersonalNavigation,
 } from "@/lib/personal-navigation"
 import type { PersonalGroup } from "@worktable/types"
-import { recognitionColor } from "@worktable/types/recognition"
 import {
   useSpaces,
   useSpaceSharing,
@@ -129,11 +127,7 @@ import { flattenTreeOrder } from "@/lib/tree"
 import type { DocSortMode } from "@/lib/tree"
 import {
   createSpace,
-  updateSpace,
   updateDocOrder,
-  deleteSpace,
-  archiveSpace,
-  restoreSpace,
 } from "@/lib/api"
 // Only Worktable Desktop has its own update control, so browsers never load
 // it. Desktop injects its bridge before any page script runs.
@@ -618,10 +612,8 @@ const SpaceSection = memo(function SpaceSection({
   const pinned = navigation?.pins.includes(space.id) ?? false
   const { overlay: isMobile, setOpen } = useSidebar()
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
-  const router = useRouter()
   const archived = isSpaceArchived(space)
-  const { shared, available } = useSpaceSharing(space.id)
+  const { shared } = useSpaceSharing(space.id)
   const archivedShown = useShowArchived(space.id)
 
   const spaceRoute = `/spaces/${space.id}`
@@ -750,83 +742,6 @@ const SpaceSection = memo(function SpaceSection({
     if (isMobile) setOpen(false)
   }, [isMobile, setOpen, space.id])
 
-  const handleRename = async (newName: string) => {
-    try {
-      await updateSpace(space.id, { name: newName })
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.spaces,
-        exact: true,
-      })
-      toast.success("Space renamed")
-    } catch (err) {
-      toast.error("Failed to rename space")
-      console.error("Failed to rename space:", err)
-    }
-  }
-
-  const handleDelete = async () => {
-    try {
-      await deleteSpace(space.id)
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.spaces,
-        exact: true,
-      })
-      if (routeRelation(router.state.location.pathname, spaceRoute)) {
-        navigate({ to: "/" })
-      }
-      toast.success("Space moved to trash")
-    } catch (err) {
-      // A refusal names what in the Space can't be deleted.
-      toast.error(
-        err instanceof HttpError && err.status === 409
-          ? err.message
-          : "Failed to delete space"
-      )
-      console.error("Failed to delete space:", err)
-    }
-  }
-
-  const handleArchive = async () => {
-    try {
-      await archiveSpace(space.id)
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.spaces,
-        exact: true,
-      })
-      toast.success("Space archived")
-    } catch (err) {
-      toast.error("Failed to archive space")
-      console.error("Failed to archive space:", err)
-    }
-  }
-
-  const handleRestore = async () => {
-    try {
-      await restoreSpace(space.id)
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.spaces,
-        exact: true,
-      })
-      toast.success("Space restored")
-    } catch (err) {
-      toast.error("Failed to restore space")
-      console.error("Failed to restore space:", err)
-    }
-  }
-
-  const handleChangeDocSort = async (sort: DocSortMode) => {
-    try {
-      await updateDocOrder(space.id, { sort })
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.spaces,
-        exact: true,
-      })
-    } catch (err) {
-      toast.error("Failed to change sort order")
-      console.error("Failed to change doc sort:", err)
-    }
-  }
-
   // Creation lives on the space row (hover-revealed +) so the tree below starts
   // immediately — no toolbar row between the space header and its content.
   const afterCreate = () => {
@@ -890,15 +805,8 @@ const SpaceSection = memo(function SpaceSection({
             >
               {(newItems) => (
                 <SpaceContextMenuButton
-                  canShare={available}
+                  space={space}
                   newItems={newItems}
-                  spaceId={space.id}
-                  canEdit={space.permissions?.edit !== false}
-                  canManageAccess={Boolean(browserTeamMemberId() && space.permissions?.manage)}
-                  spaceName={space.name}
-                  spaceIcon={space.icon}
-                  spaceColor={recognitionColor(space.settings?.color, space.id)}
-                  archived={archived}
                   personal={
                     navigation && onNewGroup
                       ? {
@@ -912,38 +820,10 @@ const SpaceSection = memo(function SpaceSection({
                         }
                       : undefined
                   }
-                  docSort={getDocSort(space)}
-                  onChangeDocSort={handleChangeDocSort}
                   showArchived={{
                     on: archivedShown,
                     onToggle: () => setShowArchived(space.id, !archivedShown),
                   }}
-                  onRename={handleRename}
-                  onChangeIcon={async (icon: string) => {
-                    try {
-                      await updateSpace(space.id, { icon })
-                      await queryClient.invalidateQueries({
-                        queryKey: queryKeys.spaces,
-                        exact: true,
-                      })
-                    } catch {
-                      toast.error("Failed to change icon")
-                    }
-                  }}
-                  onChangeColor={async (color) => {
-                    try {
-                      await updateSpace(space.id, { color })
-                      await queryClient.invalidateQueries({
-                        queryKey: queryKeys.spaces,
-                        exact: true,
-                      })
-                    } catch {
-                      toast.error("Failed to change color")
-                    }
-                  }}
-                  onArchive={handleArchive}
-                  onRestore={handleRestore}
-                  onDelete={handleDelete}
                 />
               )}
             </RowNewActions>

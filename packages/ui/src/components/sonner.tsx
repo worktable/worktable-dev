@@ -18,11 +18,11 @@ import { cn } from "@worktable/ui/lib/utils"
 
 const defaultClassNames: ToastClassnames = {
   toast:
-    "worktable-toast overlay-floating relative flex w-(--width) items-start gap-2.5 rounded-lg bg-popover px-3 py-2.5 font-sans text-sm text-popover-foreground",
+    "worktable-toast overlay-floating relative flex w-(--width) items-center gap-2.5 rounded-lg bg-popover px-3 py-2.5 font-sans text-sm text-popover-foreground",
   content: "flex min-w-0 flex-1 flex-col gap-0.5",
   title: "font-medium leading-snug",
   description: "text-xs leading-relaxed text-muted-foreground",
-  icon: "relative mt-0.5 flex size-4 shrink-0 items-center justify-center [&_svg]:size-4",
+  icon: "relative flex h-5 w-4 shrink-0 items-center justify-center [&_svg]:size-4",
   actionButton: cn(
     buttonVariants({ variant: "outline", size: "xs" }),
     "ms-auto self-center"
@@ -66,6 +66,9 @@ function mergeClassNames(
   )
 }
 
+/** At the top, a toast sits over the page's header, not what is below it. */
+const overHeader = { top: "calc(0.5rem + env(safe-area-inset-top, 0px))" }
+
 /**
  * Canonical Worktable toast viewport. Sonner owns behavior and accessibility;
  * this adapter owns every visual decision through the shared design system.
@@ -73,6 +76,8 @@ function mergeClassNames(
 function Toaster({
   theme = "system",
   position = "bottom-right",
+  offset = overHeader,
+  mobileOffset = overHeader,
   icons,
   toastOptions,
   ...props
@@ -82,6 +87,8 @@ function Toaster({
       theme={theme}
       position={position}
       icons={{ ...defaultIcons, ...icons }}
+      offset={offset}
+      mobileOffset={mobileOffset}
       toastOptions={{
         ...toastOptions,
         unstyled: true,

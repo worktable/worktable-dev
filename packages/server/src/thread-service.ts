@@ -11,6 +11,7 @@ import {
   guestById,
   guestIdOf,
   guestIdOfKey,
+  guestPrincipalId,
   isGuestAgentKey,
   guestSpace,
   openShare,
@@ -1441,7 +1442,13 @@ export async function listThreadParticipants(
   location?: ThreadLocation,
   replyRequired = true
 ): Promise<
-  Array<ParticipantRef & { defaultIdentityId: string; alwaysOn: boolean }>
+  Array<
+    ParticipantRef & {
+      defaultIdentityId: string
+      alwaysOn: boolean
+      of?: string
+    }
+  >
 > {
   const actorId = identity
     ? (await participantForIdentity(identity)).participant.id
@@ -1661,10 +1668,22 @@ export async function listThreadParticipants(
     }
   }
   const reader = identity ? guestIdOf(identity) : null
+  /** Whose agent each one is, for a guest, who can't tell from its name. */
+  const owners = new Map<string, string>()
   if (reader !== null) {
     const shown = participantsOnSharedSpace(guestSpace(reader) ?? "", participants)
-    for (const [key, { id }] of participants) {
+    const keyed = new Map([...participants].map(([key, { id }]) => [key, id]))
+    for (const [key, { id, kind }] of participants) {
       if (!shown.has(id)) withoutThreads.add(id)
+      if (kind === "agent") {
+        const guest = guestIdOfKey(key)
+        const person = keyed.get(
+          guest === null
+            ? OWNER_PARTICIPANT_KEY
+            : `principal:${guestPrincipalId(guest)}`
+        )
+        if (person) owners.set(id, person)
+      }
       // Former agents still identify their messages, but no longer answer.
       if (isGuestAgentKey(key)) {
         const guest = guestById(guestIdOfKey(key)!)
@@ -1683,6 +1702,7 @@ export async function listThreadParticipants(
       ...participant,
       defaultIdentityId: defaultConversationIdentityId(participant.id),
       alwaysOn: alwaysOnParticipantIds.has(participant.id) || grokIds.has(participant.id),
+      ...(owners.has(participant.id) ? { of: owners.get(participant.id) } : {}),
     }))
 }
 

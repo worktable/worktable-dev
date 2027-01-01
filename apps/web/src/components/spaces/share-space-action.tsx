@@ -1,10 +1,9 @@
-import { lazy, Suspense, useState } from "react"
-import { useNavigate, useSearch } from "@tanstack/react-router"
-import { Share2, Users } from "lucide-react"
+import { Users } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
+import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { useSpaceSharing } from "@/lib/queries"
 
-export const ShareSpaceDialog = lazy(() => import("./share-space-dialog"))
+const waitingDot = "absolute size-2 rounded-full bg-primary"
 
 export function SharedSpaceMark({ waiting }: { waiting?: number }) {
   if (waiting === undefined) return null
@@ -17,67 +16,62 @@ export function SharedSpaceMark({ waiting }: { waiting?: number }) {
       className="pointer-events-none relative inline-flex shrink-0 text-muted-foreground"
     >
       <Users className="size-4" />
-      {waiting > 0 && (
-        <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" />
-      )}
+      {waiting > 0 && <span className={`${waitingDot} -top-1 -right-1`} />}
     </span>
   )
 }
 
-export function ShareSpaceAction({
+/** Who is in a shared Space, on its page. Pressing it opens Share. */
+export function SharedWith({
   spaceId,
-  name,
-  mobile,
+  max,
+  onOpen,
 }: {
   spaceId: string
-  name: string
-  mobile: boolean
+  /** Faces shown before the rest become a count. */
+  max: number
+  onOpen: () => void
 }) {
-  // An agent that gathered a Space sends its person here to share it.
-  const asked = useSearch({ strict: false, select: (search) => search.share })
-  const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
-  const { shared, available } = useSpaceSharing(spaceId)
-  const close = () => {
-    setOpen(false)
-    if (asked)
-      void navigate({
-        to: ".",
-        search: (search) => ({ ...search, share: undefined }),
-        replace: true,
-      })
-  }
-  if (!available) return null
+  const { shared } = useSpaceSharing(spaceId)
+  if (!shared) return null
+  const { guests, waiting } = shared
+  const names = new Intl.ListFormat("en").format(guests.map(({ name }) => name))
+  const label = [
+    names ? `Shared with ${names}` : "Shared",
+    waiting && `${waiting} waiting`,
+  ]
+    .filter(Boolean)
+    .join(", ")
+  const shown = guests.slice(0, guests.length > max ? max - 1 : max)
   return (
-    <>
-      <Button
-        size={mobile ? "icon" : "sm"}
-        variant={mobile ? "ghost" : shared ? "secondary" : "outline"}
-        className={mobile ? "size-11" : "shrink-0"}
-        aria-label={
-          shared?.waiting
-            ? `Share Space, ${shared.waiting} waiting`
-            : "Share Space"
-        }
-        title={shared ? "Shared" : "Share Space"}
-        onClick={() => setOpen(true)}
-      >
-        {shared ? (
-          <SharedSpaceMark waiting={shared.waiting} />
+    <Button
+      variant="ghost"
+      className="px-2 text-muted-foreground max-md:h-11"
+      aria-label={label}
+      title={label}
+      onClick={onOpen}
+    >
+      <span className="relative">
+        {shown.length ? (
+          <span className="flex items-center -space-x-1.5">
+            {shown.map(({ id, name }) => (
+              <ThreadParticipantAvatar
+                key={id}
+                participant={{ kind: "human", id: `guest:${id}`, name }}
+                className="size-7 text-xs ring-2 ring-background"
+              />
+            ))}
+            {guests.length > shown.length && (
+              <span className="flex size-7 items-center justify-center rounded-full bg-muted text-xs tabular-nums ring-2 ring-background">
+                +{guests.length - shown.length}
+              </span>
+            )}
+          </span>
         ) : (
-          <Share2 className="size-4" />
+          <Users />
         )}
-        {!mobile && "Share"}
-      </Button>
-      {(open || asked) && (
-        <Suspense fallback={null}>
-          <ShareSpaceDialog
-            spaceId={spaceId}
-            name={name}
-            close={close}
-          />
-        </Suspense>
-      )}
-    </>
+        {waiting > 0 && <span className={`${waitingDot} top-0 right-0`} />}
+      </span>
+    </Button>
   )
 }

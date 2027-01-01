@@ -45,6 +45,9 @@ export interface SharedSpaceContents {
 export interface SharedSpacesSummary {
   /** Whether a Space can be shared from here now. */
   available: boolean
-  /** Space ids, with how many people wait to be let in. */
-  spaces: Record<string, { waiting: number }>
+  /** Space ids, with who is in and how many people wait to be let in. */
+  spaces: Record<
+    string,
+    { waiting: number; guests: Pick<SharedSpaceGuest, "id" | "name">[] }
+  >
 }

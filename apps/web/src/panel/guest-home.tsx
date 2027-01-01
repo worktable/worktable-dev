@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { Plus, Users, ChevronRight, Search } from "lucide-react"
 import { lazy, Suspense, useState } from "react"
@@ -13,6 +14,8 @@ import { ThreadListRow } from "@/components/threads/thread-list"
 import { guestSpace } from "@/lib/guest-space"
 import { useSpace } from "@/lib/queries"
 import { useThreads } from "@/lib/threads-queries"
+import { guestAgentsQuery, knowsGuestAgents } from "./guest-agent"
+import { openOutside } from "./host"
 
 import type { SearchState } from "@/components/search/search-palette"
 const SearchPalette = lazy(() => import("@/components/search/search-palette"))
@@ -107,7 +110,7 @@ function Threads() {
         </Button>
       ) : threads.data.threads.length ? (
         <TooltipProvider delay={350}>
-          <ItemGroup className="-mx-3 mt-2 gap-1">
+          <ItemGroup className="-mx-3 mt-2 w-auto gap-1">
             {threads.data.threads.slice(0, 4).map((thread) => (
               <ThreadListRow
                 key={thread.id}
@@ -130,6 +133,26 @@ function Threads() {
   )
 }
 
+/** For a guest who hasn't connected an agent yet: here, they can bring one. */
+function BringAgent() {
+  const { data } = useQuery({
+    ...guestAgentsQuery,
+    enabled: knowsGuestAgents(),
+  })
+  if (!data || data.agents.length) return null
+  return (
+    <section aria-label="Your Agent">
+      <h2 className={sectionHeading}>Your Agent</h2>
+      <p className="mt-1 mb-3 text-sm text-muted-foreground">
+        It can work here too, and answer people.
+      </p>
+      <Button variant="outline" onClick={() => openOutside(data.connect)}>
+        Connect an Agent
+      </Button>
+    </section>
+  )
+}
+
 export default function GuestHome() {
   const { data, isError, refetch } = useSpace(spaceId)
   return (
@@ -141,6 +164,7 @@ export default function GuestHome() {
       onRetryPins={isError ? () => void refetch() : undefined}
       canEdit
       guestThreads={<Threads />}
+      guestEnd={<BringAgent />}
     />
   )
 }

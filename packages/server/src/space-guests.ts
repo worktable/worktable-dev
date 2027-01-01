@@ -45,7 +45,7 @@ type Refusal = keyof typeof SPACE_GUEST_REFUSALS
 
 const REFUSED: Record<Refusal, { status: number; error: string }> = {
   ENDED: { status: 410, error: "This Space is no longer shared." },
-  WAITING: { status: 403, error: "The person who shared this Space hasn't let you in yet." },
+  WAITING: { status: 403, error: "The person who shared this Space hasn't approved you yet." },
   FULL: { status: 409, error: "This Space has as many guests as it can take." },
 }
 const NO_STORE = { "Cache-Control": "no-store" }

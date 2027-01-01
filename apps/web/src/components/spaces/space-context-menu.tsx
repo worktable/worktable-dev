@@ -1,6 +1,4 @@
-import { browserTeamMemberId } from "@/lib/team-context"
-import { DeferredMount } from "@worktable/ui/components/deferred-mount"
-import { lazy, Suspense, useState, useEffect, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -12,17 +10,6 @@ import {
   DropdownMenuSubContent,
 } from "@worktable/ui/components/dropdown-menu"
 import {
-  ResponsiveDialog,
-  ResponsiveDialogContent,
-  ResponsiveDialogHeader,
-  ResponsiveDialogTitle,
-  ResponsiveDialogDescription,
-  ResponsiveDialogBody,
-  ResponsiveDialogFooter,
-} from "@worktable/ui/components/responsive-dialog"
-import { Button } from "@worktable/ui/components/button"
-import { Input } from "@worktable/ui/components/input"
-import {
   Share2,
   Eye,
   MoreVertical,
@@ -33,8 +20,6 @@ import {
   FolderOpen,
   LayoutGrid,
   Check,
-  Trash2,
-  AlertTriangle,
   Smile,
   ArrowUpDown,
   ArrowDownAZ,
@@ -43,35 +28,23 @@ import {
   Pin,
   PinOff,
   FolderPlus,
+  Users,
 } from "lucide-react"
-import type { RecognitionColor } from "@worktable/types/recognition"
-import { useIsMobile } from "@/hooks/use-mobile"
 import type { PersonalGroup } from "@worktable/types"
+import { updateDocOrder, type SpaceView } from "@/lib/api"
 import { sortedGroups } from "@/lib/personal-navigation"
+import { useSpaceSharing } from "@/lib/queries"
+import { getDocSort } from "@/lib/space-document-tree"
+import { spaceRights, useSpaceChanges } from "@/lib/space-changes"
+import { getSpaceArchiveInfo } from "@/lib/spaces"
 import type { DocSortMode } from "@/lib/tree"
-import { ShareSpaceDialog } from "./share-space-action"
 import { NewSubmenu } from "@/components/spaces/space-new-menu"
-
-// Loaded when first opened: the icon catalog and colors stay off startup.
-const SpaceAppearanceDialog = lazy(() =>
-  import("./space-appearance-dialog").then((module) => ({
-    default: module.SpaceAppearanceDialog,
-  }))
-)
-const SpaceAccessEditor = lazy(() => import("./space-access-editor").then(module => ({default: module.SpaceAccessEditor})))
+import { SpaceDialogHost, type SpaceDialog } from "./space-dialog-host"
 
 // ── Context Menu Button ──────────────────────────────────────
 
 interface SpaceContextMenuProps {
-  spaceId?: string
-  canShare?: boolean
-  canEdit?: boolean
-  canManageAccess?: boolean
-  spaceName: string
-  spaceIcon?: string
-  /** The Space's color, chosen or default. */
-  spaceColor: RecognitionColor
-  archived?: boolean
+  space: SpaceView
   /** Creation choices, listed first where the row has no + of its own. */
   newItems?: ReactNode
   /**
@@ -86,16 +59,8 @@ interface SpaceContextMenuProps {
     onChangeGroup: (groupId: string | null) => void
     onNewGroup: () => void
   }
-  docSort: DocSortMode
-  onChangeDocSort: (sort: DocSortMode) => void
   /** Whether the sidebar lists this Space's archived docs, on this device. */
   showArchived?: { on: boolean; onToggle: () => void }
-  onRename: (newName: string) => void
-  onChangeIcon: (icon: string) => void
-  onChangeColor: (color: RecognitionColor) => Promise<void>
-  onArchive?: () => void
-  onRestore?: () => void
-  onDelete: () => void
 }
 
 const DOC_SORT_OPTIONS: {
@@ -109,40 +74,23 @@ const DOC_SORT_OPTIONS: {
 ]
 
 export function SpaceContextMenuButton({
-  spaceId,
-  canShare,
-  canEdit = true,
-  canManageAccess = false,
-  spaceName,
-  spaceIcon,
-  spaceColor,
-  archived,
+  space,
   newItems,
   personal,
-  docSort,
-  onChangeDocSort,
   showArchived,
-  onRename,
-  onChangeIcon,
-  onChangeColor,
-  onArchive,
-  onRestore,
-  onDelete,
 }: SpaceContextMenuProps) {
-  const [shareOpen, setShareOpen] = useState(false)
-  const [accessOpen, setAccessOpen] = useState(false)
-  const [renameOpen, setRenameOpen] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [iconPickerOpen, setIconPickerOpen] = useState(false)
-  // On a team, renaming, archiving and deleting a Space affect everyone, so
-  // they follow access management. Solo keeps the edit rule.
-  const canAdminister = browserTeamMemberId() ? canManageAccess : canEdit
+  const [open, setOpen] = useState<SpaceDialog | null>(null)
+  const { available } = useSpaceSharing(space.id)
+  const { change, archive, restore } = useSpaceChanges(space.id)
+  const archived = Boolean(getSpaceArchiveInfo(space))
+  const rights = spaceRights(space)
+  const docSort = getDocSort(space)
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={`Actions for ${spaceName}`}
+          aria-label={`Actions for ${space.name}`}
           className="flex size-9 items-center justify-center rounded-md text-sidebar-foreground/30 transition-colors hover:bg-sidebar-hover hover:text-sidebar-foreground data-[popup-open]:bg-sidebar-accent data-[popup-open]:text-sidebar-foreground sm:size-6"
           render={<button type="button" />}
         >
@@ -150,8 +98,8 @@ export function SpaceContextMenuButton({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={4} className="min-w-48">
           {newItems && <NewSubmenu>{newItems}</NewSubmenu>}
-          {canShare && !archived && spaceId && (
-            <DropdownMenuItem onClick={() => setShareOpen(true)}>
+          {available && !archived && (
+            <DropdownMenuItem onClick={() => setOpen("share")}>
               <Share2 className="mr-2 size-4" />
               Share
             </DropdownMenuItem>
@@ -172,7 +120,9 @@ export function SpaceContextMenuButton({
                   Change Group
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
-                  <DropdownMenuItem onClick={() => personal.onChangeGroup(null)}>
+                  <DropdownMenuItem
+                    onClick={() => personal.onChangeGroup(null)}
+                  >
                     <LayoutGrid className="mr-2 h-4 w-4" />
                     None
                     {!personal.groupId && (
@@ -201,17 +151,28 @@ export function SpaceContextMenuButton({
               <DropdownMenuSeparator />
             </>
           )}
-          {canManageAccess && spaceId && <DropdownMenuItem onClick={() => setAccessOpen(true)}>Manage Access</DropdownMenuItem>}
-          <DropdownMenuItem disabled={!canAdminister} onClick={() => setRenameOpen(true)}>
+          {rights.manageAccess && (
+            <DropdownMenuItem onClick={() => setOpen("access")}>
+              <Users className="mr-2 h-4 w-4" />
+              Manage Access
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            disabled={!rights.administer}
+            onClick={() => setOpen("rename")}
+          >
             <Pencil className="mr-2 h-4 w-4" />
             Rename
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={!canAdminister} onClick={() => setIconPickerOpen(true)}>
+          <DropdownMenuItem
+            disabled={!rights.administer}
+            onClick={() => setOpen("look")}
+          >
             <Smile className="mr-2 h-4 w-4" />
             Icon and Color
           </DropdownMenuItem>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={!canEdit}>
+            <DropdownMenuSubTrigger disabled={!rights.edit}>
               <ArrowUpDown className="mr-2 h-4 w-4" />
               Sort
             </DropdownMenuSubTrigger>
@@ -219,7 +180,12 @@ export function SpaceContextMenuButton({
               {DOC_SORT_OPTIONS.map(({ mode, label, icon: Icon }) => (
                 <DropdownMenuItem
                   key={mode}
-                  onClick={() => onChangeDocSort(mode)}
+                  onClick={() =>
+                    void change(
+                      () => updateDocOrder(space.id, { sort: mode }),
+                      "Failed to change sort order"
+                    )
+                  }
                 >
                   <Icon className="mr-2 h-4 w-4" />
                   {label}
@@ -239,22 +205,22 @@ export function SpaceContextMenuButton({
               )}
             </DropdownMenuItem>
           )}
-          {(archived ? onRestore : onArchive) && (
-            <DropdownMenuItem disabled={!canAdminister}
-              onClick={archived ? onRestore : onArchive}>
-              {archived ? (
-                <RotateCcw className="mr-2 h-4 w-4" />
-              ) : (
-                <Archive className="mr-2 h-4 w-4" />
-              )}
-              {archived ? "Restore" : "Archive"}
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem
+            disabled={!rights.administer}
+            onClick={() => void (archived ? restore() : archive())}
+          >
+            {archived ? (
+              <RotateCcw className="mr-2 h-4 w-4" />
+            ) : (
+              <Archive className="mr-2 h-4 w-4" />
+            )}
+            {archived ? "Restore" : "Archive"}
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
-            disabled={!canAdminister}
-            onClick={() => setDeleteOpen(true)}
+            disabled={!rights.administer}
+            onClick={() => setOpen("delete")}
           >
             <Trash className="mr-2 h-4 w-4" />
             Delete
@@ -262,199 +228,7 @@ export function SpaceContextMenuButton({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {shareOpen && spaceId && !archived && canShare && (
-        <Suspense fallback={null}>
-          <ShareSpaceDialog
-            spaceId={spaceId}
-            name={spaceName}
-            close={() => setShareOpen(false)}
-          />
-        </Suspense>
-      )}
-      {accessOpen && spaceId && <Suspense fallback={null}><SpaceAccessEditor spaceId={spaceId} onClose={() => setAccessOpen(false)} /></Suspense>}
-      <DeferredMount active={renameOpen}>
-        <SpaceRenameDialog
-          open={renameOpen}
-          onClose={() => setRenameOpen(false)}
-          onRename={onRename}
-          currentName={spaceName}
-        />
-      </DeferredMount>
-
-      <DeferredMount active={deleteOpen}>
-        <SpaceDeleteDialog
-          open={deleteOpen}
-          onClose={() => setDeleteOpen(false)}
-          onConfirm={onDelete}
-          spaceName={spaceName}
-        />
-      </DeferredMount>
-
-      {iconPickerOpen && (
-        <Suspense fallback={null}>
-          <SpaceAppearanceDialog
-            open
-            onClose={() => setIconPickerOpen(false)}
-            onSelect={onChangeIcon}
-            currentIcon={spaceIcon}
-            currentColor={spaceColor}
-            onSelectColor={onChangeColor}
-          />
-        </Suspense>
-      )}
+      <SpaceDialogHost space={space} open={open} close={() => setOpen(null)} />
     </>
-  )
-}
-
-// ── Rename Dialog ────────────────────────────────────────────
-
-function SpaceRenameDialog({
-  open,
-  onClose,
-  onRename,
-  currentName,
-}: {
-  open: boolean
-  onClose: () => void
-  onRename: (newName: string) => void
-  currentName: string
-}) {
-  const [newName, setNewName] = useState("")
-  const [pending, setPending] = useState(false)
-  const isMobile = useIsMobile()
-
-  useEffect(() => {
-    if (open) {
-      setNewName(currentName)
-      setPending(false)
-    }
-  }, [open, currentName])
-
-  const handleRename = async () => {
-    if (!newName.trim() || newName.trim() === currentName) {
-      onClose()
-      return
-    }
-    setPending(true)
-    onRename(newName.trim())
-    onClose()
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && newName.trim()) {
-      void handleRename()
-    }
-  }
-
-  const hasChanged = newName.trim() !== "" && newName.trim() !== currentName
-
-  return (
-    <ResponsiveDialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <ResponsiveDialogContent>
-        <ResponsiveDialogHeader>
-          <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-surface-tint">
-            <Pencil className="h-5 w-5 text-primary" />
-          </div>
-          <ResponsiveDialogTitle>Rename Space</ResponsiveDialogTitle>
-          <ResponsiveDialogDescription>
-            Enter a new name for this space.
-          </ResponsiveDialogDescription>
-        </ResponsiveDialogHeader>
-
-        <ResponsiveDialogBody>
-          <div className="space-y-2">
-            <label htmlFor="space-new-name" className="text-sm font-medium">
-              New name
-            </label>
-            <Input
-              id="space-new-name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="h-9"
-              autoFocus={!isMobile}
-            />
-          </div>
-        </ResponsiveDialogBody>
-
-        <ResponsiveDialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={handleRename} disabled={!hasChanged || pending}>
-            {pending ? "Renaming…" : "Rename"}
-          </Button>
-        </ResponsiveDialogFooter>
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
-  )
-}
-
-// ── Delete Dialog ────────────────────────────────────────────
-
-function SpaceDeleteDialog({
-  open,
-  onClose,
-  onConfirm,
-  spaceName,
-}: {
-  open: boolean
-  onClose: () => void
-  onConfirm: () => void
-  spaceName: string
-}) {
-  const [pending, setPending] = useState(false)
-
-  useEffect(() => {
-    if (open) setPending(false)
-  }, [open])
-
-  const handleConfirm = () => {
-    setPending(true)
-    onConfirm()
-    onClose()
-  }
-
-  return (
-    <ResponsiveDialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <ResponsiveDialogContent>
-        <ResponsiveDialogHeader>
-          <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-destructive/10">
-            <Trash2 className="h-5 w-5 text-destructive" />
-          </div>
-          <ResponsiveDialogTitle>Delete Space</ResponsiveDialogTitle>
-          <ResponsiveDialogDescription>
-            Are you sure you want to delete{" "}
-            <span className="font-medium text-foreground">
-              &ldquo;{spaceName}&rdquo;
-            </span>
-            ?
-          </ResponsiveDialogDescription>
-        </ResponsiveDialogHeader>
-
-        <ResponsiveDialogBody>
-          <div className="flex items-start gap-3 rounded-lg border border-warning/25 bg-warning/5 p-3 text-sm">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-            <p className="text-muted-foreground">
-              This space and all its documents and HTML docs will be moved to
-              trash.
-            </p>
-          </div>
-        </ResponsiveDialogBody>
-
-        <ResponsiveDialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={handleConfirm}
-            disabled={pending}
-          >
-            {pending ? "Deleting…" : "Delete"}
-          </Button>
-        </ResponsiveDialogFooter>
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
   )
 }

@@ -133,8 +133,7 @@ export function itemWords(
           name: item.guestName,
         },
         who: item.guestName,
-        place: item.spaceName,
-        title: `Let ${item.guestName} in?`,
+        title: `Wants to join ${item.spaceName}`,
         opens: "Open Space",
       }
     case "spaceQuiet":

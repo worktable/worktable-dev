@@ -609,6 +609,22 @@ export function threadMentionAsks(thread: object): ThreadMentionAsk[] {
 export const ROOM_MESSAGES_KEY = "roomMessages"
 export const ROOM_MESSAGES_KEPT = 100
 
+/** Kept outside the versioned schema so older readers preserve the control. */
+export const THREAD_AGENTS_KEY = "agentReplies"
+const ThreadAgentRepliesSchema = z.object({
+  stopped: z.boolean(),
+  by: z.string(),
+  at: z.string(),
+  through: z.number().int().nonnegative(),
+})
+
+export function threadAgentReplies(thread: object) {
+  const parsed = ThreadAgentRepliesSchema.safeParse(
+    (thread as Record<string, unknown>)[THREAD_AGENTS_KEY]
+  )
+  return parsed.success ? parsed.data : undefined
+}
+
 /**
  * The messages a person wrote in the app, not an agent or a connected app
  * signed in as them: only their words are quoted to an agent unasked. Kept
@@ -1104,6 +1120,7 @@ export interface ThreadOpenAsk {
 }
 
 export interface ThreadReadResult {
+  canStopAgents?: boolean
   hasGuests?: boolean
   /** Browser capability: naming is available only with preview agent tools. */
   canRename?: boolean

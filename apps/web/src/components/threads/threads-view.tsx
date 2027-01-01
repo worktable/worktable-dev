@@ -19,6 +19,8 @@ import {
 } from "react"
 import { useLocation, useNavigate } from "@tanstack/react-router"
 import {
+  PauseIcon,
+  PlayIcon,
   Share2Icon,
   ListChecksIcon,
   ArchiveIcon,
@@ -33,6 +35,7 @@ import {
   XIcon,
 } from "lucide-react"
 import {
+  threadAgentReplies,
   threadBodyMentionsIdentity,
   threadLocationKey,
   type ThreadLifetimeState,
@@ -72,7 +75,7 @@ import { useResizable } from "@worktable/ui/hooks/use-resizable"
 import { toast } from "@worktable/ui/components/sonner"
 
 import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
-import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
+import { setThreadAgentsStopped, type ThreadListScope, type ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
 import { watchPlaceMark } from "@/lib/thread-place-mark"
 import { withLiveChat } from "@worktable/types"
@@ -80,8 +83,8 @@ import { applyThreadChatEvent } from "@/lib/thread-chat-events"
 
 // Thread Info opens rarely: it loads when first opened.
 const ThreadInfoDialog = lazy(() => import("./thread-info-dialog"))
-import { useQueryClient } from "@tanstack/react-query"
-import { subscribeToWorktableThreadEvents } from "@/lib/ws"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { applyThreadPayload, subscribeToWorktableThreadEvents } from "@/lib/ws"
 import {
   threadQueryKeys,
   useThread,
@@ -477,6 +480,9 @@ function ThreadDetail({
     activeDraft.recipientId ?? ""
   )
   const thread = threadQuery.data?.thread
+  const agentsStopped = thread && threadAgentReplies(thread)?.stopped === true
+  const stoppedBy = thread && threadAgentReplies(thread)?.by
+  const canStopAgents = threadQuery.data?.canStopAgents === true
   const {
     questions: asked,
     messages: messagesAbove,
@@ -511,12 +517,19 @@ function ThreadDetail({
   // Places and held turns arrive on the shared thread stream; the open chat
   // listens for its own, so none of this loads with the app.
   const queryClient = useQueryClient()
+  const agentRepliesMutation = useMutation({
+    mutationFn: (stopped: boolean) => setThreadAgentsStopped(selectedLocation, threadId!, stopped),
+    onSuccess: ({ thread }) => applyThreadPayload(queryClient, selectedLocation, thread),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn’t change agent replies."),
+  })
+  const changeAgentReplies = agentRepliesMutation.mutate
+
   useEffect(() => {
     if (!chat || !threadId) return
     return subscribeToWorktableThreadEvents((message) => {
       if (message.threadId === threadId)
         applyThreadChatEvent(queryClient, selectedLocation, message)
-    })
+    }, undefined, queryClient)
     // The location is named by its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat, threadId, placeLocationKey, queryClient])
@@ -592,7 +605,7 @@ function ThreadDetail({
   const notifyIdentityIds = normalizedActiveDraft.notifyIdentityIds ?? []
   // A chat has no response picker: a choice a draft kept from before counts
   // for nothing.
-  const responseIdentityId = chat
+  const responseIdentityId = chat || agentsStopped
     ? undefined
     : normalizedActiveDraft.responseIdentityId
   const activeIdentityKey = [...targetIdentityIds].sort().join("\0")
@@ -601,6 +614,7 @@ function ThreadDetail({
   const recipients = new Set(participants.map(({ id }) => id))
   const otherIdentities = targetIdentities.filter(
     (identity) =>
+      (!agentsStopped || !targetMembers.some((member) => member.id === identity.memberId && member.kind === "agent")) &&
       identity.memberId !== viewerMemberId &&
       (selectedLocation.kind !== "space" || recipients.has(identity.memberId))
   )
@@ -621,7 +635,7 @@ function ThreadDetail({
   const directAgentResponseFor = (
     availableParticipants: typeof participants
   ) => {
-    const identity = directAgentIdentity(
+    const identity = agentsStopped ? undefined : directAgentIdentity(
       threadMembers,
       targetIdentities,
       availableParticipants,
@@ -1065,6 +1079,13 @@ function ThreadDetail({
           },
         ]
       : []
+    if (canStopAgents) info.push({
+      id: "stop-agents",
+      label: agentsStopped ? "Let Agents Reply" : "Stop Agents",
+      icon: agentsStopped ? PlayIcon : PauseIcon,
+      onSelect: () => changeAgentReplies(!agentsStopped),
+      disabled: agentRepliesMutation.isPending,
+    })
     if (guests.nextReview) {
       const target = guests.nextReview
       info.unshift({
@@ -1113,6 +1134,10 @@ function ThreadDetail({
     })
     return () => setPageMeta(null)
   }, [
+    canStopAgents,
+    agentsStopped,
+    changeAgentReplies,
+    agentRepliesMutation.isPending,
     canRename,
     canShare,
     guests.nextReview,
@@ -1257,7 +1282,7 @@ function ThreadDetail({
             identities={threadQuery.data.thread.identities}
             targetIdentities={targetIdentities}
             targetMembers={targetMembers}
-            activities={threadQuery.data.activities}
+            activities={agentsStopped ? [] : threadQuery.data.activities}
             viewerMemberId={threadQuery.data.viewerMemberId}
             viewerIdentityId={threadQuery.data.viewerIdentityId}
             implicitResponseIdentityId={directAgent?.id}
@@ -1329,7 +1354,7 @@ function ThreadDetail({
             {...(chat && liveChat
               ? {
                   places: liveChat.places,
-                  turns: liveChat.turns ?? [],
+                  turns: agentsStopped ? [] : liveChat.turns ?? [],
                   openAsks: liveChat.openAsks,
                   onOpenInfo: openInfo,
                 }
@@ -1395,8 +1420,8 @@ function ThreadDetail({
                 threadQuery.data.thread.messages.at(-1)?.sequence ?? 0
               }
               places={liveChat?.places ?? []}
-              turns={liveChat?.turns ?? []}
-              activities={threadQuery.data.activities}
+              turns={agentsStopped ? [] : liveChat?.turns ?? []}
+              activities={agentsStopped ? [] : threadQuery.data.activities}
               openAsks={liveChat?.openAsks}
             />
           </Suspense>
@@ -1410,6 +1435,12 @@ function ThreadDetail({
         </div>
         {guests.privateComposer ?? (
           <>
+            {agentsStopped && (
+              <div role="status" className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-x-3 px-4 pb-2 text-sm text-muted-foreground sm:px-6">
+                <span>Agents stopped by {thread?.members.find((member) => member.id === stoppedBy)?.name ?? "someone"}</span>
+                <Button variant="ghost" size="sm" disabled={agentRepliesMutation.isPending} onClick={() => changeAgentReplies(false)}>Let Agents Reply</Button>
+              </div>
+            )}
             <ThreadFeedback
               onShare={canShare ? guests.show : undefined}
               ref={addComment}
@@ -1499,7 +1530,7 @@ function ThreadDetail({
               placeholder={
                 docked
                   ? answerPlaceholder(docked.question)
-                  : threadPlaceholder(threadMembers.length, directAgent?.name)
+                  : agentsStopped ? "Message" : threadPlaceholder(threadMembers.length, directAgent?.name)
               }
               sendLabel={
                 isPrivate
@@ -1559,7 +1590,7 @@ function ThreadDetail({
                 }
               }}
               toolbarActions={
-                chat || isPrivate ? undefined : (
+                chat || isPrivate || agentsStopped ? undefined : (
                   <ThreadIntentToolbar
                     identities={targetIdentities.filter(
                       (identity) =>

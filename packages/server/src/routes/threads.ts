@@ -1,3 +1,4 @@
+import { openShare } from "../space-share-store.ts"
 import { manageGuests, openGuestFile, hasInvitations } from "./thread-guests.ts"
 import { Hono } from "hono"
 import { z } from "zod"
@@ -27,6 +28,7 @@ import {
   canAccessWorktableThreads,
 } from "../team-policy.ts"
 import {
+  changeThreadAgentReplies,
   assignResponseRequest,
   withdrawAsk,
   listThreadParticipantsForDisplay,
@@ -66,7 +68,7 @@ import {
 import { serveFile } from "../file-response.ts"
 import { denyPlayback, servePlayback } from "../media-playback.ts"
 import { contentHashOf, pinnedFileStream } from "../file-revision.ts"
-import { ThreadError, readThread, threadsDir } from "../thread-store.ts"
+import { ThreadError, readThread, threadForClient, threadsDir } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
 import {
   participantKey,
@@ -713,9 +715,23 @@ threadsRouter.get("/:threadId", async (c) => {
     return c.json({
       ...read,
       canRename: canManageThreads(c),
+      canStopAgents: Boolean(personInApp(c.get("identity")) && canManageThreads(c) && c.req.param("spaceId") && openShare(c.req.param("spaceId")!)),
       ...((await hasInvitations(c, read.thread.id)) ? { hasGuests: true } : {}),
       ...(person && alertsPhoneOf(c.get("identity")) ? { tellRead: true } : {}),
     })
+  } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
+threadsRouter.put("/:threadId/agents", async (c) => {
+  if (!personInApp(c.get("identity")) || !canManageThreads(c))
+    return c.json({ error: "Only a person can stop or let agents reply.", code: "FORBIDDEN" }, 403)
+  const parsed = z.object({ stopped: z.boolean() }).safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: "Choose whether agents are stopped.", code: "VALIDATION_ERROR" }, 400)
+  try {
+    const thread = await changeThreadAgentReplies(c.get("identity"), { location: routeLocation(c), threadId: c.req.param("threadId"), stopped: parsed.data.stopped })
+    return c.json({ thread: threadForClient(thread) })
   } catch (error) {
     return errorResponse(c, error)
   }

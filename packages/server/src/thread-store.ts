@@ -1,3 +1,4 @@
+import { openShare } from "./space-share-store.ts"
 import { guestMessageForReader } from "./thread-guest-message.ts"
 import { publishThreadFiles, threadFilesIn } from "./thread-files.ts"
 import { noteStorageChange } from "./storage-usage.ts"
@@ -28,6 +29,8 @@ import type {
   ThreadSummary,
 } from "@worktable/types"
 import {
+  THREAD_AGENTS_KEY,
+  threadAgentReplies,
   defaultConversationIdentityId,
   BODY_MENTIONS_KEY,
   threadBodyMentions,
@@ -456,6 +459,7 @@ export function threadForClient(
 ): Thread {
   const shown: Record<string, unknown> & Thread = { ...thread }
   for (const key of SERVER_THREAD_KEYS) delete shown[key]
+  if (!stoppedThreadAgents(thread)) delete shown[THREAD_AGENTS_KEY]
   return {
     ...shown,
     messages: messages.map((message) => messageForClient(thread, message, readerIsAgent)),
@@ -598,6 +602,7 @@ export function repliedIdentity(
 ): string | undefined {
   const answers = message.answers
   if (!answers) return undefined
+  if (agentIdentity(thread, answers.identityId) && !threadAgentMessageAllowed(thread, message)) return undefined
   if (message.inReplyTo === answers.messageId) return answers.identityId
   const asksOthers = messageAsks(thread, message, mentions).some(
     (ask) => ask.identityId !== answers.identityId
@@ -639,6 +644,7 @@ export function roomReadersWaiting(
   thread: Thread,
   message: ThreadMessage
 ): Array<{ memberId: string; identityId: string }> {
+  if (!threadAgentMessageAllowed(thread, message)) return []
   const later = thread.messages.filter(
     (candidate) => candidate.sequence > message.sequence
   )
@@ -661,6 +667,60 @@ export function roomReadersWaiting(
   )
 }
 
+/** A stop applies only while this Space is shared. */
+export function stoppedThreadAgents(thread: Thread) {
+  const location = threadLocation(thread)
+  const state = threadAgentReplies(thread)
+  return state?.stopped && location.kind === "space" && openShare(location.spaceId)
+    ? state
+    : undefined
+}
+
+/** Old waiting lines never start again, including words written while stopped. */
+export function threadAgentMessageAllowed(thread: Thread, message: ThreadMessage): boolean {
+  return !stoppedThreadAgents(thread) &&
+    message.sequence > (threadAgentReplies(thread)?.through ?? 0)
+}
+
+function agentIdentity(thread: Thread, identityId: string): boolean {
+  const identity = thread.identities.find((one) => one.id === identityId)
+  return thread.members.some((member) => member.id === identity?.memberId && member.kind === "agent")
+}
+
+export function assertThreadAgentsReply(thread: Thread): void {
+  const stopped = stoppedThreadAgents(thread)
+  if (!stopped) return
+  const name = thread.members.find((member) => member.id === stopped.by)?.name ?? "Someone"
+  throw new ThreadError("FORBIDDEN", `${name} stopped the agents in this thread. Do not post here until a person lets agents reply again.`)
+}
+
+/** People control this under the same lock as posting, withdrawing asks atomically. */
+export async function setThreadAgentsStopped(
+  location: ThreadLocation,
+  threadId: string,
+  actor: ParticipantRef,
+  stopped: boolean
+): Promise<Thread> {
+  if (actor.kind !== "human") throw new ThreadError("FORBIDDEN", "Only a person can stop or let agents reply.")
+  return persistThreadMutation(location, threadId, (thread, now) => {
+    if (location.kind !== "space" || !openShare(location.spaceId))
+      throw new ThreadError("FORBIDDEN", "This Space is not shared.")
+    if (Boolean(stoppedThreadAgents(thread)) === stopped) return thread
+    const prepared = threadWithParticipants(thread, [actor], now)
+    const withdrawn = stopped
+      ? withThreadRequestsWithdrawn(prepared, new Set(thread.members
+          .filter((member) => member.kind === "agent")
+          .map((member) => member.id)), now)
+      : prepared
+    return {
+      ...withdrawn,
+      [THREAD_AGENTS_KEY]: { stopped, by: actor.id, at: now, through: thread.messages.at(-1)?.sequence ?? 0 },
+      revision: thread.revision + 1,
+      updatedAt: now,
+    }
+  })
+}
+
 function digestThread(thread: Thread): ThreadDigest {
   const byId = new Map(thread.messages.map((message) => [message.id, message]))
   const requests: ThreadRequestDigest[] = []
@@ -669,6 +729,7 @@ function digestThread(thread: Thread): ThreadDigest {
   for (const message of thread.messages) {
     // Its assigned request, and each identity a person's mention asked.
     for (const responseRequest of messageAsks(thread, message, mentions)) {
+      if (responseRequest.status === "open" && agentIdentity(thread, responseRequest.identityId) && stoppedThreadAgents(thread)) continue
       const reply = responseRequest.respondedBy
         ? byId.get(responseRequest.respondedBy)
         : undefined
@@ -726,7 +787,7 @@ function digestThread(thread: Thread): ThreadDigest {
       const author = thread.members.find(
         (member) => member.id === message.authorMemberId
       )
-      if (author?.kind !== "human" || !roomMessages.has(message.id)) return
+      if (author?.kind !== "human" || !roomMessages.has(message.id) || !threadAgentMessageAllowed(thread, message)) return
       if (answeredByAgent.has(message.id)) return
       // One whose message it answers is told of that reply instead.
       const answered = thread.identities.find(
@@ -790,6 +851,7 @@ export async function scanThreadDigests(
       locations: [normalizeThreadLocation(location)],
     }
   }
+  const shareKey = location.kind === "space" ? openShare(location.spaceId)?.id ?? "" : ""
   const previous = threadFiles.get(dir)
   // An entry that could not be read is never trusted, and its new read
   // number keeps a scan that missed it from sharing a stamp with any other.
@@ -816,7 +878,7 @@ export async function scanThreadDigests(
     if (
       cached &&
       !cached.racy &&
-      cached.key === fingerprint.key &&
+      cached.key === `${fingerprint.key}:${shareKey}` &&
       threadFilesTrusted()
     ) {
       return [name, cached] as const
@@ -826,7 +888,7 @@ export async function scanThreadDigests(
       digest = digestThread(await readThread(location, threadId))
     } catch (error) {
       // Report each version of an unreadable file once.
-      if (cached?.digest !== null || cached.key !== fingerprint.key) {
+      if (cached?.digest !== null || cached.key !== `${fingerprint.key}:${shareKey}`) {
         console.error(
           `[threads] skipping unreadable thread ${threadId}:`,
           logError(error)
@@ -834,7 +896,7 @@ export async function scanThreadDigests(
       }
     }
     const read: CachedThreadFile = {
-      key: fingerprint.key,
+      key: `${fingerprint.key}:${shareKey}`,
       racy: fingerprint.racy,
       read: (threadFileReads += 1),
       digest,
@@ -1619,6 +1681,7 @@ export async function appendThreadMessage(
     const existing = idempotencyMatch(stored, input)
     if (existing) return { thread: stored, message: existing, created: false }
     // A retry is answered above; only a new message needs room.
+    if (input.author.kind === "agent") assertThreadAgentsReply(stored)
     const requested = threadFilesIn(input.body)
     // Repeating a link in the same conversation reuses its existing bytes.
     const posted = new Set(
@@ -1712,6 +1775,12 @@ export async function appendThreadMessage(
     }
 
     const intent = resolvedIntent(thread, input)
+    const originalIntent = { ...intent }
+    const agentsStopped = Boolean(stoppedThreadAgents(thread))
+    if (agentsStopped) {
+      if (intent.responseIdentityId && agentIdentity(thread, intent.responseIdentityId)) delete intent.responseIdentityId
+      intent.notifyIdentityIds = intent.notifyIdentityIds.filter((id) => !agentIdentity(thread, id))
+    }
     // A person's reply answers everything the thread had asked them: the
     // message it replies to, or else the newest one still waiting on them,
     // is answered by it, and their older requests stop waiting. An agent's
@@ -1769,8 +1838,8 @@ export async function appendThreadMessage(
       authorMemberId: input.author.id,
       notifyIdentityIds: intent.notifyIdentityIds,
       creationIntent: {
-        notifyIdentityIds: intent.notifyIdentityIds,
-        responseIdentityId: intent.responseIdentityId ?? null,
+        notifyIdentityIds: originalIntent.notifyIdentityIds,
+        responseIdentityId: originalIntent.responseIdentityId ?? null,
       },
       ...(intent.responseIdentityId
         ? {
@@ -1812,7 +1881,7 @@ export async function appendThreadMessage(
         : ask
     })
     mentionAsks.push(
-      ...newMentionAsks(thread, message, input.mentionAskIdentityIds ?? [])
+      ...newMentionAsks(thread, message, (input.mentionAskIdentityIds ?? []).filter((id) => !agentsStopped || !agentIdentity(thread, id)))
     )
     // Other asks of its turn this reply answers too, assignments and
     // mentions alike. An ask is answered by the reply that names it, so
@@ -1890,6 +1959,7 @@ export async function appendThreadMessage(
       : input.guestAudience
     const next: Thread = {
       ...named,
+      ...(agentsStopped ? { [THREAD_AGENTS_KEY]: { ...threadAgentReplies(named)!, through: message.sequence } } : {}),
       ...(audience ? { guestAudience: { ...named.guestAudience, [message.id]: audience } } : {}),
       revision: stored.revision + 1,
       messages: [...messages, message],
@@ -1916,7 +1986,7 @@ export async function appendThreadMessage(
             },
           }
         : {}),
-      ...(input.toRoom &&
+      ...(!agentsStopped && input.toRoom &&
       named.members.length > 2 &&
       !message.notifyIdentityIds.length &&
       !message.responseRequest &&
@@ -2265,6 +2335,7 @@ export async function assignThreadMessage(
       )
     }
     if (identityId) {
+      if (agentIdentity(prepared, identityId)) assertThreadAgentsReply(prepared)
       const identity = prepared.identities.find(
         (candidate) => candidate.id === identityId
       )
@@ -2382,6 +2453,59 @@ export async function withdrawThreadAsk(
   return { thread, changed }
 }
 
+function withThreadRequestsWithdrawn(
+  thread: Thread,
+  memberIds: ReadonlySet<string>,
+  now: string,
+  through?: string
+): Thread {
+  const unseen = new Set(
+    through
+      ? thread.messages.flatMap((message) =>
+          message.createdAt > through ? [message.id] : []
+        )
+      : []
+  )
+  const identityIds = new Set(
+    thread.identities.flatMap((identity) =>
+      memberIds.has(identity.memberId) ? [identity.id] : []
+    )
+  )
+  let changed = false
+  const messages = thread.messages.map((candidate) => {
+    const request = candidate.responseRequest
+    if (
+      messageAssignment(thread, candidate)?.status !== "open" ||
+      !request ||
+      !identityIds.has(request.identityId) ||
+      unseen.has(candidate.id)
+    ) {
+      return candidate
+    }
+    changed = true
+    return withRequestWithdrawn(candidate, request.identityId, now)
+  })
+  const mentionAsks = threadMentionAsks(thread).map((ask) => {
+    if (
+      ask.status !== "open" ||
+      !identityIds.has(ask.identityId) ||
+      unseen.has(ask.messageId)
+    )
+      return ask
+    changed = true
+    return { ...ask, status: "withdrawn" as const, resolvedAt: now }
+  })
+  return changed
+    ? {
+        ...thread,
+        messages,
+        ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+        revision: thread.revision + 1,
+        updatedAt: now,
+      }
+    : thread
+}
+
 export async function withdrawThreadRequests(
   location: ThreadLocation | string,
   threadId: string,
@@ -2389,53 +2513,9 @@ export async function withdrawThreadRequests(
   /** When the newest one they saw was asked: a later one still waits. */
   through?: string
 ): Promise<Thread> {
-  return persistThreadMutation(location, threadId, (thread, now) => {
-    const unseen = new Set(
-      through
-        ? thread.messages.flatMap((message) =>
-            message.createdAt > through ? [message.id] : []
-          )
-        : []
-    )
-    const identityIds = new Set(
-      thread.identities.flatMap((identity) =>
-        identity.memberId === memberId ? [identity.id] : []
-      )
-    )
-    let changed = false
-    const messages = thread.messages.map((candidate) => {
-      const request = candidate.responseRequest
-      if (
-        messageAssignment(thread, candidate)?.status !== "open" ||
-        !request ||
-        !identityIds.has(request.identityId) ||
-        unseen.has(candidate.id)
-      ) {
-        return candidate
-      }
-      changed = true
-      return withRequestWithdrawn(candidate, request.identityId, now)
-    })
-    const mentionAsks = threadMentionAsks(thread).map((ask) => {
-      if (
-        ask.status !== "open" ||
-        !identityIds.has(ask.identityId) ||
-        unseen.has(ask.messageId)
-      )
-        return ask
-      changed = true
-      return { ...ask, status: "withdrawn" as const, resolvedAt: now }
-    })
-    return changed
-      ? {
-          ...thread,
-          messages,
-          ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
-          revision: thread.revision + 1,
-          updatedAt: now,
-        }
-      : thread
-  })
+  return persistThreadMutation(location, threadId, (thread, now) =>
+    withThreadRequestsWithdrawn(thread, new Set([memberId]), now, through)
+  )
 }
 
 function summarizeThread(thread: Thread): ThreadSummary {

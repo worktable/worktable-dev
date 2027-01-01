@@ -301,6 +301,10 @@ export function routeCall(
     }
     // None said here: the call goes on, and its Worktable answers not found.
     if (found) return to(found.handle)
+    // An id from a Worktable that shares several Spaces never goes anywhere
+    // else: any of them answers that it isn't there, or that it's offline.
+    const from = split.find(({ id }) => old.includes(id))
+    if (from) return to(from.among[0]!.handle)
   }
 
   // Step 5: Spaces named without their Worktable.

@@ -86,6 +86,11 @@ describe("routing a call", () => {
     if (code) expect(route).toMatchObject({ kind: "error", error: { code } })
     else expect(route).toMatchObject(shape)
   })
+
+  it("never sends a shared Space's id to the Default when its Worktable is offline", () => {
+    const call = { name: "worktable_threads_post", arguments: { threadId: thread(OLU) } }
+    expect(routeCall(call, shared, { located: { [thread(OLU)]: [] } })).toMatchObject({ kind: "one", handle: house.handle })
+  })
 })
 
 describe("an id or Space that carries a handle", () => {

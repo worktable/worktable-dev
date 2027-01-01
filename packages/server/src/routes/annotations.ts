@@ -34,6 +34,7 @@ import {
   assertMayReply,
   commentReactor,
   commentRecipients,
+  personAnswered,
   commentReplier,
 } from "../comment-recipients.ts";
 import { CommentMessageNotFoundError } from "../comment-reactions.ts";
@@ -325,8 +326,9 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
     if (error instanceof CommentReplyRefusedError) return c.json({ error: error.message, code: error.code }, 403);
     throw error;
   }
-  const to = await recipientsFor(c, spaceId, parsed.data.to);
-  if (to instanceof Response) return to;
+  const named = await recipientsFor(c, spaceId, parsed.data.to);
+  if (named instanceof Response) return named;
+  const to = named.length ? named : await personAnswered(spaceId, annotationId, replier, parsed.data.answering);
   const result = await replyAnnotation(spaceId, annotationId, parsed.data.body, annotationAuthor(c, parsed.data.author), {
     replier,
     to,

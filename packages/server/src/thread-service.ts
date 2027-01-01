@@ -405,6 +405,25 @@ function participantsOnSharedSpace(
   )
 }
 
+/**
+ * The people on a shared Space, the owner and everyone who joined, or null
+ * when it isn't shared. They aren't in one app together, so what one of them
+ * says to nobody in particular is for the person it answers.
+ */
+export async function peopleOnSharedSpace(
+  spaceId: string
+): Promise<Set<string> | null> {
+  if (!openShare(spaceId)) return null
+  return new Set(
+    [...(await participantsByKey())].flatMap(([key, { id }]) =>
+      key === OWNER_PARTICIPANT_KEY ||
+      (!isGuestAgentKey(key) && guestSpace(guestIdOfKey(key) ?? "") === spaceId)
+        ? [id]
+        : []
+    )
+  )
+}
+
 async function assertCurrentThreadRecipients(
   location: ThreadLocation,
   actorId: string,
@@ -948,6 +967,13 @@ export async function postThreadMessageWithStored(
         if (read > 0) readThrough = read
       }
       const replyLocation = location
+      const sharedWith =
+        actor.kind === "human" &&
+        !input.guestDelivery &&
+        !input.guestAudience &&
+        replyLocation.kind === "space"
+          ? await peopleOnSharedSpace(replyLocation.spaceId)
+          : null
       // The turn is the unit: a reply under its lease answers every ask the
       // turn handed this identity, not only the one it names.
       alsoAnswers =
@@ -1000,6 +1026,7 @@ export async function postThreadMessageWithStored(
             : {}),
           ...(readThrough !== undefined ? { readThrough } : {}),
           toRoom: actor.kind === "human" && configuredMcpSurface() === "preview",
+          ...(sharedWith ? { sharedWith } : {}),
           guestDelivery: input.guestDelivery,
           guestAudience: input.guestAudience,
           forGuests: input.forGuests,

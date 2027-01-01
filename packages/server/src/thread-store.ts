@@ -166,6 +166,11 @@ export interface AppendThreadMessageInput {
    * for every agent there to read (preview).
    */
   toRoom?: boolean
+  /**
+   * The people on the shared Space this thread is in. A person's message that
+   * names nobody asks the one of them it answers.
+   */
+  sharedWith?: ReadonlySet<string>
   /** A person wrote it in the app: its words may be quoted to an agent. */
   writtenInApp?: boolean
   /**
@@ -1825,10 +1830,25 @@ export async function appendThreadMessage(
     const answersOnlyIt =
       input.answers?.every((answer) => answer.choice !== undefined) ?? false
     // What the writer saw comes before a request the server infers for them.
+    const answering = namedTargetId ?? input.answering ?? answeredId
+    if (
+      input.sharedWith &&
+      input.expectsReply !== false &&
+      !originalIntent.responseIdentityId &&
+      !originalIntent.notifyIdentityIds.length
+    ) {
+      const answered = answeredAuthor(thread, input.author, answering, undefined)
+      const identity = thread.identities.find(
+        (candidate) =>
+          candidate.id === answered?.identityId && candidate.status === "active"
+      )
+      if (identity && input.sharedWith.has(identity.memberId))
+        intent.responseIdentityId = identity.id
+    }
     const answers = answeredAuthor(
       thread,
       input.author,
-      namedTargetId ?? input.answering ?? answeredId,
+      answering,
       intent.responseIdentityId
     )
     const message: ThreadMessage = {
@@ -1989,7 +2009,8 @@ export async function appendThreadMessage(
       ...(!agentsStopped && input.toRoom &&
       named.members.length > 2 &&
       !message.notifyIdentityIds.length &&
-      !message.responseRequest &&
+      // Asking the person it answers leaves it one for the room too.
+      !originalIntent.responseIdentityId &&
       !repliesToAgent
         ? {
             [ROOM_MESSAGES_KEY]: [...threadRoomMessages(named), message.id].slice(

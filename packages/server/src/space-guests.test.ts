@@ -33,6 +33,8 @@ import {
 } from "./space-share-store.ts"
 import { createManualDocCheckpoint, docExists, listDocVersions, readDoc, writeDoc, writeSpace } from "./store.ts"
 import { runWithTeamIdentity } from "./team-policy.ts"
+import { createAnnotation } from "./annotation-store.ts"
+import { listPending } from "./pending.ts"
 import { pendingFor } from "./pending-list.ts"
 import { changeThreadAgentReplies, claimNextDelivery, listThreadParticipants, postThreadMessage } from "./thread-service.ts"
 import { defaultConversationIdentityId } from "@worktable/types"
@@ -336,6 +338,28 @@ it("lets a guest work in the Space under their own name, and nowhere else", asyn
   })
   expect((await ana.save("DELETE", "/api/spaces/house/widgets/list/records/parts/valve")).status).toBe(200)
   expect((await asOwner(() => readRecord("house", "parts", "valve"))).data).toMatchObject({ data: { name: "Valve" }, archive: expect.any(Object) })
+})
+
+it("tells each person what the other answers, in a thread and on a comment", async () => {
+  await invite("join", ANA)
+  const ana = await page(ANA)
+  const waitsOnOwner = async () => (await asOwner(() => listPending(ownerIdentity()))).items.map((item) => [item.kind, "excerpt" in item ? item.excerpt : ""])
+  const guest = (await asOwner(() => listThreadParticipants(ownerIdentity(), { kind: "space", spaceId: "house" }))).find(({ name }) => name === "Ana Costa")!
+  const post = (input: object) => asOwner(() => postThreadMessage(ownerIdentity(), { spaceId: "house", idempotencyKey: crypto.randomUUID(), notifyIdentityIds: [], responseIdentityId: null, body: "", ...input }))
+
+  const { threadId } = await post({ body: "How deep is the recess?" })
+  const reply = { body: "About 40 mm.", idempotencyKey: "ana-reply", notifyIdentityIds: [], responseIdentityId: null }
+  // Sent twice, as after a lost answer, it is one message.
+  for (let sent = 0; sent < 2; sent++)
+    expect((await ana.save("POST", `/api/spaces/house/threads/${threadId}/messages`, reply)).status).toBe(200)
+  expect(await waitsOnOwner()).toEqual([["threadRequest", "About 40 mm."]])
+  await post({ threadId, body: "That fits." })
+  expect(await waitsOnOwner()).toEqual([])
+  expect((await pendingFor(guest.id)).map(({ kind }) => kind)).toEqual(["threadRequest"])
+
+  const { annotation } = await asOwner(() => createAnnotation("house", { target: { type: "doc", docPath: "boiler" }, category: "comment", body: "Still out?", author: { type: "user", id: "user", name: "Olu" } }))
+  expect((await ana.save("POST", `/api/spaces/house/annotations/${annotation.id}/replies`, { body: "Lit it again.", author: { type: "user", id: "user", name: "Ana" } })).status).toBe(200)
+  expect((await waitsOnOwner()).map(([kind]) => kind)).toEqual(["commentRequest"])
 })
 
 it("ends a guest's open page the moment the owner takes them out", async () => {

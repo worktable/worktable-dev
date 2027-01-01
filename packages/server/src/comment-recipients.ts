@@ -8,9 +8,17 @@
 
 import type { AnnotationRecipient, Reactor } from "@worktable/types"
 import { resolveParticipant } from "./participant-store.ts"
-import { listThreadParticipants } from "./thread-service.ts"
+import {
+  commentWriterParticipant,
+  listThreadParticipants,
+  peopleOnSharedSpace,
+} from "./thread-service.ts"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
-import { commentSentTo, type CommentReplier } from "./annotation-requests.ts"
+import {
+  commentReplyAnswers,
+  commentSentTo,
+  type CommentReplier,
+} from "./annotation-requests.ts"
 import { readAnnotation } from "./annotation-store.ts"
 
 /** At most this many recipients on one comment or reply. */
@@ -42,6 +50,29 @@ export async function assertMayReply(
   const annotation = await readAnnotation(spaceId, annotationId)
   if (!commentSentTo(annotation, replier.participantId))
     throw new CommentReplyRefusedError()
+}
+
+/**
+ * Whom a person's reply in a shared Space is for when it names nobody: the
+ * person it answers.
+ */
+export async function personAnswered(
+  spaceId: string,
+  annotationId: string,
+  replier: CommentReplier,
+  answering?: string
+): Promise<AnnotationRecipient[]> {
+  if (replier.kind !== "human") return []
+  const people = await peopleOnSharedSpace(spaceId)
+  if (!people) return []
+  const answers = await commentReplyAnswers(
+    await readAnnotation(spaceId, annotationId),
+    replier.participantId,
+    [],
+    commentWriterParticipant,
+    answering
+  )
+  return answers && people.has(answers.to.id) ? [answers.to] : []
 }
 
 type CommenterIdentity = Pick<

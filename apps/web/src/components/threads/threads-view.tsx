@@ -104,7 +104,11 @@ import {
   setThreadDraft,
   type ThreadDraftCollection,
 } from "@/lib/thread-drafts"
-import { availableParticipantSelection } from "@/lib/thread-replies"
+import { NO_RECIPIENT } from "@/lib/comment-recipients"
+import {
+  availableParticipantSelection,
+  sharedSpacePerson,
+} from "@/lib/thread-replies"
 import {
   availableConversationIdentities,
   conversationIdentityDescription,
@@ -475,9 +479,17 @@ function ThreadDetail({
   const replyTo = activeDraft.replyTo
   const responseTo = activeDraft.responseTo
   const participants = participantsQuery.data?.participants ?? NO_PARTICIPANTS
+  const workspace = useWorkspace().data
+  const otherPerson = threadId
+    ? ""
+    : sharedSpacePerson(participants, workspace, draftLocation)
+  const chosenRecipient =
+    activeDraft.recipientId === NO_RECIPIENT
+      ? ""
+      : (activeDraft.recipientId ?? otherPerson)
   const selectedRecipient = availableParticipantSelection(
     participants,
-    activeDraft.recipientId ?? ""
+    chosenRecipient
   )
   const thread = threadQuery.data?.thread
   const agentsStopped = thread && threadAgentReplies(thread)?.stopped === true
@@ -756,7 +768,8 @@ function ThreadDetail({
           value: "",
           updatedAt: 0,
         }),
-        recipientId,
+        // Kept apart from a draft nobody chose for, which starts with the other person.
+        recipientId: recipientId || (otherPerson && NO_RECIPIENT),
         submission: undefined,
         updatedAt: Date.now(),
       })
@@ -833,7 +846,7 @@ function ThreadDetail({
           "This reply is too long. Shorten the message or split the comments into separate replies."
         )
       }
-      if (!threadId && activeDraft.recipientId && !selectedRecipient) {
+      if (!threadId && chosenRecipient && !selectedRecipient) {
         throw new Error(
           "That participant is unavailable. Choose another participant or No one."
         )
@@ -882,7 +895,9 @@ function ThreadDetail({
         ...activeDraft,
         key: activeDraftKey,
         value: draft,
-        recipientId: threadId ? activeDraft.recipientId : selectedRecipient,
+        recipientId: threadId
+          ? activeDraft.recipientId
+          : selectedRecipient || activeDraft.recipientId,
         submission,
       }
 
@@ -1649,7 +1664,7 @@ function ThreadDetail({
       onMentionIdentityIdsChange={changeMentionIdentityIds}
       participants={participants}
       participantsError={participantsQuery.isError}
-      recipient={activeDraft.recipientId ?? ""}
+      recipient={chosenRecipient}
       onRecipientChange={setRecipient}
       draft={draft}
       onDraftChange={setDraft}

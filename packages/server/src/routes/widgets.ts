@@ -14,7 +14,7 @@ import { applyLifetimeOnCreate, ArchiveOnSchema, lifetimeCreateError } from "../
 import { readSpace, slugifyDocPath } from "../store.ts";
 import { readDocumentCatalogSnapshot } from "../document-query.ts";
 import { getWidgetContentPath, getWidgetPath, listWidgets, readWidget, readWidgetDocument, setWidgetArchived, updateWidgetMetadata, withWidgetWriteLock, writeWidget } from "../widget-store.ts";
-import { createRecord, deleteRecord, queryRecords, readRecord, readWidgetState, RecordQueryError, updateRecord, writeWidgetState } from "../record-store.ts";
+import { createRecord, deleteRecord, queryRecords, readRecord, readWidgetState, RecordQueryError, setRecordArchive, updateRecord, writeWidgetState } from "../record-store.ts";
 import { recordRevision } from "../record-revision.ts";
 import { applyWidgetTheme, getBlockingWidgetIssue, hasAuthoredScripts, injectWidgetHostStyles, injectWidgetRuntime, normalizeTheme, validateWidgetHtml, widgetRuntimeScriptHash } from "../widget-authoring.ts";
 import { htmlSpaceImagesEnabled, inlineHtmlSpaceImages } from "../html-space-images.ts";
@@ -34,6 +34,7 @@ import { HIDDEN_NAME_MESSAGE } from "../document-path.ts";
 import { assertWriterHolds, authorizeHtmlPermissions, HtmlPermissionError, isPersonWriter, pageAccessWarnings } from "../html-permission-authority.ts";
 import { answerPageAccess, editActionsOf, noteTriedSite, PageAccessAnswerError, siteOf, withoutNetworkAsk, type PageAccessAnswer } from "../html-page-access.ts";
 import { hasScope, type TokenIdentity } from "../token-store.ts";
+import { isSpaceGuest } from "../team-policy.ts";
 import { ManagedDocumentAdmissionError } from "../document-identity-admission.ts";
 import {
   HtmlDocumentPathConflictError,
@@ -615,6 +616,14 @@ async function handleRecordDelete(c: Context, spaceId: string, widgetId: string,
   if (denied) return denied;
   const access = await ensureWidgetAccess(spaceId, widgetId, collectionId, "delete");
   if (access.response) return access.response;
+  // A guest deletes nothing for good: it goes where the owner can restore it.
+  if (isSpaceGuest()) {
+    const archived = await setRecordArchive(spaceId, collectionId, recordId, { archivedBy: restWriteActor(c) });
+    if (!archived.data) return c.json({ error: archived.error ?? "Record not found", code: "NOT_FOUND" }, 404);
+    noteRecordMutated();
+    wsManager.broadcast(spaceId, { type: "record_update", spaceId, collectionId, recordId, data: archived.data });
+    return c.json({ ok: true });
+  }
   const result = await deleteRecord(spaceId, collectionId, recordId);
   if (result.error) return c.json({ error: result.error, code: "CONFLICT" }, 409);
   noteRecordMutated();

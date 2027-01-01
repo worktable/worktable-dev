@@ -50,12 +50,36 @@ function worktablePath(url: URL): string | null {
     : null
 }
 
+/** As much of a file as one answer carries to a guest (GUEST_PART_BYTES on the server). */
+const RANGE_BYTES = 2_700_000
+
+/**
+ * A whole file, a range after another: a phone's video is too large for one
+ * answer, and the pages keep their other request free meanwhile.
+ */
+async function wholeFile(path: string): Promise<Blob> {
+  const ranges: Blob[] = []
+  let etag: string | null = null
+  for (let from = 0, size = 1; from < size; from += RANGE_BYTES) {
+    const response = await fetch(path, {
+      headers: { range: `bytes=${from}-${from + RANGE_BYTES - 1}` },
+    })
+    // An empty file has no range to give.
+    if (from === 0 && response.status === 416) break
+    if (!response.ok) throw new Error()
+    etag ??= response.headers.get("etag")
+    if (response.headers.get("etag") !== etag)
+      throw new Error("The file changed while it was loading")
+    size = Number(response.headers.get("content-range")?.split("/")[1] ?? 0)
+    ranges.push(await response.blob())
+  }
+  return new Blob(ranges, { type: ranges[0]?.type ?? "" })
+}
+
 async function download(path: string, name: string) {
   try {
-    const response = await fetch(path)
-    if (!response.ok) throw new Error()
     const link = document.createElement("a")
-    link.href = URL.createObjectURL(await response.blob())
+    link.href = URL.createObjectURL(await wholeFile(path))
     link.download = name
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000)

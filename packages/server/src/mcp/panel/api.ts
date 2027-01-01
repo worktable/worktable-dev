@@ -13,7 +13,7 @@ import { createHash } from "node:crypto"
 import { Hono } from "hono"
 import { runAsActivityActor } from "../../activity-log.ts"
 import { apiErrorResponse } from "../../api-error-response.ts"
-import { runWithTeamIdentity } from "../../team-policy.ts"
+import { isSpaceGuest, runWithTeamIdentity } from "../../team-policy.ts"
 import type { TokenIdentity } from "../../token-store.ts"
 import { requireWorkspaceContentEpoch } from "../../workspace-content-epoch.ts"
 
@@ -217,6 +217,8 @@ function routes(): Promise<Hono<PanelEnv>> {
  * Android, and as base64 this is under half a million characters.
  */
 export const PANEL_PART_BYTES = 360_000
+/** A guest's page is Cloud's own, which carries as much as it sends. */
+const GUEST_PART_BYTES = 2_700_000
 /** The largest file read at all. */
 const MAX_BYTES = 32_400_000
 
@@ -225,6 +227,7 @@ const KEPT_HEADERS = [
   "content-type",
   "content-security-policy",
   "content-disposition",
+  "content-range",
   "etag",
   "retry-after",
 ]
@@ -300,15 +303,14 @@ export async function answerPanelRequest(
   }
   const bytes = Buffer.from(await response.arrayBuffer())
   if (bytes.length > MAX_BYTES) return tooLarge()
-  const parts = input.whole
-    ? 1
-    : Math.max(1, Math.ceil(bytes.length / PANEL_PART_BYTES))
+  const most = isSpaceGuest(identity) ? GUEST_PART_BYTES : PANEL_PART_BYTES
+  const parts = input.whole ? 1 : Math.max(1, Math.ceil(bytes.length / most))
   const part = input.part ?? 0
   if (part >= parts) return { status: 416, headers: {} }
   const slice =
     parts === 1
       ? bytes
-      : bytes.subarray(part * PANEL_PART_BYTES, (part + 1) * PANEL_PART_BYTES)
+      : bytes.subarray(part * most, (part + 1) * most)
   const type = response.headers.get("content-type") ?? ""
   // A part can end inside a character, so only a whole body goes as text.
   const readable =

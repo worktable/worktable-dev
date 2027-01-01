@@ -36,6 +36,8 @@ import { runWithTeamIdentity } from "./team-policy.ts"
 import { pendingFor } from "./pending-list.ts"
 import { changeThreadAgentReplies, claimNextDelivery, listThreadParticipants, postThreadMessage } from "./thread-service.ts"
 import { defaultConversationIdentityId } from "@worktable/types"
+import { createRecord, readRecord, writeRecordCollectionSchema } from "./record-store.ts"
+import { createHtmlDocument } from "./html-document-create.ts"
 import { readThread } from "./thread-store.ts"
 import { createToken, verifyToken } from "./token-store.ts"
 import {
@@ -321,6 +323,19 @@ it("lets a guest work in the Space under their own name, and nowhere else", asyn
     expect([name, args, (await tool(ANA, name, args)).isError]).toEqual([name, args, true])
   expect((await readDoc("money", "taxes")).data).toContain("900")
   expect(await docExists("house", "boiler")).toBe(true)
+
+  // A list's own delete button puts away what a guest removes, for the owner to restore.
+  const now = new Date().toISOString()
+  await asOwner(async () => {
+    await writeRecordCollectionSchema("house", { version: 1, kind: "worktable.recordSchema", id: "parts", name: "Parts", createdAt: now, updatedAt: now, createdBy: "user", metadata: {}, fields: { name: { type: "text" } } })
+    await createRecord("house", "parts", { id: "valve", data: { name: "Valve" } })
+    await createHtmlDocument({
+      spaceId: "house", explicitId: "list", name: "List", html: "<p>Parts</p>", versionSource: "test", versionUpdatedBy: "user",
+      permissions: { network: false, state: { read: true, write: true }, records: { parts: { read: true, create: false, update: false, delete: true } } },
+    })
+  })
+  expect((await ana.save("DELETE", "/api/spaces/house/widgets/list/records/parts/valve")).status).toBe(200)
+  expect((await asOwner(() => readRecord("house", "parts", "valve"))).data).toMatchObject({ data: { name: "Valve" }, archive: expect.any(Object) })
 })
 
 it("ends a guest's open page the moment the owner takes them out", async () => {

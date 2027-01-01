@@ -4,7 +4,6 @@ import { Button } from "@worktable/ui/components/button"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
 import { useSpaceSharing } from "@/lib/queries"
 
-
 const waitingDot = "absolute size-2 rounded-full bg-primary"
 
 export function SharedSpaceMark({ waiting }: { waiting?: number }) {

@@ -18,7 +18,13 @@ export default function GuestFolder() {
 }
 
 export function FolderActions() {
-  const { spaceId, _splat } = useParams({ from: "/spaces/$spaceId/folders/$" })
+  // The shell can move to the folder before its route has finished loading.
+  const params = useParams({
+    from: "/spaces/$spaceId/folders/$",
+    shouldThrow: false,
+  })
+  if (!params) return null
+  const { spaceId, _splat } = params
   return (
     <SpaceNewMenu
       spaceId={spaceId}

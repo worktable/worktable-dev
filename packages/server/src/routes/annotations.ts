@@ -25,6 +25,7 @@ import {
 import { wsManager } from "../ws.ts";
 import { listThreadParticipantsForDisplay } from "../thread-service.ts";
 import { pendingMarks } from "../pending-list.ts";
+import { settleRepliesAnswered } from "../pending.ts";
 import { readThreadActivities, type ThreadActivityLookup } from "../thread-delivery-store.ts";
 import { passageAuthorForTarget } from "../passage-author.ts";
 import {
@@ -339,6 +340,7 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
   if (result.created) {
     broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });
   }
+  if (byPerson(c)) await settleRepliesAnswered(c.get("identity"), { annotationId });
   return c.json({ ok: true, replyId: result.replyId, annotation: shown(c, result.annotation) });
 });
 

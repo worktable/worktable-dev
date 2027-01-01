@@ -18,6 +18,8 @@ import type {
   PendingResult,
   SpaceFile,
 } from "@worktable/types"
+import { listAgentConnections } from "./agent-connection-store.ts"
+import { withAutoReply } from "./auto-reply.ts"
 import { readDocumentIdentities } from "./document-query.ts"
 import { guestOfParticipant, resolveParticipant } from "./participant-store.ts"
 import { historyFor, pendingFor, settlePendingReplies } from "./pending-list.ts"
@@ -64,13 +66,16 @@ export async function listPending(
     canReadAnnotations ? commentRequests(spaces, spaceId, identity) : [],
     canReviewSkills ? pendingSkillProposals(identity, spaceId) : [],
   ])
+  const answering = await answeringAgents(threadWork.requests)
   const all = [
     ...requests,
     // For the person whose Worktable it is, never a guest or an agent.
     ...(!teamsEnabled() && writtenInAppByPerson(identity)
       ? pendingSpaceSharing(spaces)
       : []),
-    ...threadRequests(threadWork.requests),
+    ...threadRequests(
+      threadWork.requests.filter(({ forAgent }) => !answering.has(forAgent))
+    ),
     ...(visitorAccess&&canReadThreads ? await import("./thread-guests.ts").then(m=>m.pendingGuestReviews(identity,spaceId)).catch(()=>[]) : []),
     ...failedDeliveries(threadWork.failures),
     ...comments,
@@ -146,6 +151,24 @@ export function asksPerson(
 }
 
 /**
+ * The agents that answer by themselves, when any of these items is there
+ * because one of the reader's was asked: only the others need their person.
+ */
+async function answeringAgents(
+  items: readonly { forAgent?: string }[]
+): Promise<Set<string | undefined>> {
+  if (!items.some(({ forAgent }) => forAgent)) return new Set()
+  return new Set(
+    (await withAutoReply(await listAgentConnections())).flatMap(
+      ({ autoReply, mode, participant }) =>
+        participant && (mode === "always-on" || autoReply?.state === "on")
+          ? [participant.id]
+          : []
+    )
+  )
+}
+
+/**
  * One item per thread, however many of its messages ask the reader: it is
  * dated by the newest ask and opens at the oldest one still waiting.
  */
@@ -202,8 +225,10 @@ async function commentRequests(
       .filter((space) => (spaceId ? space.id === spaceId : !getSpaceArchiveInfo(space)))
       .map((space) => space.id)
   )
+  const answering = await answeringAgents(entries)
   const waiting = entries.flatMap((entry) =>
     entry.source.kind === "comment" &&
+    !answering.has(entry.forAgent) &&
     active.has(entry.source.spaceId) &&
     canAccessSpace(entry.source.spaceId, "read", identity)
       ? [{ entry, source: entry.source }]
@@ -369,7 +394,18 @@ function failedDeliveries(failures: ViewerDeliveryFailure[]): PendingItem[] {
   }))
 }
 
-/** Every reply to the reader in one thread or on one comment is let go. */
+/**
+ * A person wrote in one thread or on one comment: what only told them
+ * something there leaves. Never throws: their words are saved.
+ */
+export async function settleRepliesAnswered(
+  identity: TokenIdentity,
+  where: Parameters<typeof settleRepliesIn>[1]
+): Promise<void> {
+  await settleRepliesIn(identity, where).catch(() => undefined)
+}
+
+/** What only told the reader something in one thread or on one comment is let go. */
 async function settleRepliesIn(
   identity: TokenIdentity,
   where: { threadId: string } | { annotationId: string }
@@ -377,16 +413,17 @@ async function settleRepliesIn(
   const reader = (await resolveParticipant(identity)).participant
   const entries = await pendingFor(reader.id)
   settlePendingReplies(
-    entries.flatMap((entry) => {
-      const source = entry.source
-      if ("threadId" in where) {
-        return source.kind === "threadReply" && source.threadId === where.threadId
-          ? [entry.itemId]
-          : []
-      }
-      return source.kind === "commentReply" &&
-        source.annotationId === where.annotationId
-        ? [entry.itemId]
+    entries.flatMap(({ itemId, forAgent, source }) => {
+      const here =
+        "threadId" in where
+          ? "threadId" in source && source.threadId === where.threadId
+          : "annotationId" in source &&
+            source.annotationId === where.annotationId
+      return here &&
+        (forAgent ||
+          source.kind === "threadReply" ||
+          source.kind === "commentReply")
+        ? [itemId]
         : []
     })
   )

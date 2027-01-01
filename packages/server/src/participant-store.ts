@@ -428,6 +428,8 @@ export function cachedParticipants(): ReadonlyMap<string, ParticipantRef> {
   return namesCache.names
 }
 
+export const OWNER_PARTICIPANT_KEY = "principal:local:owner"
+
 /**
  * The guest of a shared Space a participant is or works for; null for the
  * Worktable's owner and their agents.

@@ -142,6 +142,7 @@ import {
   participantForPrincipal,
   participantKey,
   guestOfParticipant,
+  OWNER_PARTICIPANT_KEY,
   participantsByKey,
   requireParticipant,
   resolveParticipant,
@@ -382,7 +383,6 @@ async function assertLocalRecipientsReach(
 }
 
 /** The owner, as participants are kept: `participantKey(ownerIdentity())`. */
-const OWNER_PARTICIPANT_KEY = "principal:local:owner"
 
 /**
  * Who is on a shared Space: its guests and their agents, the owner, and the
@@ -1974,6 +1974,8 @@ export interface ViewerThreadRequest {
   excerpt: string
   author: { kind: ParticipantRef["kind"]; id: string; name: string }
   question?: ThreadQuestionSet
+  /** The viewer's agent it asks; they are only told. */
+  forAgent?: string
 }
 
 export interface ViewerDeliveryFailure {
@@ -2019,7 +2021,7 @@ export async function listPendingThreadWork(
         canAccessSpace(location.spaceId, "read", reader)
       : !spaceId && canAccessWorktableThreads("read", reader)
   const requests = (await pendingFor(viewer.id)).flatMap(
-    ({ source }): ViewerThreadRequest[] =>
+    ({ source, forAgent }): ViewerThreadRequest[] =>
       source.kind === "threadRequest" && visible(source.location)
         ? [
             {
@@ -2030,6 +2032,7 @@ export async function listPendingThreadWork(
               createdAt: source.createdAt,
               excerpt: source.excerpt,
               ...(source.question ? { question: source.question } : {}),
+              ...(forAgent ? { forAgent } : {}),
               author: {
                 kind: source.from.kind === "person" ? "human" : source.from.kind,
                 id: source.from.id,

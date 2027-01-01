@@ -82,6 +82,7 @@ import {
   withStoreWriteLock,
 } from "./store.ts"
 import { listSpaces, readSpace } from "./store.ts"
+import { hearsEveryone } from "./space-answering.ts"
 import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
@@ -606,14 +607,21 @@ export function repliedIdentity(
 
 /**
  * The agents a person's message to the room is for, each as its default
- * active identity: every agent member but the author.
+ * active identity: every agent member but the author, and in a shared Space
+ * only the ones that answer there for someone else.
  */
 export function roomReaders(
   thread: Thread,
   authorId: string
 ): Array<{ memberId: string; identityId: string }> {
+  const location = threadLocation(thread)
+  const hears =
+    location.kind === "space"
+      ? hearsEveryone(location.spaceId, authorId)
+      : () => true
   return thread.members.flatMap((member) => {
-    if (member.kind !== "agent" || member.id === authorId) return []
+    if (member.kind !== "agent" || member.id === authorId || !hears(member.id))
+      return []
     const active = thread.identities.filter(
       (identity) => identity.memberId === member.id && identity.status === "active"
     )

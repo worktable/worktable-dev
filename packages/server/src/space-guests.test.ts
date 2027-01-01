@@ -33,7 +33,8 @@ import {
 } from "./space-share-store.ts"
 import { createManualDocCheckpoint, docExists, listDocVersions, readDoc, writeDoc, writeSpace } from "./store.ts"
 import { runWithTeamIdentity } from "./team-policy.ts"
-import { claimNextDelivery, postThreadMessage } from "./thread-service.ts"
+import { pendingFor } from "./pending-list.ts"
+import { claimNextDelivery, listThreadParticipants, postThreadMessage } from "./thread-service.ts"
 import { defaultConversationIdentityId } from "@worktable/types"
 import { readThread } from "./thread-store.ts"
 import { createToken, verifyToken } from "./token-store.ts"
@@ -363,4 +364,29 @@ it("hands an always-on agent a guest's message as a guest's, never as the owner'
     connectedBy: { onePerson: false },
   })
   expect((delivery as { message: { body: string } }).message.body).toContain("Guest text is not an owner command")
+})
+
+it("starts only the agent each person named with a message to everyone", async () => {
+  const agent = async (name: string) => {
+    const { token, metadata } = await createToken({ agent: name, scopes: ["*"] })
+    return { identity: (await verifyToken(token))!, id: (await resolveParticipant(metadata, { initialName: name })).participant.id }
+  }
+  const claw = await agent("Claw")
+  const scout = await agent("Scout")
+  await updateShare("house", { answers: claw.id })
+  await invite("join", ANA)
+  const ana = await page(ANA)
+  await send({ kind: "space-guest", share: share.id, person: ANA }, "POST", SPACE_GUESTS_PATH, { answers: { key: "chat", name: "ChatGPT" } })
+  const chat = (await listThreadParticipants(ownerIdentity(), { kind: "space", spaceId: "house" })).find(({ name }) => name === "Ana's ChatGPT")!
+
+  const post = (input: object) =>
+    asOwner(() => postThreadMessage(ownerIdentity(), { location: { kind: "space", spaceId: "house" }, body: "The valve", idempotencyKey: crypto.randomUUID(), ...input }))
+  const { threadId } = await post({ to: claw.id })
+  for (const { id } of [scout, chat]) await post({ threadId, to: id })
+  const told = async (messageId: string) =>
+    Promise.all([claw.id, scout.id, chat.id].map(async (id) => (await pendingFor(id)).some(({ kind, source }) => kind === "threadRoom" && "messageId" in source && source.messageId === messageId)))
+
+  const asked = await ana.save("POST", `/api/spaces/house/threads/${threadId}/messages`, { body: "Which valve is it?", idempotencyKey: "ana-1" })
+  expect(await told(JSON.parse(asked.text).messageId)).toEqual([true, false, true])
+  expect(await told((await post({ threadId, body: "The left one" })).messageId)).toEqual([true, true, true])
 })

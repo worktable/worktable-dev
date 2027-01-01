@@ -406,8 +406,8 @@ function reconcileThreadNames(participantId: string): Promise<void> {
 // cost no file I/O. A binding another process adds shows after a restart.
 let namesCache: { path: string; names: Map<string, ParticipantRef> } | null = null
 
-/** A participant, for summaries that ride along with every page. */
-export function cachedParticipantForKey(key: string): ParticipantRef | null {
+/** Each identity's participant, without reading the file again. */
+export function cachedParticipants(): ReadonlyMap<string, ParticipantRef> {
   // Reading creates nothing, so it costs no directory check.
   const path = bindingsPath(getAppDir())
   if (namesCache?.path !== path) {
@@ -424,7 +424,12 @@ export function cachedParticipantForKey(key: string): ParticipantRef | null {
     }
     namesCache = { path, names }
   }
-  return namesCache.names.get(key) ?? null
+  return namesCache.names
+}
+
+/** A participant, for summaries that ride along with every page. */
+export function cachedParticipantForKey(key: string): ParticipantRef | null {
+  return cachedParticipants().get(key) ?? null
 }
 
 /**

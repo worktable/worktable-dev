@@ -101,6 +101,7 @@ export function SpaceOverview({
   spaceName,
   pins,
   onRetryPins,
+  guestThreads,
   canEdit,
 }: {
   spaceId: string
@@ -111,6 +112,7 @@ export function SpaceOverview({
   pins: WithPicture<WithContentRevision<ResolvedStartHerePin>>[] | undefined
   /** Set when the details failed, so the pins show a retry. */
   onRetryPins?: () => void
+  guestThreads?: ReactNode
   canEdit: boolean
 }) {
   const queryClient = useQueryClient()
@@ -118,7 +120,7 @@ export function SpaceOverview({
   const { data: documentItems, isPending: documentsPending } =
     useDocuments(spaceId)
   const { data: collections } = useRecordCollections(spaceId)
-  const feed = useHomeFeed({ spaceId })
+  const feed = useHomeFeed({ spaceId }, !guestThreads)
 
   const documents = useMemo(
     () => currentDocuments(documentItems),
@@ -360,6 +362,26 @@ export function SpaceOverview({
       <RecordChips spaceId={spaceId} collections={collections ?? []} />
     </section>
   )
+
+  if (guestThreads) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-7 px-4 pt-4 pb-8 sm:px-8 sm:pt-8">
+        {pinned}
+        {guestThreads}
+        <section aria-label="Files">
+          <h2 className={cn(sectionHeading, "mb-3")}>Files</h2>
+          {documentsPending ? (
+            <FileRowsSkeleton />
+          ) : files.length ? (
+            <FileRows spaceId={spaceId} files={files} />
+          ) : (
+            <EmptyPlace icon={Folder} title="No files yet" />
+          )}
+        </section>
+        {records}
+      </div>
+    )
+  }
 
   if (isMobile) {
     return (

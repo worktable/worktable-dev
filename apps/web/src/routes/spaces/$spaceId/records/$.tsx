@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { isEmbedded } from "@/lib/embedded"
 import { createFileRoute, redirect } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -1436,11 +1437,19 @@ function RecordRowMenu({
             {archived ? <RotateCcw className="mr-2 size-4" /> : <Archive className="mr-2 size-4" />}
             {archived ? "Restore" : "Archive"}
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem disabled={!canEdit} variant="destructive" onClick={onDelete}>
-            <Trash className="mr-2 size-4" />
-            Delete
-          </DropdownMenuItem>
+          {!guestSpace && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!canEdit}
+                variant="destructive"
+                onClick={onDelete}
+              >
+                <Trash className="mr-2 size-4" />
+                Delete
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </span>

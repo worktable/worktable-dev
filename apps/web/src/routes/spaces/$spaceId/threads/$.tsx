@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import { createFileRoute, getRouteApi, useNavigate } from "@tanstack/react-router"
 import { useMessageOpenings } from "@/lib/message-openings"
 import { useCallback, useMemo } from "react"
 import type { ThreadLocation } from "@worktable/types"
@@ -36,10 +36,12 @@ export const Route = createFileRoute("/spaces/$spaceId/threads/$")({
   component: SpaceThreadsPage,
 })
 
+const page = getRouteApi("/spaces/$spaceId/threads/$")
+
 function SpaceThreadsPage() {
-  const { spaceId, _splat } = Route.useParams()
+  const { spaceId, _splat } = page.useParams()
   // The message a search opened the thread at belongs to that thread alone.
-  const routeSearch = Route.useSearch()
+  const routeSearch = page.useSearch()
   const message = routeSearch.message
   // Choosing the same result again leaves the address alone; the count moves.
   const openKey = String(useMessageOpenings())

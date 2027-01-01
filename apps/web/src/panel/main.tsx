@@ -8,6 +8,7 @@ import "@/styles/app.css"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
   createMemoryHistory,
+  lazyRouteComponent,
   createRootRouteWithContext,
   createRoute,
   createRouter,
@@ -17,6 +18,8 @@ import {
   type AnyRoute,
   type AnyRouter,
 } from "@tanstack/react-router"
+import { guestSpace } from "@/lib/guest-space"
+import { threadViewSearch, threadMessageSearch } from "@/lib/thread-list-view"
 import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import { PageMetaProvider } from "@/components/page-meta-provider"
@@ -63,7 +66,15 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 const recent = createRoute({
   getParentRoute: () => root,
   path: "/",
-  component: RecentPages,
+  component: guestSpace
+    ? () => (
+        <Navigate
+          to="/spaces/$spaceId"
+          params={{ spaceId: guestSpace!.space.id }}
+          replace
+        />
+      )
+    : RecentPages,
 })
 const space = createRoute({
   getParentRoute: () => root,
@@ -100,11 +111,27 @@ function followFromHere(spaceId: string): (() => void) | undefined {
     queryClient
   )
 }
-/** A Space's own page stays in Worktable; the panel's list stands in for it. */
+/** In chat apps the recent list stands in for Space Home. */
 const spaceHome = createRoute({
   getParentRoute: () => space,
   path: "/",
-  component: () => <Navigate to="/" replace />,
+  component: guestSpace
+    ? lazyRouteComponent(() => import("./guest-home"))
+    : () => <Navigate to="/" replace />,
+})
+const folders = createRoute({
+  getParentRoute: () => space,
+  path: "/folders/$",
+  component: lazyRouteComponent(() => import("./guest-folder")),
+})
+const threads = createRoute({
+  getParentRoute: () => space,
+  path: "/threads/$",
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...threadViewSearch(search.view),
+    ...threadMessageSearch(search.message),
+  }),
+  component: lazyRouteComponent(() => import("./guest-threads")),
 })
 // The app's own route objects, placed in this smaller tree. Each reads its
 // parameters through itself, so its page works in either.
@@ -121,6 +148,7 @@ const router: AnyRouter = createRouter({
     recent,
     space.addChildren([
       spaceHome,
+      ...(guestSpace ? [folders, threads] : []),
       page(Documents, "/documents/$"),
       page(Docs, "/docs/$"),
       page(Widgets, "/widgets/$"),
@@ -148,6 +176,12 @@ document.body.classList.add("loaded")
 
 const view = createRoot(document.getElementById("root")!)
 const ended = () => view.render(<PanelEnded />)
+if (guestSpace)
+  window.addEventListener(
+    "worktable:ended",
+    () => view.render(<PanelEnded guest />),
+    { once: true }
+  )
 installLinks(router, ended)
 loader.on("worktable/updated", ended)
 
@@ -168,10 +202,14 @@ loader.on("ui/notifications/tool-result", (result) => {
   const next = (
     result as { _meta?: { "worktable/panel"?: PanelStart } } | undefined
   )?._meta?.["worktable/panel"]
-  const start = loader.start() as PanelStart & { worktable?: string }
+  const start = loader.start()
   if (!next || next.href === router.state.location.href) return
-  if ((next as { worktable?: string }).worktable !== start.worktable) return
-  if (isPanelPage(next.href)) router.history.push(next.href)
+  if (next.worktable !== start.worktable) return
+  if (!isPanelPage(next.href)) return
+  if (guestSpace) {
+    // Cloud already moved the browser's history.
+    router.history.replace(next.href)
+  } else router.history.push(next.href)
 })
 
 view.render(

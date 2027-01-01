@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import type { ComponentProps, ReactNode, Ref } from "react"
 import { ArrowLeftIcon } from "lucide-react"
 import type { ParticipantRef } from "@worktable/types"
@@ -56,20 +57,22 @@ export function NewThreadPanel({
 
   return (
     <>
-      <header className="flex shrink-0 items-center gap-3 px-4 pt-5 pb-4 md:hidden">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Back to threads"
-          onClick={onBack}
-        >
-          <ArrowLeftIcon />
-        </Button>
-        <div>
-          <p className="text-xs text-muted-foreground">Threads</p>
-          <h2 className="font-sans text-lg font-semibold">New thread</h2>
-        </div>
-      </header>
+      {!guestSpace && (
+        <header className="flex shrink-0 items-center gap-3 px-4 pt-5 pb-4 md:hidden">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Back to threads"
+            onClick={onBack}
+          >
+            <ArrowLeftIcon />
+          </Button>
+          <div>
+            <p className="text-xs text-muted-foreground">Threads</p>
+            <h2 className="font-sans text-lg font-semibold">New thread</h2>
+          </div>
+        </header>
+      )}
 
       <div
         ref={scrollRef}

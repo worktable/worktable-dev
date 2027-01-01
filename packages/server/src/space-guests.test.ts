@@ -207,6 +207,15 @@ it("shows a guest and their agent the shared Space and nothing else of the Workt
   expect(ana.start).toMatchObject({ href: "/spaces/house", guest: { space: { id: "house", name: "House" }, owner: "Olu" } })
 
   const inSpace = "/api/spaces/house"
+  // The first screen carries content without a separate load call.
+  expect(JSON.stringify(ana.start.answers)).not.toContain(PRIVATE)
+  const choose = (answers: { key: string; name: string } | null) =>
+    send({ kind: "space-guest", share: share.id, person: ANA }, "POST", SPACE_GUESTS_PATH, { answers })
+  const recipients = async () => JSON.parse((await ana.load(`${inSpace}/threads/participants`)).text).participants
+  await choose({ key: "chat", name: "ChatGPT" })
+  expect(await recipients()).toContainEqual(expect.objectContaining({ name: "Ana's ChatGPT" }))
+  await choose(null)
+  expect(await recipients()).not.toContainEqual(expect.objectContaining({ name: "Ana's ChatGPT" }))
   const readable = [
     "/api/workspace", "/api/spaces", "/api/recent", "/api/recent?includeTemporary=true&temporaryLimit=10", "/api/activity", "/api/activity/agents",
     "/api/system/settings", "/api/system/deployment", "/api/profile", "/api/home?spaceId=house", "/api/home", "/api/search?query=boiler&documentMode=common",

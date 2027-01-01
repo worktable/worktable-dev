@@ -282,7 +282,9 @@ export function registerPanelTools(
               // or once the person taps it; `again` asks for them anew.
               answers: { ...target.answers, ...(await sharedAnswers(person, spaceId)) },
               at: Date.now(),
-              again: `/panel/answers?${pageQuery({ ...args, spaceId })}`,
+              again: guest
+                ? `/panel/answers?${new URLSearchParams({ href: target.href })}`
+                : `/panel/answers?${pageQuery({ ...args, spaceId })}`,
             },
           },
         }
@@ -425,11 +427,14 @@ async function panelAnswer(
     }
   if (what === "answers") {
     const page = Object.fromEntries(query) as PageArgs
-    const target = await findTarget(person, page)
+    const guest = isGuestPage(person.identity) ? await guestStart(person) : null
+    const target = guest
+      ? await guestTarget(person, guest, query.get("href") ?? "")
+      : await findTarget(person, page)
     return {
       answers: {
         ...("error" in target ? {} : target.answers),
-        ...(await sharedAnswers(person, page.spaceId)),
+        ...(await sharedAnswers(person, guest?.space.id ?? page.spaceId)),
       },
     }
   }
@@ -551,8 +556,23 @@ async function guestTarget(
   href = ""
 ): Promise<Exclude<Target, { error: string }>> {
   const home = `/spaces/${encodeURIComponent(space.id)}`
-  if (href !== home && !href.startsWith(`${home}/`))
-    return { title: space.name, href: home }
+  const path = href.split(/[?#]/)[0]!
+  if (path !== home && !path.startsWith(`${home}/`)) href = home
+  const api = `/api${home}`
+  if (href === home || path === home || path === home + "/") {
+    return {
+      title: space.name,
+      href,
+      renderer: "home",
+      answers: await answersTo(person, [
+        `${api}/documents?includeArchived=true`,
+        `${api}/records`,
+        `${api}/threads?archived=exclude`,
+      ]),
+    }
+  }
+  if (/^\/threads(?:\/|$)/.test(path.slice(home.length)))
+    return { title: "Threads", href, renderer: "threads" }
   const page = /^\/documents\/([^?#]+)/.exec(href.slice(home.length))?.[1]
   const found = page
     ? await findTarget(person, {

@@ -21,7 +21,7 @@ const realFetch = window.fetch.bind(window)
 const saving = new Set<Promise<unknown>>()
 
 /** A linked Worktable's device serves eight requests at once, for everyone. */
-const LOADS_AT_ONCE = 4
+const LOADS_AT_ONCE = loader.start().guest ? 2 : 4
 const LOAD_AGAIN_MS = [600, 2000]
 let loads = 0
 const queued: (() => void)[] = []
@@ -113,15 +113,30 @@ async function save(
   headers: Record<string, string>,
   body: BodyInit | null | undefined
 ): Promise<Response> {
-  const sent = await bodyOf(body)
+  // Read a phone photo into bytes once. Encoding the whole photo and then
+  // decoding it again before dividing it up costs several copies on a phone.
+  const file =
+    loader.start().guest && body instanceof Blob && body.size > PART_BYTES
+      ? body
+      : null
+  if (file && file.size > 32_400_000)
+    return Response.json(
+      { error: "Choose a file under 32 MB." },
+      { status: 413 }
+    )
+  const sent = file ? {} : await bodyOf(body)
   // Written into the call, quotes and other letters take more room.
   const size =
     sent.base64?.length ?? encode(JSON.stringify(sent.body ?? "")).length
-  const whole = size <= CALL_BYTES
+  const whole = !file && size <= CALL_BYTES
   const upload = whole
     ? undefined
     : await sendAhead(
-        sent.base64 ? fromBase64(sent.base64) : encode(sent.body ?? "")
+        file
+          ? new Uint8Array(await file.arrayBuffer())
+          : sent.base64
+            ? fromBase64(sent.base64)
+            : encode(sent.body ?? "")
       )
   const answer = await callPanel<PanelResponse>(TOOLS.save, {
     path,
@@ -257,6 +272,9 @@ async function forPanel(response: Response): Promise<Response> {
     mediaPlayer: false,
     documentSharing: false,
     shareLinks: false,
+    ...(loader.start().guest
+      ? { sharedThreads: false, largeFileUploads: false }
+      : {}),
   })
   return Response.json(deployment)
 }

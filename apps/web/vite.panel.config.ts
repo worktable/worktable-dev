@@ -55,6 +55,8 @@ function hostInsets(): Plugin {
 
 /** Which kind of document each of these shows (src/lib/document-renderers.tsx). */
 const RENDERERS: Record<string, string> = {
+  "guest-home": "home",
+  "guest-threads": "threads",
   "doc-document": "doc",
   "html-document": "html",
   "drawing-document": "quickdraw",

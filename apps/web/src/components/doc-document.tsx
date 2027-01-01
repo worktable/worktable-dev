@@ -1,3 +1,4 @@
+import { guestSpace } from "@/lib/guest-space"
 import { useVisitorCommentsPanel } from "@/hooks/use-visitor-comments-panel"
 import { useVersionSnapshot } from "@/lib/version-history"
 import {
@@ -1774,7 +1775,11 @@ function BlockNoteDocPage({
       collaborationCacheEpoch
     )
 
-    const idbProvider = new IndexeddbPersistence(cacheKey, ydoc)
+    // Guest frames have no durable storage. Never replay another guest's
+    // edits from a browser that does allow a cache here.
+    const idbProvider = guestSpace
+      ? null
+      : new IndexeddbPersistence(cacheKey, ydoc)
     idbRef.current = idbProvider
 
     const connect = () => {
@@ -1794,6 +1799,7 @@ function BlockNoteDocPage({
 
       const p = new WebsocketProvider(`${wsUrl}/yjs`, roomName, ydoc, {
         connect: false,
+        disableBc: Boolean(guestSpace),
         params,
       })
 
@@ -1844,10 +1850,11 @@ function BlockNoteDocPage({
       setProvider(p)
       setCollabDoc(ydoc)
     }
-    idbProvider.on("synced", connect)
+    if (!idbProvider) connect()
+    else idbProvider.on("synced", connect)
     // Without storage, as in some chat apps' frames, nothing was kept from
     // before: the Doc comes from the server alone.
-    void idbProvider._db.catch(connect)
+    void idbProvider?._db.catch(connect)
 
     const handleVisibility = () => {
       const ws = wsProviderRef.current
@@ -1884,7 +1891,7 @@ function BlockNoteDocPage({
         wsProviderRef.current.destroy()
         wsProviderRef.current = null
       }
-      idbProvider.destroy()
+      idbProvider?.destroy()
       ydoc.destroy()
       ydocRef.current = null
       idbRef.current = null

@@ -1,3 +1,4 @@
+import { guestSpace } from "./guest-space"
 import { resolveDocLinkTarget } from "@worktable/types"
 
 function encodePath(path: string): string {
@@ -17,7 +18,11 @@ export function renderDocLinkHref(
   fromDocPath: string,
   authoredHref: string
 ): string {
-  if (PAGE.test(authoredHref)) return authoredHref
+  if (
+    PAGE.test(authoredHref) ||
+    (guestSpace && authoredHref.startsWith("/spaces/"))
+  )
+    return authoredHref
   const resolved = resolveDocLinkTarget(fromDocPath, authoredHref)
   if (!resolved) return authoredHref
 

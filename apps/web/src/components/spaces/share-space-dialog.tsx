@@ -160,19 +160,32 @@ function Contents({
             </section>
           )
       )}
-      <div className="flex justify-between">
-        <span>Comments</span>
-        {contents.comments}
-      </div>
-      <div className="flex justify-between">
-        <span>Archived</span>
-        {contents.archived}
-      </div>
+      {contents.comments > 0 && (
+        <div className="flex justify-between">
+          <span>Comments</span>
+          {contents.comments}
+        </div>
+      )}
+      {contents.archived > 0 && (
+        <div className="flex justify-between">
+          <span>Archived</span>
+          {contents.archived}
+        </div>
+      )}
     </>
   )
 }
 
-function GuestLink({ link, name }: { link: string | null; name: string }) {
+function GuestLink({
+  link,
+  name,
+  first,
+}: {
+  link: string | null
+  name: string
+  /** Nobody has used the link yet. */
+  first: boolean
+}) {
   const [qr, setQr] = useState(false)
   return (
     <div className="space-y-2 py-3">
@@ -205,7 +218,11 @@ function GuestLink({ link, name }: { link: string | null; name: string }) {
               <QrCode />
             </Button>
           </div>
-          <p className={note}>The first person gets in. You let in the rest.</p>
+          <p className={note}>
+            {first
+              ? "The first person gets in. You approve the rest."
+              : "You approve who joins."}
+          </p>
           {qr && (
             <Suspense fallback={<Skeleton className="size-52" />}>
               <ShareLinkQr url={link} title={name} />
@@ -422,7 +439,11 @@ export default function ShareSpaceDialog({
                       )}
                     </div>
                   ))}
-                  <GuestLink link={share.link} name={name} />
+                  <GuestLink
+                    link={share.link}
+                    name={name}
+                    first={share.guests.length === 0}
+                  />
                 </>
               ) : (
                 see

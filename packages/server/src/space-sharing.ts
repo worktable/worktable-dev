@@ -124,7 +124,7 @@ export async function sharedSpaceContents(
   return {
     items,
     collections: collections.map(({ id, name, count }) => ({ id, name, count })),
-    threads: threads.map(({ id, title }) => ({ id, title })),
+    threads: threads.map(({ summary: { id, title } }) => ({ id, title })),
     comments: comments.total,
     archived: identities.archived.size,
     broken: graph.broken.slice(0, BROKEN_MAX).map(({ docPath, target }) => ({

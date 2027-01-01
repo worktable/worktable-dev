@@ -1436,9 +1436,9 @@ function ThreadDetail({
         {guests.privateComposer ?? (
           <>
             {agentsStopped && (
-              <div role="status" className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-x-3 px-4 pb-2 text-sm text-muted-foreground sm:px-6">
-                <span>Agents stopped by {thread?.members.find((member) => member.id === stoppedBy)?.name ?? "someone"}</span>
-                <Button variant="ghost" size="sm" disabled={agentRepliesMutation.isPending} onClick={() => changeAgentReplies(false)}>Let Agents Reply</Button>
+              <div role="status" className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 pb-2 text-sm text-muted-foreground sm:px-6">
+                <span className="truncate">Agents stopped by {thread?.members.find((member) => member.id === stoppedBy)?.name ?? "someone"}</span>
+                <Button variant="ghost" size="sm" className="-mr-3 shrink-0" disabled={agentRepliesMutation.isPending} onClick={() => changeAgentReplies(false)}>Let Agents Reply</Button>
               </div>
             )}
             <ThreadFeedback

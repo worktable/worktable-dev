@@ -741,7 +741,6 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     const existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
-    if (actor.kind === "agent") assertThreadAgentsReply(existing)
     // A retry is checked against what its saved message was, whatever has
     // changed since.
     const saved = existing.messages.find(
@@ -749,6 +748,7 @@ export async function postThreadMessageWithStored(
         message.authorMemberId === actor.id &&
         message.idempotencyKey === input.idempotencyKey
     )
+    if (actor.kind === "agent" && !saved) assertThreadAgentsReply(existing)
     // A person's @Name asks the member it names, as an assignment does:
     // read from the body, against the thread's identities, and added to
     // whom the message's own fields address. A retry takes the ones its

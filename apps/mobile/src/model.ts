@@ -421,6 +421,7 @@ export type WebMessage =
       format?: string
       actions: WebAction[]
     }
+  | { type: "heading"; text: string; away: boolean }
   | { type: "overlay"; open: boolean; dims: boolean }
   | { type: "navigate"; path: string; title?: string }
   | { type: "replace"; path: string }
@@ -468,6 +469,14 @@ export function webMessage(raw: string, nonce: string): WebMessage | undefined {
             typeof action?.id === "string" && typeof action.label === "string"
         ),
       }
+    case "heading":
+      return words("text")
+        ? {
+            type: "heading",
+            text: String(value.text),
+            away: value.away === true,
+          }
+        : undefined
     case "overlay":
       return {
         type: "overlay",

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useState } from "react"
 import {
   ActivityIndicator,
   Platform,
-  KeyboardAvoidingView,
   ScrollView,
   Text,
   TextInput,
@@ -11,36 +10,26 @@ import {
 import { Alert } from "./alert"
 import {
   NavigationContainer,
-  getFocusedRouteNameFromRoute,
-  StackActions,
   useIsFocused,
   DefaultTheme,
   DarkTheme,
 } from "@react-navigation/native"
 import { createNativeStackNavigator } from "@react-navigation/native-stack"
 import { useFonts } from "expo-font"
-import {
-  createNativeBottomTabNavigator,
-  type NativeBottomTabIcon,
-} from "@react-navigation/bottom-tabs/unstable"
-import { SafeAreaView as ScreenArea } from "react-native-screens/experimental"
-import { TabCover, TopContext, type Destinations } from "./tabs"
-import { useStill } from "./motion"
-import type { Page } from "./model"
-import { tabs } from "./bars"
+import { Places } from "./Places"
+import { TopContext, type Destinations } from "./tabs"
+import { barOptions } from "./bars"
 import { JetBrainsMono_500Medium } from "@expo-google-fonts/jetbrains-mono/500Medium"
 import { StatusBar } from "expo-status-bar"
 import {
   initialWindowMetrics,
   SafeAreaProvider,
   SafeAreaView,
-  useSafeAreaInsets,
 } from "react-native-safe-area-context"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
-import { useInRoom } from "./KeyboardRoom"
-import { Clock, Notices } from "./Notice"
-import { Safe } from "./states"
+import { DimmedBar, Notices } from "./Notice"
+import { AboveKeyboard, ScreenFrame } from "./ScreenFrame"
 import {
   device,
   forget,
@@ -53,12 +42,11 @@ import {
   destination,
   incomingPath,
   originFor,
-  tabPopCount,
   webLink,
   worktableName,
 } from "./model"
 import { Session } from "./live"
-import { browser, useIncomingLink } from "./links"
+import { browser, openLink, useIncomingLink } from "./links"
 import { Action, Brand, layout as s, useColors } from "./ui"
 import {
   useSession,
@@ -74,9 +62,10 @@ import { WarmWeb, WorktableView } from "./WorktableView"
 import { Activity } from "./Activity"
 import { Archived } from "./Archived"
 import { Browse } from "./Browse"
+import { CreateSheet } from "./Create"
 import { NewThread } from "./New"
 import { NotesScreen } from "./Notes"
-import { Search } from "./Search"
+import { Search, SearchScreen } from "./Search"
 import { Space } from "./Space"
 import { Destination } from "./Threads"
 import { ConversationView } from "./Conversation"
@@ -84,7 +73,7 @@ import { ItemScreen } from "./Item"
 import { useKeepNewThreadDrafts } from "./drafts"
 import { noteOpened } from "./visit"
 import { noteRecent } from "./recent"
-import type { Routes, Screen } from "./navigation"
+import { useDestination, type Routes, type Screen } from "./navigation"
 import { dropAnswers } from "./questions"
 
 const Stack = createNativeStackNavigator<Routes>()
@@ -158,29 +147,21 @@ type FlowProps = {
   disconnect: () => void
 }
 
-const NativeTabs = createNativeBottomTabNavigator<Destinations>()
-const symbols = {
-  Home: "house",
-  Inbox: "tray",
-  Threads: "bubble.left.and.bubble.right",
-  Spaces: "square.stack.3d.up",
-} as const
-
-function tabIcon(page: keyof Destinations): NativeBottomTabIcon {
-  return Platform.OS === "ios"
-    ? { type: "sfSymbol", name: symbols[page] }
-    : { type: "image", source: { uri: "wt_tab_" + page.toLowerCase() } }
-}
-
-function DestinationsView(props: FlowProps) {
+/** The places in the tab bar, or only private notes without a Worktable. */
+function Start({
+  navigation: nav,
+  incoming,
+  setLink,
+  disconnect,
+}: Screen<"Start"> & FlowProps) {
   const { origin } = useSession()
   const pending = usePending()
-  const c = useColors()
-  const still = useStill()
-  const [cover, setCover] = useState(false)
-  const [tops] = useState(() => new Map<Page, () => void>())
+  const navigate = useDestination(nav)
+  const focused = useIsFocused()
+  const [making, make] = useState(false)
+  const [tops] = useState(() => new Map<string, () => void>())
   const [initial] = useState<keyof Destinations>(() => {
-    const path = props.incoming && incomingPath(props.incoming.url, origin)
+    const path = incoming && incomingPath(incoming.url, origin)
     if (!path) return "Home"
     const target = destination(path)
     if (target?.kind === "tab") return target.page
@@ -192,167 +173,117 @@ function DestinationsView(props: FlowProps) {
       return "Spaces"
     return "Home"
   })
-  if (!origin) return <Flow page="Notes" {...props} />
+  useEffect(() => {
+    if (!origin || !incoming) return
+    make(false)
+    let active = true
+    void openLink(incoming.url, origin, navigate, () => active).finally(() => {
+      if (active)
+        setLink((current) => (current === incoming ? undefined : current))
+    })
+    return () => {
+      active = false
+    }
+  }, [origin, incoming, setLink])
+  const create = (from: keyof Destinations) =>
+    from === "Threads" ? nav.push("New") : make(true)
+  if (!origin)
+    return (
+      <Browse nav={nav} page="Notes" disconnect={disconnect} create={create} />
+    )
   return (
-    <TabCover.Provider value={setCover}>
-      <TopContext.Provider value={tops}>
-        <NativeTabs.Navigator
-          initialRouteName={initial}
-          backBehavior="firstRoute"
-          screenOptions={({ route }) => {
-            const screen = getFocusedRouteNameFromRoute(route)
-            const task =
-              screen === "New" ||
-              screen === "Capture" ||
-              screen === "Destination" ||
-              screen === "Search"
-            return {
-              headerShown: false,
-              lazy: true,
-              animation: still ? "none" : "fade",
-              tabBarIcon: tabIcon(route.name),
-              tabBarBadge:
-                route.name === "Inbox" && pending.total > 0
-                  ? pending.total
-                  : undefined,
-              tabBarLabelVisibilityMode: "labeled",
-              tabBarActiveTintColor: c.focus,
-              tabBarInactiveTintColor: c.muted,
-              tabBarActiveIndicatorColor: c.selected,
-              tabBarStyle: {
-                backgroundColor: c.raised,
-                display: task || cover ? "none" : "flex",
-              },
-              // ScreenArea already accounts for the native bar, including on iOS 26.
-              overrideScrollViewContentInsetAdjustmentBehavior: false,
-              tabBarRepeatedPressBehavior: {
-                scrollToTop: false,
-                popToTop: false,
-              },
-            }
-          }}
-          screenListeners={({ navigation, route }) => ({
-            tabPress: () => {
-              if (!navigation.isFocused()) return
-              const stack = navigation
-                .getState()
-                .routes.find((r) => r.key === route.key)?.state
-              if (!stack?.index || !stack.key) return tops.get(route.name)?.()
-              const count = tabPopCount(stack.routes)
-              if (count)
-                navigation.dispatch({
-                  ...StackActions.pop(count),
-                  source: stack.routes[stack.index]?.key,
-                  target: stack.key,
-                })
-            },
-          })}
-        >
-          {tabs.map(([page]) => (
-            <NativeTabs.Screen key={page} name={page}>
-              {() => <Flow page={page} {...props} />}
-            </NativeTabs.Screen>
-          ))}
-        </NativeTabs.Navigator>
-      </TopContext.Provider>
-    </TabCover.Provider>
+    <TopContext value={tops}>
+      <Places
+        initial={initial}
+        waiting={pending.total}
+        create={create}
+        again={(place) => tops.get(place)?.()}
+        page={(place) =>
+          place === "Search" ? (
+            <Search nav={nav} />
+          ) : (
+            <Browse
+              nav={nav}
+              page={place}
+              disconnect={disconnect}
+              create={create}
+            />
+          )
+        }
+      />
+      {making && focused && <CreateSheet nav={nav} close={() => make(false)} />}
+    </TopContext>
   )
 }
 
 /**
- * Keeps a page above an iPhone's keyboard. It goes inside a tab, so that the
- * tab bar stays behind the keyboard. Android's own activity does the same, and
- * a page in a `KeyboardRoom` makes its own room.
+ * Everything that opens covers the places, with the tab bar under it. The bar
+ * at the top leads back.
  */
-function AboveKeyboard({ children }: { children: ReactNode }) {
-  const inRoom = useInRoom()
-  const { top } = useSafeAreaInsets()
-  return (
-    <KeyboardAvoidingView
-      style={s.fill}
-      behavior="padding"
-      keyboardVerticalOffset={top}
-      enabled={Platform.OS === "ios" && !inRoom}
-    >
-      {children}
-    </KeyboardAvoidingView>
-  )
-}
-
-/** A tab owns its entire path. Only the active tab consumes an incoming link. */
-function Flow({
-  page,
-  disconnect,
-  incoming,
-  setLink,
-}: FlowProps & { page: Page }) {
+function Pages(props: FlowProps) {
   const c = useColors()
-  const active = useIsFocused()
+  const { origin } = useSession()
   return (
-    <ScreenArea edges={{ bottom: true }}>
-      <AboveKeyboard>
-        <Stack.Navigator
-          screenLayout={({ navigation, children }) => (
-            <Safe back={navigation.canGoBack() ? navigation.goBack : undefined}>
-              {children}
-            </Safe>
-          )}
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: c.paper },
-            // An iPhone asks the screen for its clock's color, not <StatusBar>.
-            ...(Platform.OS === "ios" && {
-              statusBarStyle: c.dark ? "light" : "dark",
-            }),
-          }}
-        >
-          <Stack.Screen name="Start">
-            {(props) => (
-              <Browse
-                {...props}
-                disconnect={disconnect}
-                page={page}
-                incoming={active ? incoming : undefined}
-                setLink={setLink}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen
-            name="Conversation"
-            component={ConversationView}
-            options={({ route }) => ({
-              // A swipe on a message replies to it. Going back starts at the edge.
-              fullScreenGestureEnabled: false,
-              // A new thread carries on where it was written.
-              ...(route.params.job && { animation: "none" }),
-            })}
-          />
-          <Stack.Screen
-            name="Item"
-            component={ItemScreen}
-            // A swipe goes to the one before. Going back starts at the edge.
-            options={{ fullScreenGestureEnabled: false }}
-          />
-          <Stack.Screen name="Notes" component={NotesScreen} />
-          <Stack.Screen name="Activity" component={Activity} />
-          <Stack.Screen name="Space" component={Space} />
-          <Stack.Screen name="Archived" component={Archived} />
-          <Stack.Screen
-            name="Capture"
-            component={NoteScreen}
-            options={{ gestureEnabled: false }}
-          />
-          <Stack.Screen name="Destination" component={Destination} />
-          <Stack.Screen
-            name="Search"
-            component={Search}
-            options={{ animation: "fade" }}
-          />
-          <Stack.Screen name="New" component={NewThread} />
-          <Stack.Screen name="Web" component={Web} />
-        </Stack.Navigator>
-      </AboveKeyboard>
-    </ScreenArea>
+    <Stack.Navigator
+      screenLayout={({ route, children }) =>
+        // The places each have a frame of their own.
+        route.name === "Start" && origin ? (
+          children
+        ) : (
+          <ScreenFrame>{children}</ScreenFrame>
+        )
+      }
+      screenOptions={{
+        ...barOptions(c),
+        contentStyle: { backgroundColor: c.paper },
+        // An iPhone asks the screen for its clock's color, not <StatusBar>.
+        ...(Platform.OS === "ios" && {
+          statusBarStyle: c.dark ? "light" : "dark",
+        }),
+      }}
+    >
+      <Stack.Screen name="Start" options={{ headerShown: !origin }}>
+        {(screen) => <Start {...screen} {...props} />}
+      </Stack.Screen>
+      <Stack.Screen
+        name="Conversation"
+        component={ConversationView}
+        options={({ route }) => ({
+          // A swipe on a message replies to it. Going back starts at the edge.
+          fullScreenGestureEnabled: false,
+          // A new thread carries on where it was written.
+          ...(route.params.job && { animation: "none" }),
+        })}
+      />
+      <Stack.Screen
+        name="Item"
+        component={ItemScreen}
+        // A swipe goes to the one before. Going back starts at the edge.
+        options={{ fullScreenGestureEnabled: false }}
+      />
+      <Stack.Screen name="Notes" component={NotesScreen} />
+      <Stack.Screen name="Activity" component={Activity} />
+      <Stack.Screen name="Space" component={Space} />
+      <Stack.Screen name="Archived" component={Archived} />
+      <Stack.Screen
+        name="Capture"
+        component={NoteScreen}
+        options={{ gestureEnabled: false }}
+      />
+      <Stack.Screen name="Destination" component={Destination} />
+      <Stack.Screen
+        name="Search"
+        component={SearchScreen}
+        options={
+          // Android's has the field itself for a bar.
+          Platform.OS === "android"
+            ? { headerShown: false, animation: "fade" }
+            : undefined
+        }
+      />
+      <Stack.Screen name="New" component={NewThread} />
+      <Stack.Screen name="Web" component={Web} />
+    </Stack.Navigator>
   )
 }
 
@@ -483,7 +414,7 @@ function Phone() {
   if (!connection && retrying && initial)
     return (
       <SafeAreaView
-        edges={["bottom"]}
+        edges={["top", "bottom"]}
         style={[s.fill, s.center, { backgroundColor: c.paper }]}
       >
         <Brand />
@@ -518,7 +449,7 @@ function Phone() {
   if (!connection)
     return (
       <SafeAreaView
-        edges={["bottom"]}
+        edges={["top", "bottom"]}
         style={[s.fill, { backgroundColor: c.paper }]}
       >
         <AboveKeyboard>
@@ -659,11 +590,7 @@ function Phone() {
           },
         }}
       >
-        <DestinationsView
-          disconnect={disconnect}
-          incoming={pending}
-          setLink={setLink}
-        />
+        <Pages disconnect={disconnect} incoming={pending} setLink={setLink} />
       </NavigationContainer>
       {connection.origin && <WarmWeb />}
       <Notices />
@@ -680,17 +607,15 @@ export default function App() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <SafeAreaView
-        edges={["top", "left", "right"]}
+        // The bars and pages reach the top and bottom by themselves.
+        edges={["left", "right"]}
         style={[s.fill, { backgroundColor: c.paper }]}
       >
         <StatusBar style={c.dark ? "light" : "dark"} />
-        {/* What is placed by its edges, like a notice, starts under the clock. */}
-        <View style={s.fill}>
-          {/* The next frame has the app's fonts. A spinner would only flash. */}
-          {(ready || error) && <Phone />}
-        </View>
+        {/* The next frame has the app's fonts. A spinner would only flash. */}
+        {(ready || error) && <Phone />}
       </SafeAreaView>
-      <Clock />
+      <DimmedBar />
     </SafeAreaProvider>
   )
 }

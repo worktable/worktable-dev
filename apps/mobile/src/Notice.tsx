@@ -2,12 +2,14 @@ import { useEffect, useState, useSyncExternalStore } from "react"
 import {
   AccessibilityInfo,
   Animated,
+  Platform,
   Pressable,
   Text,
   View,
 } from "react-native"
+import { useIsFocused } from "@react-navigation/native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { useInRoom, useKeyboardHeight } from "./KeyboardRoom"
+import { useKeyboardHeight } from "./KeyboardRoom"
 import { radius, layout as s } from "./layout"
 import { useColors } from "./theme"
 
@@ -47,12 +49,39 @@ export function notice(text: string, undo?: () => void, top = false) {
   AccessibilityInfo.announceForAccessibility(text)
 }
 
+/** What stands at the bottom of the screen in front, over the phone's edge. */
+let standing: readonly { height: number; place: boolean }[] = []
+/**
+ * Keeps a notice clear of what a screen has at its bottom, such as the tab bar
+ * or the message box. `height` doesn't count what the phone covers itself. On a
+ * `place` nothing waits for an answer there, so a notice is never over its name.
+ */
+export function useClearance(height: number, place = false) {
+  const front = useIsFocused()
+  useEffect(() => {
+    if (!front || !height) return
+    const mine = { height, place }
+    standing = [...standing, mine]
+    changed()
+    return () => {
+      standing = standing.filter((other) => other !== mine)
+      changed()
+    }
+  }, [front, height, place])
+}
+
 /** Shows what is said. One stands in every Modal, which covers the others. */
-export function Notices() {
+export function Notices({ modal = false }: { modal?: boolean }) {
   const c = useColors(),
     insets = useSafeAreaInsets(),
-    keyboard = useKeyboardHeight(),
-    room = useInRoom()
+    keyboard = useKeyboardHeight()
+  const clear = useSyncExternalStore(subscribe, () =>
+    modal ? 64 : Math.max(0, ...standing.map(({ height }) => height))
+  )
+  const place = useSyncExternalStore(
+    subscribe,
+    () => !modal && standing.some((one) => one.place)
+  )
   const [me] = useState(() => Symbol())
   useEffect(() => {
     hosts = [...hosts, me]
@@ -75,25 +104,27 @@ export function Notices() {
     }).start()
   }, [on, seen])
   if (!now) return null
+  const top = now.top && !place
   return (
     <Animated.View
       pointerEvents="box-none"
       style={{
         position: "absolute",
         // Over the title in a screen's bar, between its buttons, or clear of
-        // the tabs and of a thread's composer, which takes their place above
-        // the keyboard. The app starts below the clock.
-        ...(now.top
-          ? { top: 2, left: 44, right: 100 }
+        // what stands at the bottom.
+        ...(top
+          ? {
+              top: insets.top + (Platform.OS === "ios" ? 0 : 4),
+              left: Platform.OS === "ios" ? 68 : 56,
+              right: Platform.OS === "ios" ? 68 : 104,
+            }
           : {
-              bottom:
-                Math.max(insets.bottom, keyboard) +
-                (room && !keyboard ? 152 : 88),
+              bottom: Math.max(insets.bottom, keyboard) + clear + 12,
               left: 16,
               right: 16,
             }),
         // As wide as the title can be, so that none of it shows beside this.
-        alignItems: now.top ? "stretch" : "center",
+        alignItems: top ? "stretch" : "center",
         opacity: seen,
       }}
     >
@@ -116,10 +147,11 @@ export function Notices() {
         }}
       >
         <Text
-          numberOfLines={now.top ? 1 : undefined}
+          numberOfLines={top ? 1 : undefined}
+          maxFontSizeMultiplier={top ? 1.3 : undefined}
           style={[
             s.label,
-            { color: c.ink, flexShrink: 1, flexGrow: now.top ? 1 : 0 },
+            { color: c.ink, flexShrink: 1, flexGrow: top ? 1 : 0 },
           ]}
         >
           {now.text}
@@ -133,7 +165,12 @@ export function Notices() {
             }}
             style={{ minHeight: 48, justifyContent: "center", padding: 12 }}
           >
-            <Text style={[s.label, { color: c.focus }]}>Undo</Text>
+            <Text
+              maxFontSizeMultiplier={top ? 1.3 : undefined}
+              style={[s.label, { color: c.focus }]}
+            >
+              Undo
+            </Text>
           </Pressable>
         )}
       </View>
@@ -141,37 +178,41 @@ export function Notices() {
   )
 }
 
-let dim: (on: boolean) => void = () => {}
+let dim: (height: number) => void = () => {}
 
-/** While a web dialog is open, dims the strip behind the clock with the page. */
-export function useDimmedClock(on: boolean) {
+/**
+ * While a web dialog dims its page, dims the bar and the clock over it too.
+ * `height` is how far down they go.
+ */
+export function useDimmedBar(height: number) {
   useEffect(() => {
-    if (!on) return
-    dim(true)
-    return () => dim(false)
-  }, [on])
+    if (!height) return
+    dim(height)
+    return () => dim(0)
+  }, [height])
 }
 
-export function Clock() {
-  const c = useColors(),
-    insets = useSafeAreaInsets()
-  const [on, set] = useState(false)
+/** Stands over every screen, as the phone's own bars can't be dimmed. */
+export function DimmedBar() {
+  const c = useColors()
+  const [height, set] = useState(0)
   useEffect(() => {
     dim = set
     return () => {
       dim = () => {}
     }
   }, [])
-  if (!on) return null
+  if (!height) return null
   return (
     <View
+      // Back still closes the dialog.
       pointerEvents="none"
       style={{
         position: "absolute",
         top: 0,
         right: 0,
         left: 0,
-        height: insets.top,
+        height,
         backgroundColor: c.backdrop,
       }}
     />

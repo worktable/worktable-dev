@@ -6,18 +6,11 @@ import SquarePen from "lucide-react-native/icons/square-pen"
 import StickyNote from "lucide-react-native/icons/sticky-note"
 import { NoteLink } from "./Capture"
 import { loadNotes } from "./device"
+import { Between } from "./edges"
 import type { Nav, Screen } from "./navigation"
 import { usePull } from "./session"
 import { Busy, Failure, listStyle, Refresh } from "./states"
-import {
-  Action,
-  Empty,
-  Find,
-  IconDivider,
-  layout as s,
-  Top,
-  useColors,
-} from "./ui"
+import { Bar, Empty, Find, IconDivider, layout as s, useColors } from "./ui"
 
 /** Notes that never leave this phone. */
 export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
@@ -35,7 +28,12 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
     })
     return () => l.remove()
   }, [q.refetch])
-  if (q.isError && !q.data) return <Failure retry={() => void q.refetch()} />
+  if (q.isError && !q.data)
+    return (
+      <Between>
+        <Failure retry={() => void q.refetch()} />
+      </Between>
+    )
   return (
     <FlatList
       renderScrollComponent={renderPageScroll}
@@ -89,17 +87,16 @@ export function Notes({ nav }: { nav: Pick<Nav, "push"> }) {
 export function NotesScreen({ navigation: nav }: Screen<"Notes">) {
   return (
     <>
-      <Top
+      <Bar
         title="Private Notes"
-        back={() => nav.goBack()}
-        right={
-          <Action
-            label="New Private Note"
-            icon={SquarePen}
-            compact
-            onPress={() => nav.push("Capture", { item: null })}
-          />
-        }
+        acts={[
+          {
+            label: "New Private Note",
+            icon: SquarePen,
+            symbol: "square.and.pencil",
+            onPress: () => nav.push("Capture", { item: null }),
+          },
+        ]}
       />
       <Notes nav={nav} />
     </>

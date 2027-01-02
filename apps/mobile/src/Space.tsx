@@ -8,11 +8,13 @@ import {
 } from "react-native"
 import { PageScroll, renderPageScroll } from "./PageScroll"
 import { useIsFocused } from "@react-navigation/native"
+import Compose from "lucide-react-native/icons/square-pen"
 import AlertTriangle from "lucide-react-native/icons/triangle-alert"
 import Database from "lucide-react-native/icons/database"
 import FileText from "lucide-react-native/icons/file-text"
 import Folder from "lucide-react-native/icons/folder"
 import FolderOpen from "lucide-react-native/icons/folder-open"
+import Plus from "lucide-react-native/icons/plus"
 import SearchIcon from "lucide-react-native/icons/search"
 import SearchX from "lucide-react-native/icons/search-x"
 import type { HomeFeed } from "../../../packages/types/src/activity"
@@ -48,8 +50,10 @@ import { nodeTime, type TreeNode } from "../../web/src/lib/tree"
 import { ArchivingLine } from "./Archiving"
 import { CreateSheet } from "./Create"
 import { DocSheet, useDocMenu } from "./DocSheet"
+import { Between, Edges, useEdges } from "./edges"
 import { RequestCard } from "./Inbox"
 import type { Row } from "./model"
+import { useClearance } from "./Notice"
 import { toSpace, type Nav, type Screen, type SpaceTab } from "./navigation"
 import {
   spaceFeed,
@@ -60,11 +64,11 @@ import {
   useSpaces,
 } from "./session"
 import { SpaceSheet } from "./SpaceSheet"
-import { Busy, Failure, createListStyle, Refresh } from "./states"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { SwipeTabs } from "./SwipeTabs"
 import { Threads } from "./Threads"
 import {
-  Action,
+  Bar,
   CreateButton,
   docIcon,
   Empty,
@@ -75,7 +79,6 @@ import {
   radius,
   SectionTitle,
   SpaceIcon,
-  Top,
   useColors,
 } from "./ui"
 import {
@@ -99,6 +102,8 @@ const rowsUnder = 6
 const foundRows = 50
 /** A folder this short is quicker to read than to search. */
 const findFrom = 8
+/** What Android's button to make something takes of the bottom of a page. */
+const corner = 72
 
 type Pin = ResolvedStartHerePin & { picture?: string }
 type Collections = {
@@ -154,18 +159,25 @@ function LatestTab({ row, nav, contents, menu }: Place) {
   const open = (doc: Row) => openDoc(nav, doc)
   if ((!documents.data && documents.isError) || (!feed.data && feed.isError))
     return (
-      <Failure
-        retry={() => {
-          void documents.refetch()
-          void feed.refetch()
-        }}
-      />
+      <Between>
+        <Failure
+          retry={() => {
+            void documents.refetch()
+            void feed.refetch()
+          }}
+        />
+      </Between>
     )
-  if (!documents.data || !feed.data) return <Busy round />
+  if (!documents.data || !feed.data)
+    return (
+      <Between>
+        <Busy round />
+      </Between>
+    )
   return (
     <PageScroll
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={createListStyle}
+      contentContainerStyle={listStyle}
       refreshControl={<Refresh {...pull} />}
     >
       {!!waiting.length && (
@@ -276,7 +288,7 @@ function FileList<T>(
       renderScrollComponent={renderPageScroll}
       {...list}
       refreshControl={<Refresh {...pull} />}
-      contentContainerStyle={createListStyle}
+      contentContainerStyle={listStyle}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       ItemSeparatorComponent={IconDivider}
@@ -432,10 +444,14 @@ function FilesTab(place: Place) {
     [current, facts, feed.data, documents.data]
   )
   if (!documents.data)
-    return documents.isError ? (
-      <Failure retry={() => void documents.refetch()} />
-    ) : (
-      <Busy />
+    return (
+      <Between>
+        {documents.isError ? (
+          <Failure retry={() => void documents.refetch()} />
+        ) : (
+          <Busy />
+        )}
+      </Between>
     )
   const holders = new Set(current.map(({ path }) => path))
   const find = !!current.length && (
@@ -517,10 +533,14 @@ function FolderPage(
   const editors = feed.data?.editors
   const recent = feed.data?.places?.find((item) => item.id + "/" === folder)
   if (!documents.data)
-    return documents.isError ? (
-      <Failure retry={() => void documents.refetch()} />
-    ) : (
-      <Busy />
+    return (
+      <Between>
+        {documents.isError ? (
+          <Failure retry={() => void documents.refetch()} />
+        ) : (
+          <Busy />
+        )}
+      </Between>
     )
   const head = (
     <>
@@ -659,62 +679,77 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
     }
   }, [documents, folder, settings])
   const composing = !folder && tab === "threads"
-  const create = (
-    <CreateButton
-      thread={composing}
-      onPress={() => (composing ? nav.push("New", { space }) : show("create"))}
-    />
-  )
-  const find = Platform.OS === "android" && !folder && tab !== "files" && (
-    <Action
-      compact
-      icon={SearchIcon}
-      label="Search This Space"
-      onPress={() => nav.push("Search", { space, threads: composing })}
-    />
+  const create = () => (composing ? nav.push("New", { space }) : show("create"))
+  // Android's button to make something stands over the corner of the page.
+  const android = Platform.OS === "android"
+  const edges = useEdges()
+  useClearance(android ? corner : 0)
+  const icon = useMemo(
+    () => (folder ? undefined : <SpaceIcon row={row} size={26} />),
+    [folder, row]
   )
   const parent = folder.split("/").slice(0, -2)
   return (
     <>
-      <Top
-        leading={folder ? undefined : <SpaceIcon row={row} size={30} />}
+      <Bar
+        lead={icon}
         title={folder ? title : row.title}
-        onPress={() => show(folder ? "folder" : "space")}
-        back={() => nav.goBack()}
-        right={
-          <>
-            {find}
-            {Platform.OS === "ios" && create}
-          </>
-        }
+        acts={[
+          android &&
+            !folder &&
+            tab !== "files" && {
+              label: "Search This Space",
+              icon: SearchIcon,
+              onPress: () => nav.push("Search", { space, threads: composing }),
+            },
+          !android &&
+            (composing
+              ? {
+                  label: "New Thread",
+                  icon: Compose,
+                  symbol: "square.and.pencil",
+                  onPress: create,
+                }
+              : {
+                  label: "Create",
+                  icon: Plus,
+                  symbol: "plus",
+                  onPress: create,
+                }),
+        ]}
+        menu={() => show(folder ? "folder" : "space")}
       />
-      {folder ? (
-        <FolderPage {...place} folder={folder} nodes={nodes} title={title} />
-      ) : (
-        <SwipeTabs
-          label={row.title}
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            {
-              value: "latest",
-              label: "Latest",
-              content: <LatestTab {...place} />,
-            },
-            {
-              value: "files",
-              label: "Files",
-              content: <FilesTab {...place} />,
-            },
-            {
-              value: "threads",
-              label: "Threads",
-              content: <Threads nav={nav} space={space} />,
-            },
-          ]}
-        />
-      )}
-      {Platform.OS === "android" && create}
+      <Edges
+        value={android ? { ...edges, bottom: edges.bottom + corner } : edges}
+      >
+        {folder ? (
+          <FolderPage {...place} folder={folder} nodes={nodes} title={title} />
+        ) : (
+          <SwipeTabs
+            label={row.title}
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              {
+                value: "latest",
+                label: "Latest",
+                content: <LatestTab {...place} />,
+              },
+              {
+                value: "files",
+                label: "Files",
+                content: <FilesTab {...place} />,
+              },
+              {
+                value: "threads",
+                label: "Threads",
+                content: <Threads nav={nav} space={space} />,
+              },
+            ]}
+          />
+        )}
+      </Edges>
+      {android && <CreateButton thread={composing} onPress={create} />}
       {doc.sheet}
       {sheet === "space" && (
         <SpaceSheet row={row} nav={nav} close={hide} gone={leave} />

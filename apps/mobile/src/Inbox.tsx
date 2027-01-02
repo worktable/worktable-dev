@@ -15,12 +15,13 @@ import Paperclip from "lucide-react-native/icons/paperclip"
 import { answerText } from "../../../packages/types/src/thread-questions"
 import { questionExtras, skillChanges } from "../../web/src/lib/inbox-words"
 import { decidedText } from "../../web/src/lib/skill-review"
+import { Between } from "./edges"
 import { useLetGo } from "./Item"
 import { pending as inWords, type Waiting } from "./model"
 import { Presence } from "./motion"
 import { open, type Nav } from "./navigation"
 import { fromRow, refresh, usePending, usePull, useRead } from "./session"
-import { Busy, Failure, createListStyle, Refresh } from "./states"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { SwipeTabs } from "./SwipeTabs"
 import { renderPageScroll } from "./PageScroll"
 import { useScrollTop } from "./tabs"
@@ -253,7 +254,11 @@ function NeedsYou({ nav, shown }: { nav: Nav; shown: boolean }) {
   const list = useRef<FlatList<Waiting>>(null)
   useScrollTop("Inbox", list, shown)
   if (pending.isError && !pending.data)
-    return <Failure retry={() => void pending.refetch()} />
+    return (
+      <Between>
+        <Failure retry={() => void pending.refetch()} />
+      </Between>
+    )
   return (
     <FlatList
       renderScrollComponent={renderPageScroll}
@@ -261,7 +266,7 @@ function NeedsYou({ nav, shown }: { nav: Nav; shown: boolean }) {
       data={pending.rows}
       refreshControl={<Refresh {...pull} />}
       keyExtractor={keyOf}
-      contentContainerStyle={createListStyle}
+      contentContainerStyle={listStyle}
       renderItem={({ item, index }) => (
         <RequestRow row={item} nav={nav} line={index > 0} />
       )}
@@ -296,7 +301,11 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
     refresh(cache, historyPath)
   }, [cache, shown, dataUpdatedAt])
   if (history.isError && !history.data)
-    return <Failure retry={() => void history.refetch()} />
+    return (
+      <Between>
+        <Failure retry={() => void history.refetch()} />
+      </Between>
+    )
   return (
     <FlatList
       renderScrollComponent={renderPageScroll}
@@ -304,7 +313,7 @@ function History({ nav, shown }: { nav: Nav; shown: boolean }) {
       data={history.data ? inWords(history.data) : []}
       refreshControl={<Refresh {...pull} />}
       keyExtractor={keyOf}
-      contentContainerStyle={createListStyle}
+      contentContainerStyle={listStyle}
       ItemSeparatorComponent={Divider}
       renderItem={({ item }) => <HistoryRow row={item} nav={nav} />}
       ListEmptyComponent={

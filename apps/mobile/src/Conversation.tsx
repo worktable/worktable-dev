@@ -11,7 +11,6 @@ import {
   FlatList,
   Keyboard,
   Platform,
-  Pressable,
   Text,
   View,
 } from "react-native"
@@ -54,8 +53,10 @@ import {
 import { preview, threadPath } from "./model"
 import { dayLabel } from "./dates"
 import { request } from "./device"
+import { Between, useEdges } from "./edges"
+import { FloatingButton } from "./Glass"
 import { Failure } from "./states"
-import { Action, Empty, Top, layout as s, useColors } from "./ui"
+import { Bar, Empty, layout as s, radius, useColors } from "./ui"
 import {
   Working,
   MessageRow,
@@ -68,8 +69,8 @@ import { CommentBox, type Commenting } from "./Commenting"
 import { Docked } from "./Docked"
 import { FailureSheet, MessageSheet } from "./MessageSheet"
 import { useThreadChanges } from "./thread-changes"
-import { KeyboardRoom } from "./KeyboardRoom"
-import { ScrollFade } from "./PageScroll"
+import { KeyboardRoom, useBehind } from "./KeyboardRoom"
+import { NoBlur, ScrollFade } from "./PageScroll"
 import { useClosed, useQuestions } from "./questions"
 import { noteRecent } from "./recent"
 import {
@@ -134,6 +135,8 @@ export function ConversationView({
     { origin, workspace } = useSession(),
     { rowKey, arrived } = useSending()
   const focused = useIsFocused()
+  const edges = useEdges()
+  const behind = useBehind()
   // Reading a thread acknowledges replies. An inactive screen should become
   // stale but must not fetch while another view covers it.
   const q = useRead<ThreadReadResult>(path, focused && !starting),
@@ -188,7 +191,8 @@ export function ConversationView({
   const words = useRef<WordSelection>(null)
   const [away, setAway] = useState(false)
   const [below, setBelow] = useState(false)
-  const [above, setAbove] = useState(false)
+  // Most threads go on above, and this is there before they are measured.
+  const [above, setAbove] = useState(true)
   const follow = useFollow(nav)
   const list = useRef<FlatList<Row>>(null)
   // The list is inverted. Its top edge moves when the keyboard covers the
@@ -199,15 +203,15 @@ export function ConversationView({
       bounds.current,
       change
     )
-    setAbove(height > 0 && content - height + hidden - offset > 4)
+    if (height && content) setAbove(content - height + hidden - offset > 4)
   }
-  /** Puts a message halfway up what the keyboard leaves in sight. */
+  /** Puts a message halfway up what the bars and the keyboard leave in sight. */
   const jump = (index: number, animated: boolean) =>
     list.current?.scrollToIndex({
       index,
       animated,
       viewPosition: 0.55,
-      viewOffset: -0.55 * bounds.current.hidden,
+      viewOffset: 0.45 * behind - 0.55 * (edges.top + bounds.current.hidden),
     })
   const sending = useRef(0)
   const [startedWith] = useState(
@@ -492,39 +496,42 @@ export function ConversationView({
       />
     )
   }
-  const heading = (
-    <Top
-      title={thread?.title || t.title}
-      onPress={read && (() => setMenu({ kind: "details" }))}
-      back={() => nav.goBack()}
-      right={
-        read && (
-          <Action
-            icon={SearchIcon}
-            compact
-            label="Search This Thread"
-            onPress={() => nav.push("Search", { thread: t })}
-          />
-        )
-      }
-    />
-  )
   const gone =
     q.isError &&
     "status" in q.error &&
     [403, 404].includes(Number(q.error.status))
-  if (gone || (q.isError && !read && !rows.length))
+  const lost = gone || (q.isError && !read && !rows.length)
+  const heading = (
+    <Bar
+      color={c.chat}
+      title={thread?.title || t.title}
+      acts={[
+        // There from the start, so that the name keeps its place.
+        !starting &&
+          !lost && {
+            label: "Search This Thread",
+            icon: SearchIcon,
+            symbol: "magnifyingglass",
+            onPress: () => nav.push("Search", { thread: t }),
+          },
+      ]}
+      menu={starting || lost ? undefined : () => setMenu({ kind: "details" })}
+    />
+  )
+  if (lost)
     return (
       <>
         {heading}
-        {gone ? (
-          <Empty icon={MessagesSquare} title="This thread isn’t available" />
-        ) : (
-          <Failure
-            title="Couldn’t open this thread"
-            retry={() => void q.refetch()}
-          />
-        )}
+        <Between style={{ backgroundColor: c.chat }}>
+          {gone ? (
+            <Empty icon={MessagesSquare} title="This thread isn’t available" />
+          ) : (
+            <Failure
+              title="Couldn’t open this thread"
+              retry={() => void q.refetch()}
+            />
+          )}
+        </Between>
       </>
     )
 
@@ -626,13 +633,6 @@ export function ConversationView({
   return (
     <>
       {heading}
-      {offline && (
-        <Text
-          style={[s.small, s.inset, { paddingVertical: 6, color: c.muted }]}
-        >
-          Waiting for connection
-        </Text>
-      )}
       <View style={[s.fill, { backgroundColor: c.chat }]}>
         <KeyboardRoom
           onHiddenChange={(hidden) => measure({ hidden })}
@@ -660,121 +660,119 @@ export function ConversationView({
                     if (message) actions.menu(message)
                   }}
                 >
-                  <FlatList
-                    ref={list}
-                    data={rows}
-                    renderItem={render}
-                    keyExtractor={(row) => row.key}
-                    inverted
-                    initialNumToRender={12}
-                    maxToRenderPerBatch={8}
-                    windowSize={11}
-                    // Touching the thread or reading back leaves the keyboard open.
-                    // An iPhone has no other way to put it away.
-                    keyboardDismissMode={
-                      Platform.OS === "ios" ? "interactive" : "none"
-                    }
-                    keyboardShouldPersistTaps={
-                      Platform.OS === "ios" ? "handled" : "always"
-                    }
-                    scrollEventThrottle={64}
-                    onLayout={({ nativeEvent }) =>
-                      measure({ height: nativeEvent.layout.height })
-                    }
-                    onScroll={({ nativeEvent }) => {
-                      measure({ offset: nativeEvent.contentOffset.y })
-                      setAway(nativeEvent.contentOffset.y > 500)
-                      setBelow(nativeEvent.contentOffset.y > 4)
-                      place(nativeEvent.contentOffset.y < 60)
-                    }}
-                    // The list keeps its place as it grows, except for what was
-                    // just sent from here.
-                    onContentSizeChange={(_, content) => {
-                      measure({ content })
-                      if (Date.now() - sending.current < 1500)
+                  <NoBlur style={s.fill}>
+                    <FlatList
+                      ref={list}
+                      data={rows}
+                      renderItem={render}
+                      keyExtractor={(row) => row.key}
+                      inverted
+                      initialNumToRender={12}
+                      maxToRenderPerBatch={8}
+                      windowSize={11}
+                      // Touching the thread or reading back leaves the keyboard open.
+                      // An iPhone has no other way to put it away.
+                      keyboardDismissMode={
+                        Platform.OS === "ios" ? "interactive" : "none"
+                      }
+                      keyboardShouldPersistTaps={
+                        Platform.OS === "ios" ? "handled" : "always"
+                      }
+                      scrollEventThrottle={64}
+                      onLayout={({ nativeEvent }) =>
+                        measure({ height: nativeEvent.layout.height })
+                      }
+                      onScroll={({ nativeEvent }) => {
+                        measure({ offset: nativeEvent.contentOffset.y })
+                        setAway(nativeEvent.contentOffset.y > 500)
+                        setBelow(nativeEvent.contentOffset.y > 4)
+                        place(nativeEvent.contentOffset.y < 60)
+                      }}
+                      // The list keeps its place as it grows, except for what was
+                      // just sent from here.
+                      onContentSizeChange={(_, content) => {
+                        measure({ content })
+                        if (Date.now() - sending.current < 1500)
+                          list.current?.scrollToOffset({
+                            offset: 0,
+                            animated: true,
+                          })
+                      }}
+                      onScrollToIndexFailed={({ index, averageItemLength }) => {
                         list.current?.scrollToOffset({
-                          offset: 0,
-                          animated: true,
+                          offset: index * averageItemLength,
+                          animated: false,
                         })
-                    }}
-                    onScrollToIndexFailed={({ index, averageItemLength }) => {
-                      list.current?.scrollToOffset({
-                        offset: index * averageItemLength,
-                        animated: false,
-                      })
-                      setTimeout(() => mark(undefined), 250)
-                    }}
-                    // Earlier messages are there before someone reaches the end.
-                    onEndReachedThreshold={1.5}
-                    onEndReached={() => {
-                      if (!target && !q.isError) void earlier()
-                    }}
-                    maintainVisibleContentPosition={{
-                      minIndexForVisible: 0,
-                      autoscrollToTopThreshold: 60,
-                    }}
-                    contentContainerStyle={{
-                      flexGrow: 1,
-                      justifyContent: "flex-end",
-                      paddingHorizontal: 16,
-                      paddingBottom: 16,
-                      paddingTop: 16,
-                    }}
-                    ListFooterComponent={
-                      read?.hasOlder ? (
-                        <View style={{ height: 48, justifyContent: "center" }}>
-                          {paging && <ActivityIndicator color={c.muted} />}
-                        </View>
-                      ) : undefined
-                    }
-                    ListHeaderComponent={
-                      <>
-                        {agents.map((member) => (
-                          <Working
-                            key={member.id}
-                            member={member}
-                            look={look(member.id)}
-                            open={working.has(member.id)}
-                            answered={
-                              rows[0]?.message?.authorMemberId === member.id
-                            }
-                            first={!rows.length}
-                            onPress={actions.details}
-                          />
-                        ))}
-                      </>
-                    }
-                  />
+                        setTimeout(() => mark(undefined), 250)
+                      }}
+                      // Earlier messages are there before someone reaches the end.
+                      onEndReachedThreshold={1.5}
+                      onEndReached={() => {
+                        if (!target && !q.isError) void earlier()
+                      }}
+                      maintainVisibleContentPosition={{
+                        minIndexForVisible: 0,
+                        autoscrollToTopThreshold: 60,
+                      }}
+                      contentContainerStyle={{
+                        flexGrow: 1,
+                        justifyContent: "flex-end",
+                        paddingHorizontal: 16,
+                        // Upside down, like the rest of the list.
+                        paddingBottom: 16 + edges.top,
+                        paddingTop: 16 + behind,
+                      }}
+                      automaticallyAdjustsScrollIndicatorInsets={false}
+                      contentInsetAdjustmentBehavior="never"
+                      scrollIndicatorInsets={{ top: behind, bottom: edges.top }}
+                      ListFooterComponent={
+                        read?.hasOlder ? (
+                          <View
+                            style={{ height: 48, justifyContent: "center" }}
+                          >
+                            {paging && <ActivityIndicator color={c.muted} />}
+                          </View>
+                        ) : undefined
+                      }
+                      ListHeaderComponent={
+                        <>
+                          {agents.map((member) => (
+                            <Working
+                              key={member.id}
+                              member={member}
+                              look={look(member.id)}
+                              open={working.has(member.id)}
+                              answered={
+                                rows[0]?.message?.authorMemberId === member.id
+                              }
+                              first={!rows.length}
+                              onPress={actions.details}
+                            />
+                          ))}
+                        </>
+                      }
+                    />
+                  </NoBlur>
                 </SelectWords>
-                {/* What goes on below fades out above the composer. */}
-                {below && <ScrollFade edge="bottom" color={c.chat} />}
+                {below && (
+                  <ScrollFade edge="bottom" color={c.chat} under={behind} />
+                )}
                 {away && (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Jump to Latest"
+                  <FloatingButton
+                    icon={ArrowDown}
+                    label="Jump to Latest"
                     onPress={() =>
                       list.current?.scrollToOffset({
                         offset: 0,
                         animated: true,
                       })
                     }
-                    style={({ pressed }) => ({
+                    style={{
                       position: "absolute",
                       alignSelf: "center",
-                      bottom: 10,
-                      width: 44,
-                      height: 44,
-                      borderRadius: 22,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: pressed ? c.press : c.raised,
-                      borderWidth: 1,
-                      borderColor: c.edge,
-                      elevation: 3,
-                    })}
-                  >
-                    <ArrowDown size={20} color={c.ink} />
-                  </Pressable>
+                      bottom: behind + 10,
+                    }}
+                  />
                 )}
               </View>
             )
@@ -820,7 +818,29 @@ export function ConversationView({
             )
           }
         />
-        {above && rows.length > 0 && <ScrollFade color={c.chat} />}
+        {above && rows.length > 0 && (
+          <ScrollFade color={c.chat} under={edges.top} />
+        )}
+        {offline && (
+          <Text
+            style={[
+              s.small,
+              {
+                position: "absolute",
+                top: edges.top + 6,
+                alignSelf: "center",
+                overflow: "hidden",
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                borderRadius: radius.control,
+                color: c.muted,
+                backgroundColor: c.press,
+              },
+            ]}
+          >
+            Waiting for connection
+          </Text>
+        )}
       </View>
       {menu?.kind === "details" && read && (
         <ThreadSheet

@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native"
 import PagerView from "react-native-pager-view"
+import { Pinned } from "./edges"
 import { layout, useFit } from "./layout"
 import { useStill } from "./motion"
 import { useColors } from "./theme"
@@ -73,91 +74,91 @@ export function SwipeTabs<Tab extends string>({
     at.current = next
     onChange(tabs[next].value)
   }
-  return (
-    <>
-      <View
-        accessibilityRole="tablist"
-        accessibilityLabel={label}
-        style={{ flexDirection: "row" }}
-      >
-        {tabs.map((tab, i) => (
-          <Pressable
-            key={tab.value}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: i === index }}
-            onPress={() => onChange(tab.value)}
-            style={({ pressed }) => [
-              layout.fill,
-              layout.target,
-              { minHeight: 46, opacity: pressed ? 0.6 : 1 },
-            ]}
+  const bar = (
+    <View
+      accessibilityRole="tablist"
+      accessibilityLabel={label}
+      style={{ flexDirection: "row" }}
+    >
+      {tabs.map((tab, i) => (
+        <Pressable
+          key={tab.value}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: i === index }}
+          onPress={() => onChange(tab.value)}
+          style={({ pressed }) => [
+            layout.fill,
+            layout.target,
+            { minHeight: 46, opacity: pressed ? 0.6 : 1 },
+          ]}
+        >
+          <View
+            onLayout={(event) => {
+              const size = event.nativeEvent.layout.width
+              measure((all) => (all[i] === size ? all : { ...all, [i]: size }))
+            }}
           >
-            <View
-              onLayout={(event) => {
-                const size = event.nativeEvent.layout.width
-                measure((all) =>
-                  all[i] === size ? all : { ...all, [i]: size }
-                )
-              }}
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={most}
+              style={[layout.body, { color: c.muted }]}
             >
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={most}
-                style={[layout.body, { color: c.muted }]}
-              >
-                {tab.label}
-              </Text>
-              <Animated.Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={most}
-                accessibilityElementsHidden
-                importantForAccessibility="no"
-                style={[
-                  layout.body,
-                  StyleSheet.absoluteFill,
-                  {
-                    color: c.ink,
-                    opacity: x.interpolate({
-                      inputRange: [i - 1, i, i + 1],
-                      outputRange: [0, 1, 0],
-                      extrapolate: "clamp",
-                    }),
-                  },
-                ]}
-              >
-                {tab.label}
-              </Animated.Text>
-            </View>
-          </Pressable>
-        ))}
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            bottom: 0,
-            left: 0,
-            width: line,
-            height: 2,
-            backgroundColor: c.focus,
-            transform: [
-              {
-                translateX: x.interpolate({
-                  inputRange: stops,
-                  outputRange: stops.map((i) => (i + 0.5) * slot - line / 2),
-                  extrapolate: "clamp",
-                }),
-              },
-              {
-                scaleX: x.interpolate({
-                  inputRange: stops,
-                  outputRange: wide.map((size) => size / line),
-                  extrapolate: "clamp",
-                }),
-              },
-            ],
-          }}
-        />
-      </View>
+              {tab.label}
+            </Text>
+            <Animated.Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={most}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              style={[
+                layout.body,
+                StyleSheet.absoluteFill,
+                {
+                  color: c.ink,
+                  opacity: x.interpolate({
+                    inputRange: [i - 1, i, i + 1],
+                    outputRange: [0, 1, 0],
+                    extrapolate: "clamp",
+                  }),
+                },
+              ]}
+            >
+              {tab.label}
+            </Animated.Text>
+          </View>
+        </Pressable>
+      ))}
+      <Animated.View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          width: line,
+          height: 2,
+          backgroundColor: c.focus,
+          transform: [
+            {
+              translateX: x.interpolate({
+                inputRange: stops,
+                outputRange: stops.map((i) => (i + 0.5) * slot - line / 2),
+                extrapolate: "clamp",
+              }),
+            },
+            {
+              scaleX: x.interpolate({
+                inputRange: stops,
+                outputRange: wide.map((size) => size / line),
+                extrapolate: "clamp",
+              }),
+            },
+          ],
+        }}
+      />
+    </View>
+  )
+  return (
+    <Pinned row={bar} tall={46}>
       <Pager
         ref={pager}
         style={layout.fill}
@@ -190,6 +191,6 @@ export function SwipeTabs<Tab extends string>({
           </View>
         ))}
       </Pager>
-    </>
+    </Pinned>
   )
 }

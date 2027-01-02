@@ -201,6 +201,9 @@ export function Action({
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
+      android_ripple={
+        compact ? { color: c.press, borderless: true, radius: 20 } : undefined
+      }
       style={({ pressed }) => [
         layout.target,
         layout.row,

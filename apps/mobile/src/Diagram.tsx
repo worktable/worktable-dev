@@ -4,7 +4,7 @@ import { WebView } from "react-native-webview"
 import { svgPictureAlt } from "../../../packages/types/src/markdown"
 import { svgPicture } from "../../../packages/ui/src/lib/svg-picture"
 import { getWorktableMermaidConfig } from "../../../packages/ui/src/theme/mermaid-config"
-import { FullScreen, Top, layout, useColors } from "./ui"
+import { FullScreen, ViewerTop, layout, useColors } from "./ui"
 
 // The package is part of the APK. Neither the diagram nor the engine loads
 // from the workspace. No session, file permissions or native commands.
@@ -230,7 +230,7 @@ export const Diagram = memo(function Diagram({ code, svg }: Drawing) {
       </Pressable>
       {expanded && (
         <FullScreen close={close}>
-          <Top title={name} back={close} />
+          <ViewerTop title={name} close={close} />
           <Render code={code} svg={svg} full />
         </FullScreen>
       )}

@@ -17,13 +17,13 @@ import { allDocuments, useFresh, usePull, useRead, useSpaces } from "./session"
 import { SpaceSheet } from "./SpaceSheet"
 import { Busy, Failure, listStyle, Refresh } from "./states"
 import {
+  Bar,
   docIcon,
   Empty,
   FaceDivider,
   IconDivider,
   RowLink,
   SpaceIcon,
-  Top,
   useColors,
 } from "./ui"
 import { docRow, folderRow, openDoc, WorkRow } from "./work"
@@ -38,7 +38,7 @@ function ArchivedSpaces({ navigation: nav }: Screen<"Archived">) {
   const rows = useMemo(() => (q.data ? spaceRows(q.data, true) : []), [q.data])
   return (
     <>
-      <Top title="Archived Spaces" back={() => nav.goBack()} />
+      <Bar title="Archived Spaces" />
       <FlatList
         renderScrollComponent={renderPageScroll}
         data={rows}
@@ -124,7 +124,7 @@ function ArchivedDocs({
         )
   return (
     <>
-      <Top title={space.title + " / " + title} back={() => nav.goBack()} />
+      <Bar title={space.title + " / " + title} />
       <FlatList
         renderScrollComponent={renderPageScroll}
         data={nodes}

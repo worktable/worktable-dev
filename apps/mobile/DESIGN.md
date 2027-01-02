@@ -11,39 +11,61 @@ already.
 
 ## Navigation
 
-Home, Inbox, Threads and Spaces each have a stack in the system tab bar.
-Switching tabs keeps the path and draft. Tapping the selected tab again returns
-to its root, or scrolls the visible root list to the top. Use `useScrollTop`
-for each root list, including both Inbox views. Search, new threads, capture
-and full-screen tasks can cover the bar. Disconnected Private Notes stands alone.
+Home, Inbox, Threads and Spaces are in a tab bar that floats over the page:
+icons alone, and the one that is open filled in. An iPhone's is the system's own
+(`Places.ios.tsx`), with Search apart from the rest and Create in the top bar.
+Android's is ours (`Places.tsx`), with Create beside it and Search in the top
+bar. Switching keeps what each one shows. Tapping the open one again scrolls it
+to the top: call `useScrollTop` for its list, including both Inbox views.
 
-The outer frame protects the top and sides. The bottom bar and the screen's
-safe area handle the lower edge. Leave space at the end of lists for Android's
-floating Create button. On iPhone, Create goes in the top toolbar. On Threads
-it opens a new thread directly.
+**The tab bar is on those places and nowhere else.** Everything that opens, such
+as a thread, a Doc or a Space, covers it, on one stack in `App.tsx`. The bar at
+the top is then the way around, and the bottom belongs to the page: a thread's
+message box, an answer, or nothing. Never put both there.
 
-Use one compact `Top` title for every screen. A chevron means the title opens
-a menu with the full name, location and actions. Plain titles stay still.
-Reserve one trailing action. A selection takes precedence over the page's main
-action. Keep the other commands in the menu. Put storage, delivery and offline
-status beside the work they affect.
+Every screen has the phone's own top bar. Put a `Bar` among what the screen
+draws; it draws nothing there itself. Say what it holds and not how it looks:
+`title`, up to two `acts`, and `menu` for everything else, which shows as More. A
+place is `root`, which makes its name large. An act needs an `icon` and the
+`symbol` an iPhone has for it. Without them it shows its words. The full name,
+where it is and its other actions go in the menu. Storage, delivery and offline
+status go beside the work they affect.
 
-Keep the title and tabs on one continuous surface. Only the active tab gets
-an underline. Use `PageScroll` for a page or `renderPageScroll` on a list so
-rows fade as they pass under the header. Keep the first row at full contrast
-at the top. Fade the bottom only while more rows follow. Leave the tab
-labels and actions outside the fade.
+What opens over the whole screen, such as a photo or a table, has no such bar.
+It draws a `ViewerTop`.
+
+## What floats
+
+A page runs from one end of the phone to the other, and goes on behind the bars.
+`ScreenFrame`, around every screen, knows what covers it. `useEdges` says how
+much that is at the top and bottom.
+
+- A page or list that scrolls uses `PageScroll` or `renderPageScroll`. They keep
+  the first and last rows clear of the bars, and fade what passes under them. A
+  name in a bar has to be easy to read over whatever goes by.
+- What doesn't scroll goes in `Between`, which ends at the bars.
+- A row that stays under the top bar, such as filters, and what answers a page at
+  its bottom go in `Pinned`. The page goes on behind those too.
+- A box to write in, or a button over a page, is a `Floating` or a
+  `FloatingButton`: glass from iOS 26, and a raised surface elsewhere. Only what
+  floats is glass, and never one piece over another.
+- What stands at the bottom tells `useClearance`, so that a notice stays above
+  it. `Pinned`, `KeyboardRoom` and the tab bar do so already. A notice at the
+  top of an item moves there when going back to a place, clear of its name.
+
+`SwipeTabs` has the names of its views in a `Pinned` row. Only the open one has
+an underline.
 
 ## Type
 
 General Sans is the interface family. System controls follow the platform.
-Embedded Docs keep the web reading styles. The reading pane draws a thin
-divider below the bar once the reader scrolls. Keep the first line at full
-contrast and fade only the bottom when more text follows.
+Embedded Docs keep the web reading styles, and stay between the bars. A Doc fades
+under the bar once it scrolls, as any page does. Its name is large on the page,
+and in the bar only when that is out of sight.
 
 | Style     | Size    | For                                     |
 | --------- | ------- | --------------------------------------- |
-| `display` | 26 / 33 | The greeting, and sign-in               |
+| `display` | 26 / 33 | A place's name, the greeting, sign-in   |
 | `place`   | 21 / 28 | Standalone titles and previews          |
 | `heading` | 17 / 24 | Navigation titles and section headings  |
 | `title`   | 16 / 22 | The name of a thing, a sheet or a Space |
@@ -75,7 +97,7 @@ The margin is 16. In a row, text starts at 64 after a picture (36 wide) and at
 between its rows with `FaceDivider` or `IconDivider`; a row never draws its own.
 
 Radii go up with size: 6 for a well, 10 for a tile, 12 for a control, 16 for a
-card, 24 for a sheet.
+card, 24 for a sheet. What floats is as round as the phone it is on.
 
 ## Components
 
@@ -91,6 +113,9 @@ card, 24 for a sheet.
 | Things to go through one by one         | `Swipe`                             |
 | Files that came together, opened        | `FilePreviews`                      |
 | Narrowing a list                        | `Filters` with `Filter`, `Find`     |
+| The bar at the top of a screen          | `Bar`, or `ViewerTop` over it all   |
+| What stays at a page's top or bottom    | `Pinned`                            |
+| What floats over a page                 | `Floating`, `FloatingButton`        |
 | The rest of a list                      | `More` in place, `Onward` to a page |
 | Things to do with what was held         | `ActionSheet`, or `Actions`         |
 | Picking one of several                  | `Sheet` with `Option`               |
@@ -152,10 +177,11 @@ behind it darkens where it is. Only the sheet moves.
 
 ## Keyboard
 
-A page with a box to write in under something that scrolls puts both in a
+A page with a box to write in over something that scrolls puts both in a
 `KeyboardRoom`. They move up with the keyboard as one, and nothing is laid out
-again. On Android, touching or scrolling what is behind the box leaves the
-keyboard open. Any other page gets shorter by it.
+again. What scrolls goes on behind the top of the box: `useBehind` says how far.
+On Android, touching or scrolling what is behind the box leaves the keyboard
+open. Any other page gets shorter by it.
 
 ## Motion
 
@@ -206,7 +232,8 @@ into it, `TextMarks` for the fill behind names and code, `SidewaysArea` for
 swipes inside tabs. Where a phone has none of its own, the plain view takes its
 place.
 
-Web pages open in `WorktableView`, which gives them the app's bar, menu and Back.
+Web pages open in `WorktableView`, which gives them the phone's bar, a menu and
+Back.
 A page says what it is called and what can be done with it, and the app draws
 that. `embedded/` in the web app is the other half.
 

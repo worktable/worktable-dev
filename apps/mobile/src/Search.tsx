@@ -1,7 +1,18 @@
-import { useRef, useState, type ComponentRef, type ReactNode } from "react"
-import { FlatList, TextInput, View } from "react-native"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react"
+import { FlatList, Platform, TextInput, View } from "react-native"
+import { useIsFocused, useNavigation } from "@react-navigation/native"
+import type { SearchBarCommands } from "react-native-screens"
+import { Pinned } from "./edges"
 import { renderPageScroll } from "./PageScroll"
 import type { LucideIcon } from "lucide-react-native"
+import ArrowLeft from "lucide-react-native/icons/arrow-left"
 import Database from "lucide-react-native/icons/database"
 import History from "lucide-react-native/icons/history"
 import Library from "lucide-react-native/icons/library"
@@ -13,16 +24,30 @@ import { searchResultKind } from "../../../packages/types/src/search-kinds"
 import { libraryKey } from "../../../packages/types/src/library-key"
 import { recentOpenSpace, type RecentOpen } from "../../web/src/lib/recent-list"
 import { matchPlaces } from "../../web/src/lib/search-places"
-import { BackIcon, tabs } from "./bars"
-import { Filter, Filters, SpaceFilter, SpaceFilterSheet } from "./Filters"
+import { tabs } from "./bars"
+import {
+  Filter,
+  Filters,
+  filtersTall,
+  SpaceFilter,
+  SpaceFilterSheet,
+} from "./Filters"
 import { documentPath, preview } from "./model"
-import { openTab, useDestination, type Screen } from "./navigation"
+import {
+  openTab,
+  useDestination,
+  type LinkNav,
+  type Nav,
+  type Routes,
+  type Screen,
+} from "./navigation"
 import { recentOpens } from "./recent"
 import { useRecentDocs, useSearch, type Hit, type Kind } from "./search"
 import { useSpaces } from "./session"
 import { Busy, Failure, listStyle } from "./states"
 import {
   Action,
+  Bar,
   docIcon,
   Empty,
   Option,
@@ -35,6 +60,8 @@ import {
   useColors,
 } from "./ui"
 import { openDoc } from "./work"
+
+const ios = Platform.OS === "ios"
 
 const kinds: [Kind | undefined, string][] = [
   [undefined, "Everything"],
@@ -93,15 +120,26 @@ function hitPath(hit: Hit) {
   return hit.path ? documentPath(hit.spaceId, hit.path) : space
 }
 
-export function Search({ route, navigation: nav }: Screen<"Search">) {
+/** Opened over a page, and about what is on it. */
+export function SearchScreen({ route, navigation }: Screen<"Search">) {
+  return <Search nav={navigation} from={route.params} />
+}
+
+/** All there is to find. An iPhone also has it in its tab bar. */
+export function Search({
+  nav,
+  from,
+}: {
+  nav: LinkNav
+  /** What it starts out looking in. The tab bar's looks in everything. */
+  from?: Routes["Search"]
+}) {
   const [query, set] = useState("")
-  const field = useRef<ComponentRef<typeof TextInput>>(null)
-  const [thread, scope] = useState(route.params.thread)
-  const c = useColors()
+  const [thread, scope] = useState(from?.thread)
   const [kind, only] = useState<Kind | undefined>(
-    route.params.threads ? "thread" : undefined
+    from?.threads ? "thread" : undefined
   )
-  const [space, within] = useState(route.params.space)
+  const [space, within] = useState(from?.space)
   const [picking, pick] = useState<"kind" | "space">()
   const q = useSearch(query, { thread, space, kind, archived: true })
   const spaceRows = useSpaces().rows
@@ -115,7 +153,11 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
       ? "Search " + place.title
       : "Search"
   // Read as search opens, so the list holds still while its pages open.
-  const [opened] = useState(recentOpens)
+  const [opened, reopen] = useState(recentOpens)
+  const focused = useIsFocused()
+  useEffect(() => {
+    if (focused && !from) reopen(recentOpens())
+  }, [focused])
   const recent = opened
     .filter((open) => {
       const at = recentOpenSpace(open)
@@ -177,7 +219,7 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
       id: name,
       name,
       icon,
-      open: () => openTab(nav, name, true),
+      open: () => openTab(nav, name),
     })),
     {
       id: "Activity",
@@ -232,95 +274,75 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
   ]
   return (
     <>
-      <View style={[s.bar, { gap: 6, paddingHorizontal: 4 }]}>
-        <Action
-          compact
-          icon={BackIcon}
-          label="Back"
-          onPress={() => nav.goBack()}
-        />
-        <TextField
-          ref={field}
-          selectionColor={c.focus}
-          maxFontSizeMultiplier={2}
-          placeholder={label}
-          accessibilityLabel={label}
-          autoFocus
-          autoCorrect={false}
-          returnKeyType="search"
-          value={query}
-          onChangeText={set}
-          placeholderTextColor={c.muted}
-          style={[
-            s.fill,
-            s.field,
-            {
-              borderWidth: 0,
-              paddingHorizontal: 0,
-              backgroundColor: "transparent",
-              color: c.ink,
-            },
-          ]}
-        />
-        {!!query && (
-          <Action
-            compact
-            label="Clear"
-            icon={X}
-            onPress={() => {
-              set("")
-              field.current?.focus()
-            }}
+      <Pinned
+        tall={filtersTall + (ios ? 0 : 54)}
+        row={
+          <>
+            <Field
+              label={label}
+              value={query}
+              change={set}
+              tab={!from}
+              back={nav.goBack}
+            />
+            {thread ? (
+              <Filters>
+                <Action
+                  label="Search everywhere"
+                  onPress={() => scope(undefined)}
+                />
+              </Filters>
+            ) : (
+              <Filters>
+                <Filter
+                  title={kinds.find(([key]) => key === kind)![1]}
+                  on={!!kind}
+                  onPress={() => pick("kind")}
+                />
+                <SpaceFilter space={place} onPress={() => pick("space")} />
+              </Filters>
+            )}
+          </>
+        }
+      >
+        {(!!text || !thread) && (
+          <FlatList
+            renderScrollComponent={renderPageScroll}
+            data={text ? results : recentRows}
+            keyExtractor={(row) => row.key}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={
+              // The iPhone's field stands over the end of its own page.
+              ios && !from ? { ...listStyle, paddingBottom: 88 } : listStyle
+            }
+            ListEmptyComponent={
+              !text ? undefined : q.waiting || q.data?.indexing ? (
+                <Busy />
+              ) : q.isError ? (
+                <Failure retry={() => void q.refetch()} />
+              ) : (
+                <Empty title="Nothing found" icon={SearchIcon} />
+              )
+            }
+            ListFooterComponent={
+              text && results.length && (q.waiting || q.data?.indexing) ? (
+                <Busy />
+              ) : undefined
+            }
+            renderItem={({ item: { heading, open, ...row } }) => (
+              <>
+                {heading && <SectionTitle title={heading} />}
+                <RowLink
+                  {...row}
+                  highlight={text ? marked : undefined}
+                  onPress={open}
+                />
+              </>
+            )}
           />
         )}
-      </View>
-      {thread ? (
-        <Filters>
-          <Action label="Search everywhere" onPress={() => scope(undefined)} />
-        </Filters>
-      ) : (
-        <Filters>
-          <Filter
-            title={kinds.find(([key]) => key === kind)![1]}
-            on={!!kind}
-            onPress={() => pick("kind")}
-          />
-          <SpaceFilter space={place} onPress={() => pick("space")} />
-        </Filters>
-      )}
-      {(!!text || !thread) && (
-        <FlatList
-          renderScrollComponent={renderPageScroll}
-          data={text ? results : recentRows}
-          keyExtractor={(row) => row.key}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={listStyle}
-          ListEmptyComponent={
-            !text ? undefined : q.waiting || q.data?.indexing ? (
-              <Busy />
-            ) : q.isError ? (
-              <Failure retry={() => void q.refetch()} />
-            ) : (
-              <Empty title="Nothing found" icon={SearchIcon} />
-            )
-          }
-          ListFooterComponent={
-            text && results.length && (q.waiting || q.data?.indexing) ? (
-              <Busy />
-            ) : undefined
-          }
-          renderItem={({ item: { heading, open, ...row } }) => (
-            <>
-              {heading && <SectionTitle title={heading} />}
-              <RowLink
-                {...row}
-                highlight={text ? marked : undefined}
-                onPress={open}
-              />
-            </>
-          )}
-        />
-      )}
+      </Pinned>
       {picking === "kind" && (
         <Sheet title="Show" close={() => pick(undefined)}>
           {kinds.map(([key, label]) => (
@@ -345,5 +367,97 @@ export function Search({ route, navigation: nav }: Screen<"Search">) {
         />
       )}
     </>
+  )
+}
+
+/** What to look for: the field an iPhone has in its bars, or one for a bar. */
+function Field({
+  label,
+  value,
+  change,
+  tab,
+  back,
+}: {
+  label: string
+  value: string
+  change: (value: string) => void
+  /** The tab bar's own, which brings the keyboard up by itself. */
+  tab: boolean
+  back: () => void
+}) {
+  const c = useColors()
+  const nav = useNavigation<Nav>()
+  const field = useRef<ComponentRef<typeof TextInput>>(null)
+  const phone = useRef<SearchBarCommands>(null)
+  useLayoutEffect(() => {
+    if (!ios) return
+    nav.setOptions({
+      headerSearchBarOptions: {
+        ref: phone,
+        placeholder: label,
+        autoCapitalize: "none",
+        // The bar and what is under it hold still as the field is used.
+        hideNavigationBar: false,
+        hideWhenScrolling: false,
+        obscureBackground: false,
+        ...(!tab && { placement: "stacked" as const }),
+        tintColor: c.focus,
+        textColor: c.ink,
+        onChangeText: ({ nativeEvent }) => change(nativeEvent.text),
+        onCancelButtonPress: () => change(""),
+      },
+    })
+  }, [nav, c, label, tab, change])
+  useEffect(() => {
+    if (!ios) return
+    if (tab) {
+      // The tab bar does so itself, unless the page is made as it opens.
+      if (!nav.isFocused()) return
+      const soon = setTimeout(() => phone.current?.focus(), 100)
+      return () => clearTimeout(soon)
+    }
+    return nav.addListener("transitionEnd", ({ data }) => {
+      if (!data.closing) phone.current?.focus()
+    })
+  }, [nav, tab])
+  if (ios) return <Bar root={tab} title={tab ? "Search" : label} />
+  return (
+    <View style={[s.bar, { gap: 6, paddingHorizontal: 4 }]}>
+      <Action compact icon={ArrowLeft} label="Back" onPress={back} />
+      <TextField
+        ref={field}
+        selectionColor={c.focus}
+        maxFontSizeMultiplier={2}
+        placeholder={label}
+        accessibilityLabel={label}
+        autoFocus
+        autoCorrect={false}
+        returnKeyType="search"
+        value={value}
+        onChangeText={change}
+        placeholderTextColor={c.muted}
+        style={[
+          s.fill,
+          s.field,
+          {
+            borderWidth: 0,
+            paddingHorizontal: 0,
+            backgroundColor: "transparent",
+            color: c.ink,
+          },
+        ]}
+      />
+      {!!value && (
+        <Action
+          compact
+          label="Clear"
+          icon={X}
+          onPress={() => {
+            change("")
+            field.current?.focus()
+          }}
+        />
+      )}
+    </View>
   )
 }

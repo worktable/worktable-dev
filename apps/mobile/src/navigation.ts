@@ -1,5 +1,6 @@
+import type { NavigatorScreenParams } from "@react-navigation/native"
 import type { NativeStackScreenProps } from "@react-navigation/native-stack"
-import type { TabsNav } from "./tabs"
+import type { Destinations } from "./tabs"
 import { Alert } from "./alert"
 import { openLink } from "./links"
 import { threadList, useSession, type Conversation, type Item } from "./session"
@@ -8,7 +9,8 @@ import type { Page, Note, Row } from "./model"
 /** The views of one Space. */
 export type SpaceTab = "latest" | "files" | "threads"
 export type Routes = {
-  Start: undefined
+  /** The places in the tab bar. Everything else opens over them. */
+  Start: NavigatorScreenParams<Destinations> | undefined
   /** One thing in the Inbox, and from there the ones after it. */
   Item: { id: string; jump?: number }
   /** No id yet: a thread whose first message, `job`, is on its way. */
@@ -84,27 +86,21 @@ export function nameOf(cache: QueryClient, path: string) {
   )
 }
 
-/** Leave the source path intact when a link switches destinations. */
+/** Goes back to the places and opens one, or stops at a note being written. */
 export function openTab(
-  nav: Pick<Nav, "getParent" | "pop" | "goBack" | "getState">,
-  page: Exclude<Page, "Notes">,
-  closeSearch = false
+  nav: Pick<Nav, "pop" | "popTo" | "getState">,
+  page: Exclude<Page, "Notes">
 ) {
-  const parent = nav.getParent<TabsNav>()
-  if (!parent) return
-  const { routes, index } = parent.getState()
-  if (routes[index]?.name === page) {
-    const count = tabPopCount(nav.getState().routes)
+  const { routes } = nav.getState()
+  const count = tabPopCount(routes)
+  if (count < routes.length - 1) {
     if (count) nav.pop(count)
-  } else {
-    if (closeSearch) nav.goBack()
-    parent.jumpTo(page)
-  }
+  } else nav.popTo("Start", { screen: page })
 }
 
-type LinkNav = Pick<
+export type LinkNav = Pick<
   Nav,
-  "push" | "pop" | "popTo" | "getState" | "getParent" | "goBack"
+  "push" | "pop" | "popTo" | "getState" | "goBack"
 >
 
 export function useDestination(nav: LinkNav) {

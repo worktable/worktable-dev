@@ -16,6 +16,9 @@ import {
 
 // What a list shows, narrowed: a row of chips, each opening its choices.
 
+/** How tall they are in usual letters, until they have been measured. */
+export const filtersTall = 58
+
 export function Filters({ children }: { children: ReactNode }) {
   return (
     <View>

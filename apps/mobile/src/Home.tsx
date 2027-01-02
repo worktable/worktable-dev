@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, type ComponentRef } from "react"
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type ComponentRef,
+} from "react"
 import { AppState, ScrollView, Text, View } from "react-native"
 import { PageScroll } from "./PageScroll"
 import { useIsFocused } from "@react-navigation/native"
@@ -13,6 +19,7 @@ import type { Row } from "./model"
 import type { Nav } from "./navigation"
 import {
   homeFeed,
+  Offline,
   useKnown,
   usePending,
   usePull,
@@ -20,7 +27,7 @@ import {
   useSpaces,
 } from "./session"
 import { Between } from "./edges"
-import { Busy, Failure, listStyle, Refresh } from "./states"
+import { Busy, Failure, listStyle, Notice, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   edge,
@@ -124,6 +131,7 @@ export function Home({
   const list = useRef<ComponentRef<typeof ScrollView>>(null)
   useScrollTop("Home", list)
   const { menu, sheet } = useDocMenu()
+  const offline = useContext(Offline)
   const here = useIsFocused() && shown
   useEffect(() => {
     if (!here) return
@@ -178,6 +186,7 @@ export function Home({
       >
         {hello}
       </Text>
+      {offline && <Notice>Offline</Notice>}
       {!!pending.rows.length && (
         <>
           <SectionTitle

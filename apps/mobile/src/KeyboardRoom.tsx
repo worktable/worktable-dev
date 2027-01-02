@@ -10,7 +10,9 @@ import {
 import { Keyboard, Platform, View, type ViewProps } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
 import { requireNativeView } from "expo"
+import { useEdges } from "./edges"
 import { layout } from "./layout"
+import { useClearance } from "./Notice"
 
 /** Whether the keyboard is up, which needs the room. */
 export function useTyping() {
@@ -56,7 +58,7 @@ const NativeRoom =
         ViewProps & { onMove: (event: { nativeEvent: Moved }) => void }
       >)
 const Room = createContext(0)
-/** How tall a `KeyboardRoom` is above the keyboard. */
+/** How much of a `KeyboardRoom` is in sight, between the top bar and the keyboard. */
 export const useRoom = () => useContext(Room)
 
 let rooms = 0
@@ -75,8 +77,13 @@ export const useInRoom = () =>
     () => rooms > 0
   )
 
+/** How far what scrolls goes on behind the bar, from the bar's own top. */
+const behind = 44
+/** How much of the end of a `KeyboardRoom`'s list is behind its bar. */
+export const useBehind = () => behind + useEdges().bottom
+
 /**
- * What scrolls, with the bar to write in under it. Both move up with the
+ * What scrolls, with the bar to write in over its end. Both move up with the
  * keyboard, frame by frame.
  */
 export function KeyboardRoom({
@@ -89,7 +96,9 @@ export function KeyboardRoom({
   /** How much of the top of the list has moved out of sight. */
   onHiddenChange?: (height: number) => void
 }) {
+  const edges = useEdges()
   const [height, measure] = useState(0)
+  const [tall, setTall] = useState(0)
   // Where the native view has already put them, so that touches find them there.
   const [moved, move] = useState<Moved>({ list: 0, bar: 0 })
   const front = useIsFocused()
@@ -98,10 +107,15 @@ export function KeyboardRoom({
     count(1)
     return () => count(-1)
   }, [front])
+  // Android's window doesn't say what its keyboard covers.
+  useClearance(tall && tall + (Platform.OS === "android" ? moved.bar : 0))
   return (
-    <Room value={height - moved.bar}>
+    <Room value={height - edges.top - edges.bottom - moved.bar}>
       <View
-        style={[layout.fill, { overflow: "hidden" }]}
+        style={[
+          layout.fill,
+          { overflow: "hidden", paddingBottom: edges.bottom },
+        ]}
         onLayout={(event) => measure(event.nativeEvent.layout.height)}
       >
         <NativeRoom
@@ -113,12 +127,20 @@ export function KeyboardRoom({
         >
           <View
             collapsable={false}
-            style={[layout.fill, { transform: [{ translateY: -moved.list }] }]}
+            style={[
+              layout.fill,
+              {
+                marginBottom: -behind - edges.bottom,
+                transform: [{ translateY: -moved.list }],
+              },
+            ]}
           >
             {list}
           </View>
           <View
             collapsable={false}
+            pointerEvents="box-none"
+            onLayout={(event) => setTall(event.nativeEvent.layout.height)}
             style={{ transform: [{ translateY: -moved.bar }] }}
           >
             {bar}

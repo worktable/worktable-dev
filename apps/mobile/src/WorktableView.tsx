@@ -1,6 +1,11 @@
 import { noteRecent, readdressRecent } from "./recent"
-import { TabCover } from "./tabs"
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import {
   BackHandler,
   Platform,
@@ -9,6 +14,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native"
+import { useHeaderHeight } from "@react-navigation/elements"
 import { useIsFocused, useNavigation } from "@react-navigation/native"
 import { useQueryClient } from "@tanstack/react-query"
 import { folderLabel } from "../../web/src/lib/space-files"
@@ -26,7 +32,9 @@ import { WebView } from "react-native-webview"
 import { Alert } from "./alert"
 import { device, download } from "./device"
 import { FilePreview } from "./FilePreview"
-import { useDimmedClock } from "./Notice"
+import { Between, useEdges } from "./edges"
+import { useDimmedBar } from "./Notice"
+import { ScrollFade } from "./PageScroll"
 import { browser, openLink } from "./links"
 import {
   placeOf,
@@ -40,19 +48,33 @@ import { useSpaces } from "./session"
 import { openSettings, returnLink, start } from "./WebFrame"
 import {
   Action,
+  Bar,
   Choice,
   Empty,
   radius,
   Sheet,
-  Top,
   layout as s,
   symbol,
   useColors,
+  type SFSymbol,
 } from "./ui"
 
 // Whether the server's pages know the app. The first page says, and the ones
 // after it can then open in the right shape at once.
 let knowsApp = true
+
+/** The web app's icons for a page's bar, by the name an iPhone has for each. */
+const symbols: Record<string, SFSymbol> = {
+  check: "checkmark",
+  download: "arrow.down.to.line",
+  "message-square-plus": "plus.bubble",
+  "message-square-text": "text.bubble",
+  pencil: "pencil",
+  plus: "plus",
+  "rotate-ccw": "arrow.counterclockwise",
+  "share-2": "square.and.arrow.up",
+  "square-pen": "square.and.pencil",
+}
 
 /**
  * Android stops the web engine when the last page closes, and starting it takes
@@ -87,7 +109,7 @@ export function WarmWeb() {
 export function WorktableView({
   origin,
   path,
-  title: called,
+  title: given,
   foot,
 }: {
   origin: string
@@ -108,23 +130,23 @@ export function WorktableView({
   const [opened, setOpened] = useState(path)
   const address = useRef(path)
   // What the page is called until it says so itself.
-  const [title] = useState(() => called ?? nameOf(cache, path))
+  const [title] = useState(() => given ?? nameOf(cache, path))
   const [embedded, setEmbedded] = useState(knowsApp)
   const [shown, setShown] = useState(false)
   const [header, setHeader] =
     useState<Extract<WebMessage, { type: "header" }>>()
+  /** The name on the page itself, until it is scrolled away. */
+  const [heading, setHeading] = useState("")
+  /** The page goes on above what is in sight. */
+  const [away, setAway] = useState(false)
   const [overlay, setOverlay] = useState(false)
   const [dimmed, setDimmed] = useState(false)
-  useDimmedClock(dimmed && focused)
+  const edges = useEdges()
+  const barHeight = useHeaderHeight()
+  useDimmedBar(dimmed && focused ? Math.max(barHeight, edges.top) : 0)
   const [menu, setMenu] = useState(false)
   const [full, setFull] = useState(false)
   useFullScreen(full && focused)
-  const coverTabs = useContext(TabCover)
-  useEffect(() => {
-    if (!focused || !(full || overlay)) return
-    coverTabs(true)
-    return () => coverTabs(false)
-  }, [coverTabs, focused, full, overlay])
   const [history, setHistory] = useState(false)
   const [error, setError] = useState(false)
   const [file, setFile] = useState<{
@@ -205,6 +227,10 @@ export function WorktableView({
         )
         noteRecent(address.current, message.title, message.format)
         break
+      case "heading":
+        setHeading(message.text)
+        setAway(message.away)
+        break
       case "overlay":
         setOverlay(message.open)
         setDimmed(message.dims)
@@ -245,6 +271,8 @@ export function WorktableView({
     setError(false)
     setShown(false)
     setHeader(undefined)
+    setHeading("")
+    setAway(false)
     setOverlay(false)
     setDimmed(false)
     setOpened(address.current)
@@ -286,55 +314,45 @@ export function WorktableView({
   }, [nav, full, embedded, overlay, history])
   const run = (action: WebAction) => tell({ type: "action", id: action.id })
   const bar = !full && (embedded || !shown || error)
+  const called = header?.title ?? title ?? (settings ? "Settings" : "Page")
+  useLayoutEffect(() => {
+    nav.setOptions({ headerShown: bar })
+  }, [nav, bar])
   return (
     <View style={s.fill}>
-      {bar && (
-        <View style={{ zIndex: 1 }}>
-          <Top
-            title={header?.title ?? title ?? (settings ? "Settings" : "Page")}
-            onPress={canOpen ? () => setMenu(true) : undefined}
-            back={back}
-            right={
-              error ? null : (
-                <View style={s.row}>
-                  {inBar.map((action) => (
-                    <Action
-                      key={action.id}
-                      compact={!!symbol(action.icon)}
-                      icon={symbol(action.icon)}
-                      label={action.label}
-                      disabled={action.disabled || overlay}
-                      onPress={() => run(action)}
-                    />
-                  ))}
-                </View>
-              )
-            }
-          />
-          {dimmed && (
-            // A web dialog dims its page. This is the rest of the screen.
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 0,
-                backgroundColor: c.backdrop,
-              }}
-            />
-          )}
-        </View>
-      )}
+      <Bar
+        title={called}
+        // Once is enough, and the page's own is the larger.
+        bare={shown && !error && heading === called}
+        back={back}
+        acts={
+          error
+            ? []
+            : inBar.map((action) => {
+                const icon = symbol(action.icon)
+                const apple = symbols[action.icon ?? ""]
+                return {
+                  label: action.label,
+                  // An icon the phone doesn't have gives way to its words.
+                  icon: Platform.OS === "ios" && !apple ? undefined : icon,
+                  symbol: apple,
+                  disabled: action.disabled || overlay,
+                  onPress: () => run(action),
+                }
+              })
+        }
+        menu={canOpen ? () => setMenu(true) : undefined}
+      />
       {error || !within(origin, uri) ? (
-        <Empty
-          icon={CloudOff}
-          title="Couldn’t open this page"
-          action={{ label: "Try Again", onPress: retry }}
-        />
+        <Between>
+          <Empty
+            icon={CloudOff}
+            title="Couldn’t open this page"
+            action={{ label: "Try Again", onPress: retry }}
+          />
+        </Between>
       ) : (
-        <View style={s.fill}>
+        <View style={[s.fill, { paddingTop: edges.top }]}>
           <WebView<object>
             ref={web}
             key={uri}
@@ -405,10 +423,32 @@ export function WorktableView({
             javaScriptCanOpenWindowsAutomatically={false}
             cacheEnabled
           />
-          {!shown && <Opening />}
+          {away && bar && !overlay && (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { top: edges.top }]}
+            >
+              <ScrollFade color={c.paper} />
+            </View>
+          )}
+          {!shown && <Opening top={edges.top} />}
         </View>
       )}
-      {!full && foot}
+      {!full && (foot ?? <View style={{ height: edges.bottom }} />)}
+      {dimmed && !foot && (
+        // A web dialog dims its page. This is the rest of the screen.
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            right: 0,
+            bottom: 0,
+            left: 0,
+            height: edges.bottom,
+            backgroundColor: c.backdrop,
+          }}
+        />
+      )}
       {menu && (
         <Sheet
           title={header?.title ?? title}
@@ -469,7 +509,7 @@ export function WorktableView({
         <View
           style={{
             position: "absolute",
-            top: 8,
+            top: edges.top + 8,
             right: 8,
             opacity: 0.7,
             borderRadius: radius.control,
@@ -534,13 +574,14 @@ function useFullScreen(on: boolean) {
 }
 
 /** The outline of a page, until the page itself can be seen. */
-function Opening() {
+function Opening({ top }: { top: number }) {
   const c = useColors()
   return (
     <View
       accessibilityLabel="Opening"
       style={[
         StyleSheet.absoluteFill,
+        { top },
         s.inset,
         { backgroundColor: c.paper, gap: 14, paddingTop: 24 },
       ]}

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native"
 import ChevronRight from "lucide-react-native/icons/chevron-right"
 import { itemVerb } from "../../web/src/lib/inbox-words"
 import { carrying, Opened, type ItemNav } from "./Item"
+import { useEdges } from "./edges"
 import { ItemPlace } from "./ItemFrame"
 import { useTyping } from "./KeyboardRoom"
 import type { Waiting } from "./model"
@@ -29,6 +30,7 @@ export function InboxBar({
   const closed = useClosed()
   const [open, show] = useState(false)
   const typing = useTyping()
+  const { bottom } = useEdges()
   /** Where a finger came down. */
   const from = useRef(0)
   const at = rows.findIndex((row) => row.id === id)
@@ -61,7 +63,7 @@ export function InboxBar({
   )
   // Out of the way of someone writing in the Doc.
   const away = !row || (typing && !open)
-  if (away) return null
+  if (away) return <View style={{ height: bottom }} />
   const choices = questions?.question.choices
   const only =
     questions?.set.questions.length === 1 && choices?.length === 1
@@ -86,7 +88,7 @@ export function InboxBar({
         onResponderGrant={() => show(true)}
         style={{
           paddingHorizontal: 16,
-          paddingBottom: 12,
+          paddingBottom: Math.max(12, bottom),
           borderTopWidth: StyleSheet.hairlineWidth,
           borderColor: c.line,
           borderTopLeftRadius: radius.card,

@@ -46,6 +46,8 @@ function palette(mode: ThemeMode) {
     selected: color(
       dark ? theme.conversation.dark["surface-selected"] : m.selected
     ),
+    /** Behind the icon of the place that is open. */
+    here: color(m.selected),
     codeFill: primary + (dark ? "2e" : "29"),
     mentionFill: primary + "1a",
     quoteRule: primary + "66",

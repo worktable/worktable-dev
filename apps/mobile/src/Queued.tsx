@@ -128,7 +128,15 @@ export function Queued({
   const job = waiting.find((item) => item.key === selected)
   if (!waiting.length) return null
   return (
-    <View style={{ marginHorizontal: 4 }}>
+    <View
+      style={{
+        marginBottom: 6,
+        borderRadius: radius.card,
+        borderWidth: 1,
+        borderColor: c.edge,
+        backgroundColor: c.raised,
+      }}
+    >
       {waiting.map((item) => (
         <PressRow
           key={item.key}

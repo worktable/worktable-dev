@@ -1,5 +1,12 @@
 import { createContext, useContext, type ReactNode } from "react"
-import { Pressable, Text, useWindowDimensions, View } from "react-native"
+import {
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native"
+import { Pinned } from "./edges"
 import { PageScroll } from "./PageScroll"
 import type { LucideIcon } from "lucide-react-native"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
@@ -136,8 +143,32 @@ export function ItemFrame({
       </Sheet>
     )
   return (
-    <View style={s.fill}>
+    <Pinned
+      foot={
+        !!(footer || steps) && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "flex-end",
+              gap: 2,
+              paddingHorizontal: arrows ? 6 : 12,
+              paddingBottom: 9,
+            }}
+          >
+            {arrows && (
+              <Step icon={ChevronLeft} label="Previous" go={arrows.previous} />
+            )}
+            <View style={s.fill}>{footer}</View>
+            {arrows && (
+              <Step icon={ChevronRight} label="Next" go={arrows.next} />
+            )}
+          </View>
+        )
+      }
+    >
       <PageScroll
+        // An iPhone has no other way to put its keyboard away.
+        keyboardDismissMode={Platform.OS === "ios" ? "on-drag" : "none"}
         keyboardShouldPersistTaps="handled"
         directionalLockEnabled
         contentContainerStyle={{
@@ -150,24 +181,7 @@ export function ItemFrame({
         {from}
         {children}
       </PageScroll>
-      {(footer || steps) && (
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "flex-end",
-            gap: 2,
-            paddingHorizontal: arrows ? 6 : 12,
-            paddingBottom: 9,
-          }}
-        >
-          {arrows && (
-            <Step icon={ChevronLeft} label="Previous" go={arrows.previous} />
-          )}
-          <View style={s.fill}>{footer}</View>
-          {arrows && <Step icon={ChevronRight} label="Next" go={arrows.next} />}
-        </View>
-      )}
-    </View>
+    </Pinned>
   )
 }
 

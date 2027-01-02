@@ -1,133 +1,118 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react"
+import { useState } from "react"
 import { Platform, View } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
-import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import Plus from "lucide-react-native/icons/plus"
 import SearchIcon from "lucide-react-native/icons/search"
-import { CreateSheet } from "./Create"
+import Compose from "lucide-react-native/icons/square-pen"
+import { AccountSheet } from "./AccountSheet"
+import { Pinned } from "./edges"
 import { Home } from "./Home"
 import { Inbox } from "./Inbox"
-import { openLink, type PendingLink } from "./links"
 import type { Page } from "./model"
-import { useDestination, type Screen } from "./navigation"
+import { openTab, type Nav } from "./navigation"
 import { Notes } from "./Notes"
-import { AccountSheet } from "./AccountSheet"
-import { useFresh, useSession, homeFeed } from "./session"
+import { homeFeed, useFresh, useSession } from "./session"
 import { Spaces } from "./Spaces"
-import type { TabsNav } from "./tabs"
 import { Threads } from "./Threads"
-import { Action, WorktableTile, layout as s, CreateButton, Top } from "./ui"
+import { Action, Bar, WorktableTile, type BarAct } from "./ui"
 
-type Menu = "account" | "add" | undefined
+const tile = <WorktableTile />
 
-/** The four tabs, or only private notes while no Worktable is connected. */
+/** One of the places, or only private notes while no Worktable is connected. */
 export function Browse({
-  navigation: nav,
+  nav,
   page,
   disconnect,
-  incoming,
-  setLink,
-}: Screen<"Start"> & {
+  create,
+}: {
+  /** Opens pages over all of the places. */
+  nav: Nav
   page: Page
   disconnect: () => void
-  incoming?: PendingLink
-  setLink: Dispatch<SetStateAction<PendingLink | undefined>>
+  create: (from: Exclude<Page, "Notes">) => void
 }) {
-  const { origin, workspace } = useSession()
-  const navigate = useDestination(nav)
-  const [menu, show] = useState<Menu>()
+  const { workspace } = useSession()
+  const [account, show] = useState(false)
   const focused = useIsFocused()
-  const close = () => show(undefined)
   // Spaces shows what happened in each of them too.
   useFresh(homeFeed, focused && (page === "Home" || page === "Spaces"))
-  useEffect(() => {
-    if (!origin || !incoming) return
-    let active = true
-    close()
-    void openLink(incoming.url, origin, navigate, () => active).finally(() => {
-      if (active)
-        setLink((current) => (current === incoming ? undefined : current))
-    })
-    return () => {
-      active = false
-    }
-  }, [origin, incoming, setLink])
-  function go(visit: () => void) {
-    return () => {
-      close()
-      visit()
-    }
-  }
-  const capture = go(() => nav.push("Capture", { item: null }))
-  const start = go(() => nav.push("New"))
-  const create = (
-    <CreateButton
-      thread={page === "Threads"}
-      onPress={page === "Threads" ? start : () => show("add")}
-    />
-  )
-  const search = (
-    <Action
-      compact
-      icon={SearchIcon}
-      label="Search"
-      onPress={() => nav.push("Search", { threads: page === "Threads" })}
-    />
-  )
+  if (page === "Notes") return <OnlyNotes nav={nav} disconnect={disconnect} />
+  // Each phone has the other one of these in its tab bar.
+  const act: BarAct =
+    Platform.OS === "android"
+      ? {
+          label: "Search",
+          icon: SearchIcon,
+          onPress: () => nav.push("Search", { threads: page === "Threads" }),
+        }
+      : page === "Threads"
+        ? {
+            label: "New Thread",
+            icon: Compose,
+            symbol: "square.and.pencil",
+            onPress: () => create(page),
+          }
+        : {
+            label: "Create",
+            icon: Plus,
+            symbol: "plus",
+            onPress: () => create(page),
+          }
   return (
     <>
-      <Top
-        leading={page === "Home" ? <WorktableTile /> : undefined}
-        title={
-          page === "Home"
-            ? workspace.name
-            : page === "Notes"
-              ? "Private Notes"
-              : page
-        }
-        onPress={page === "Home" ? () => show("account") : undefined}
-        left={Platform.OS === "ios" && origin ? search : undefined}
-        right={
-          page === "Notes" ? (
-            <Action label="Connect" icon={LockKeyhole} onPress={disconnect} />
-          ) : Platform.OS === "ios" ? (
-            create
-          ) : (
-            search
-          )
-        }
+      <Bar
+        root
+        title={page === "Home" ? workspace.name : page}
+        lead={page === "Home" ? tile : undefined}
+        onPress={page === "Home" ? () => show(true) : undefined}
+        acts={[act]}
       />
       {page === "Home" ? (
         <Home
           nav={nav}
           shown={focused}
-          showInbox={() => nav.getParent<TabsNav>().jumpTo("Inbox")}
+          showInbox={() => openTab(nav, "Inbox")}
         />
       ) : page === "Threads" ? (
         <Threads nav={nav} />
       ) : page === "Spaces" ? (
         <Spaces nav={nav} />
-      ) : page === "Notes" ? (
-        <Notes nav={nav} />
       ) : (
         <Inbox nav={nav} />
       )}
-      {origin ? (
-        Platform.OS === "android" && create
-      ) : (
-        <View style={[s.inset, { padding: 12 }]}>
-          <Action
-            icon={Plus}
-            label="New Private Note"
-            primary
-            onPress={capture}
-          />
-        </View>
+      {account && (
+        <AccountSheet
+          nav={nav}
+          disconnect={disconnect}
+          close={() => show(false)}
+        />
       )}
-      {menu === "account" && (
-        <AccountSheet nav={nav} disconnect={disconnect} close={close} />
-      )}
-      {menu === "add" && <CreateSheet nav={nav} close={close} />}
+    </>
+  )
+}
+
+function OnlyNotes({ nav, disconnect }: { nav: Nav; disconnect: () => void }) {
+  return (
+    <>
+      <Bar
+        root
+        title="Private Notes"
+        acts={[{ label: "Connect", onPress: disconnect }]}
+      />
+      <Pinned
+        foot={
+          <View style={{ padding: 12 }}>
+            <Action
+              icon={Plus}
+              label="New Private Note"
+              primary
+              onPress={() => nav.push("Capture", { item: null })}
+            />
+          </View>
+        }
+      >
+        <Notes nav={nav} />
+      </Pinned>
     </>
   )
 }

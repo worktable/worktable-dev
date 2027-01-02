@@ -40,9 +40,8 @@ import {
   FullScreen,
   isPhoto,
   Photo,
-  PhotoBar,
   PhotoZoom,
-  Top,
+  ViewerTop,
   layout as s,
   useColors,
   useTap,
@@ -67,6 +66,7 @@ const Opening = () => (
 const maxPreview = 128 * 1024
 function TextFile({ name, uri }: { name: string; uri: string }) {
   const c = useColors()
+  const covered = useContext(Covered)
   const [text, set] = useState<string | null>()
   useEffect(() => {
     try {
@@ -108,7 +108,10 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
       word: Math.max(1, ...visible.map((r) => wordOf(r[i] ?? ""))),
     }))
     return (
-      <ScrollView style={s.fill} contentContainerStyle={{ flexGrow: 1 }}>
+      <ScrollView
+        style={s.fill}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: covered }}
+      >
         <View {...takesTouch} style={{ flexGrow: 1, padding: 16, gap: 14 }}>
           <MessageTable
             widths={widths}
@@ -138,7 +141,10 @@ function TextFile({ name, uri }: { name: string; uri: string }) {
     )
   }
   return (
-    <ScrollView style={s.fill} contentContainerStyle={{ flexGrow: 1 }}>
+    <ScrollView
+      style={s.fill}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: covered }}
+    >
       <View {...takesTouch} style={{ flexGrow: 1, padding: 18 }}>
         <Text selectable style={[s.body, { color: c.reading }]}>
           {text || "Empty file"}
@@ -197,6 +203,7 @@ function PdfPage({
 }
 function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
   const width = Math.min(useWindowDimensions().width - 24, 800)
+  const covered = useContext(Covered)
   const [pages, set] = useState<number[] | null>()
   const [zoomed, zoom] = useState<string>()
   useEffect(() => {
@@ -220,6 +227,7 @@ function PdfFile({ uri, fallback }: { uri: string; fallback: ReactNode }) {
         contentContainerStyle={{
           flexGrow: 1,
           padding: 12,
+          paddingBottom: 12 + covered,
           gap: 12,
           alignItems: "center",
         }}
@@ -325,6 +333,18 @@ export function ViewerBar({ children }: { children: ReactNode }) {
   )
 }
 
+/** What the phone covers at the end of a file, which goes down to its edge. */
+const Covered = createContext(0)
+function Whole({ on, children }: { on: boolean; children: ReactNode }) {
+  const insets = useSafeAreaInsets()
+  const bottom = on ? insets.bottom : 0
+  return (
+    <Covered value={bottom}>
+      <View style={[s.fill, { marginBottom: -bottom }]}>{children}</View>
+    </Covered>
+  )
+}
+
 type Preview = {
   name: string
   uri?: string
@@ -391,7 +411,7 @@ export function FilePreviews({
     }
   }
   const actions = (tone?: string) => (
-    <View style={s.row}>
+    <View style={[s.row, { gap: 0 }]}>
       {uri && downloads && (
         <Action
           compact
@@ -478,7 +498,7 @@ export function FilePreviews({
     <FullScreen dark={photo} close={saving ? back : close}>
       {saving ? (
         <>
-          <Top title="Save to Space" back={back} />
+          <ViewerTop inner title="Save to Space" close={back} />
           <Text
             style={[s.inset, s.detail, { color: c.muted, paddingVertical: 8 }]}
             numberOfLines={2}
@@ -489,34 +509,31 @@ export function FilePreviews({
         </>
       ) : (
         <KeyboardAvoidingView behavior="padding" style={s.fill}>
-          {photo || several || foot ? (
-            // The same for each of several, so nothing jumps on the way.
-            <PhotoBar
-              title={several || !photo ? name : undefined}
-              sub={several ? `${at + 1} of ${files.length}` : undefined}
-              tone={photo ? "#fff" : c.ink}
-              actions={actions(photo ? "#fff" : undefined)}
-              close={close}
-            />
-          ) : (
-            <Top title={name} back={close} right={actions()} />
-          )}
-          {several ? (
-            <Swipe
-              at={key}
-              previous={files[at - 1]?.key}
-              next={files[at + 1]?.key}
-              go={(key) => go(files.findIndex((file) => file.key === key))}
-              locked={zoomed || typing}
-              gap={16}
-              page={(key) => {
-                const file = files.find((file) => file.key === key)
-                return file && page(file)
-              }}
-            />
-          ) : (
-            page(files[at]!)
-          )}
+          <ViewerTop
+            title={several || !photo ? name : undefined}
+            sub={several ? `${at + 1} of ${files.length}` : undefined}
+            dark={photo}
+            close={close}
+            right={(uri || path) && actions(photo ? "#fff" : undefined)}
+          />
+          <Whole on={!foot}>
+            {several ? (
+              <Swipe
+                at={key}
+                previous={files[at - 1]?.key}
+                next={files[at + 1]?.key}
+                go={(key) => go(files.findIndex((file) => file.key === key))}
+                locked={zoomed || typing}
+                gap={16}
+                page={(key) => {
+                  const file = files.find((file) => file.key === key)
+                  return file && page(file)
+                }}
+              />
+            ) : (
+              page(files[at]!)
+            )}
+          </Whole>
           {foot}
         </KeyboardAvoidingView>
       )}

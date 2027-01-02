@@ -22,20 +22,27 @@ import { ActionSheet, acts } from "./actions"
 import { dayLabel, timeOf } from "./dates"
 import { request } from "./device"
 import { useDocMenu } from "./DocSheet"
-import { Filter, Filters, SpaceFilter, SpaceFilterSheet } from "./Filters"
+import { Pinned } from "./edges"
+import {
+  Filter,
+  Filters,
+  filtersTall,
+  SpaceFilter,
+  SpaceFilterSheet,
+} from "./Filters"
 import type { Screen } from "./navigation"
 import { activityFeed } from "./routes"
 import { useFresh, usePull, useRead, useSession, useSpaces } from "./session"
 import { Busy, Failure, listStyle, Refresh } from "./states"
 import { font } from "./theme"
 import {
+  Bar,
   Empty,
   layout as s,
   Option,
   PressRow,
   Sheet,
   spoken,
-  Top,
   useColors,
 } from "./ui"
 import { docRow, Face, openDoc, useNames } from "./work"
@@ -155,82 +162,90 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
 
   return (
     <>
-      <Top title="Activity" back={nav.goBack} />
-      <Filters>
-        <SpaceFilter
-          space={space ? spaces.get(space) : undefined}
-          onPress={() => pick("space")}
-        />
-        <Filter
-          title={
-            !who
-              ? "Everyone"
-              : typeof who === "string"
-                ? words[who]
-                : nameOf(who.agent)
-          }
-          icon={typeof who === "object" && <Face actor={who.agent} size={16} />}
-          on={!!who}
-          onPress={() => pick("who")}
-        />
-      </Filters>
-      <SectionList
-        renderScrollComponent={renderPageScroll}
-        sections={days}
-        keyExtractor={(entry) => entry.id}
-        // A tall screen's worth, so it doesn't fill in after opening.
-        initialNumToRender={16}
-        contentContainerStyle={listStyle}
-        stickySectionHeadersEnabled={false}
-        refreshControl={<Refresh {...pull} />}
-        onEndReachedThreshold={1}
-        onEndReached={() => {
-          if (q.hasNextPage && !q.isFetching) void q.fetchNextPage()
-        }}
-        renderSectionHeader={({ section }) => <Day title={section.title} />}
-        renderItem={({ item, index, section }) => {
-          const row = doc(item)
-          return (
-            <Line
-              entry={item}
-              where={
-                !space && item.spaceId
-                  ? spaces.get(item.spaceId)?.title
-                  : undefined
+      <Bar title="Activity" />
+      <Pinned
+        tall={filtersTall}
+        row={
+          <Filters>
+            <SpaceFilter
+              space={space ? spaces.get(space) : undefined}
+              onPress={() => pick("space")}
+            />
+            <Filter
+              title={
+                !who
+                  ? "Everyone"
+                  : typeof who === "string"
+                    ? words[who]
+                    : nameOf(who.agent)
               }
-              last={index === section.data.length - 1}
-              open={activityOpens(item) ? () => open(item) : undefined}
-              hold={
-                row
-                  ? () => menu(row)
-                  : activityHasChanges(item)
-                    ? () => showChanges(item)
+              icon={
+                typeof who === "object" && <Face actor={who.agent} size={16} />
+              }
+              on={!!who}
+              onPress={() => pick("who")}
+            />
+          </Filters>
+        }
+      >
+        <SectionList
+          renderScrollComponent={renderPageScroll}
+          sections={days}
+          keyExtractor={(entry) => entry.id}
+          // A tall screen's worth, so it doesn't fill in after opening.
+          initialNumToRender={16}
+          contentContainerStyle={listStyle}
+          stickySectionHeadersEnabled={false}
+          refreshControl={<Refresh {...pull} />}
+          onEndReachedThreshold={1}
+          onEndReached={() => {
+            if (q.hasNextPage && !q.isFetching) void q.fetchNextPage()
+          }}
+          renderSectionHeader={({ section }) => <Day title={section.title} />}
+          renderItem={({ item, index, section }) => {
+            const row = doc(item)
+            return (
+              <Line
+                entry={item}
+                where={
+                  !space && item.spaceId
+                    ? spaces.get(item.spaceId)?.title
                     : undefined
-              }
-            />
-          )
-        }}
-        ListEmptyComponent={
-          q.isPending ? (
-            <Busy round />
-          ) : q.isError ? (
-            <Failure retry={() => void q.refetch()} />
-          ) : (
-            <Empty
-              icon={Clock3}
-              title="Nothing here yet"
-              body="What you and your agents do shows up here."
-            />
-          )
-        }
-        ListFooterComponent={
-          !q.data ? undefined : q.isFetchNextPageError ? (
-            <Failure retry={() => void q.fetchNextPage()} />
-          ) : q.hasNextPage ? (
-            <Busy round />
-          ) : undefined
-        }
-      />
+                }
+                last={index === section.data.length - 1}
+                open={activityOpens(item) ? () => open(item) : undefined}
+                hold={
+                  row
+                    ? () => menu(row)
+                    : activityHasChanges(item)
+                      ? () => showChanges(item)
+                      : undefined
+                }
+              />
+            )
+          }}
+          ListEmptyComponent={
+            q.isPending ? (
+              <Busy round />
+            ) : q.isError ? (
+              <Failure retry={() => void q.refetch()} />
+            ) : (
+              <Empty
+                icon={Clock3}
+                title="Nothing here yet"
+                body="What you and your agents do shows up here."
+              />
+            )
+          }
+          ListFooterComponent={
+            !q.data ? undefined : q.isFetchNextPageError ? (
+              <Failure retry={() => void q.fetchNextPage()} />
+            ) : q.hasNextPage ? (
+              <Busy round />
+            ) : undefined
+          }
+        />
+      </Pinned>
       {picking === "space" && (
         <SpaceFilterSheet
           title="Show"

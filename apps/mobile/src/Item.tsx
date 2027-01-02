@@ -6,6 +6,7 @@ import Check from "lucide-react-native/icons/check"
 import type { ThreadMessage } from "../../../packages/types/src/threads"
 import { answerPlaceholder, noteHint } from "../../web/src/lib/question-words"
 import { request, RequestError } from "./device"
+import { Between } from "./edges"
 import { holdSend, justAnswered } from "./held"
 import { Asks, ItemFrame, ItemPlace } from "./ItemFrame"
 import { useTyping } from "./KeyboardRoom"
@@ -44,10 +45,10 @@ import { Busy, Failure } from "./states"
 import { Swipe } from "./Swipe"
 import {
   Action,
+  Bar,
   Empty,
   layout as s,
   sheetGone,
-  Top,
   useColors,
   useLarge,
 } from "./ui"
@@ -106,7 +107,6 @@ export function carrying(nav: ItemNav, id: string): ItemNav {
 /** The Inbox one thing at a time: what is answered makes way for the next. */
 export function ItemScreen({ route, navigation }: Screen<"Item">) {
   const pending = usePending()
-  const c = useColors()
   const { rows } = pending
   const [id, show] = useState(route.params.id)
   // Back from a Doc, which says what comes next.
@@ -150,16 +150,9 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
   }
   return (
     <>
-      <Top
+      <Bar
         title="Inbox"
-        right={
-          rows.length > 1 && (
-            <Text style={[s.detail, { color: c.muted, marginRight: 10 }]}>
-              {at + 1} of {rows.length}
-            </Text>
-          )
-        }
-        back={() => navigation.goBack()}
+        note={rows.length > 1 ? `${at + 1} of ${rows.length}` : undefined}
       />
       {row ? (
         <View style={s.fill} onStartShouldSetResponderCapture={justAnswered}>
@@ -189,12 +182,16 @@ export function ItemScreen({ route, navigation }: Screen<"Item">) {
             }}
           />
         </View>
-      ) : pending.data ? (
-        <Empty icon={Check} title="You’re all caught up" />
-      ) : pending.isError ? (
-        <Failure retry={() => void pending.refetch()} />
       ) : (
-        <Busy round />
+        <Between>
+          {pending.data ? (
+            <Empty icon={Check} title="You’re all caught up" />
+          ) : pending.isError ? (
+            <Failure retry={() => void pending.refetch()} />
+          ) : (
+            <Busy round />
+          )}
+        </Between>
       )}
     </>
   )

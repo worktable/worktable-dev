@@ -19,7 +19,8 @@ import {
   useRead,
   useSpaces,
 } from "./session"
-import { Busy, Failure, createListStyle, Refresh } from "./states"
+import { Between } from "./edges"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   edge,
@@ -137,15 +138,19 @@ export function Home({
     [places.rows]
   )
   if (!home.data || !places.data)
-    return home.isError || places.isError ? (
-      <Failure
-        retry={() => {
-          void home.refetch()
-          void places.refetch()
-        }}
-      />
-    ) : (
-      <Busy round />
+    return (
+      <Between>
+        {home.isError || places.isError ? (
+          <Failure
+            retry={() => {
+              void home.refetch()
+              void places.refetch()
+            }}
+          />
+        ) : (
+          <Busy round />
+        )}
+      </Between>
     )
   const runs = home.data.runs.filter((run) => spaces.has(run.spaceId))
   const active = (home.data.places ?? []).filter(
@@ -164,13 +169,13 @@ export function Home({
     <PageScroll
       ref={list}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={createListStyle}
+      contentContainerStyle={listStyle}
       refreshControl={<Refresh {...pull} />}
     >
       <Text
         accessibilityRole="header"
         maxFontSizeMultiplier={fit(hello, 26)}
-        style={[s.display, s.inset, { color: c.ink, marginTop: 22 }]}
+        style={[s.display, s.inset, { color: c.ink, marginTop: 14 }]}
       >
         {hello}
       </Text>

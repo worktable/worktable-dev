@@ -30,7 +30,7 @@ import {
   useSpaces,
   type Conversation,
 } from "./session"
-import { Busy, Failure, createListStyle, Notice, Refresh } from "./states"
+import { Busy, Failure, listStyle, Notice, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import { Actions } from "./actions"
 import { nextThreadDraft } from "./drafts"
@@ -50,13 +50,14 @@ import {
   SpaceIcon,
   WorktableTile,
   Time,
-  Top,
+  Bar,
   Under,
   layout as s,
   useFit,
   useLarge,
   useColors,
 } from "./ui"
+import { Between } from "./edges"
 import { Filter, Filters } from "./Filters"
 
 const views = [
@@ -439,7 +440,12 @@ export function Threads({
         : nav.push("Conversation", target(thread)),
     [choose, nav]
   )
-  if (q.isError && !q.data) return <Failure retry={() => void q.refetch()} />
+  if (q.isError && !q.data)
+    return (
+      <Between>
+        <Failure retry={() => void q.refetch()} />
+      </Between>
+    )
   return (
     <>
       <FlatList
@@ -449,7 +455,7 @@ export function Threads({
         ItemSeparatorComponent={FaceDivider}
         keyExtractor={(item) => item.id}
         refreshControl={<Refresh {...pull} />}
-        contentContainerStyle={createListStyle}
+        contentContainerStyle={listStyle}
         ListHeaderComponent={
           <>
             {head}
@@ -546,7 +552,7 @@ export function Destination({ navigation, route }: Screen<"Destination">) {
   const { note } = route.params
   return (
     <>
-      <Top title="Use in a Thread" back={() => navigation.goBack()} />
+      <Bar title="Use in a Thread" />
       <Threads
         nav={navigation}
         head={

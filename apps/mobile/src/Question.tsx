@@ -15,6 +15,7 @@ import {
 } from "../../../packages/types/src/thread-questions"
 import { answerPlaceholder } from "../../web/src/lib/question-words"
 import { ViewerBar, ViewerFoot } from "./FilePreview"
+import { Floating } from "./Glass"
 import { AnswerTile, ItemPlace } from "./ItemFrame"
 import { QuestionFiles } from "./QuestionFiles"
 import type { Questions } from "./questions"
@@ -368,7 +369,7 @@ export function AnswerBox({
   // Never so tall that Send is out of reach.
   const most = Math.min(useGrown(140), useWindowDimensions().height * 0.3)
   return (
-    <View
+    <Floating
       style={[
         s.row,
         {
@@ -376,9 +377,6 @@ export function AnswerBox({
           alignItems: "flex-end",
           padding: 3,
           borderRadius: 26,
-          borderWidth: 1,
-          borderColor: c.edge,
-          backgroundColor: c.raised,
         },
       ]}
     >
@@ -411,6 +409,6 @@ export function AnswerBox({
           send()
         }}
       />
-    </View>
+    </Floating>
   )
 }

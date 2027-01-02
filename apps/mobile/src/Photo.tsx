@@ -1,19 +1,18 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useRef, useState } from "react"
 import {
   ActivityIndicator,
   Animated,
   Image,
   Platform,
   ScrollView,
-  Text,
   View,
   type GestureResponderEvent,
 } from "react-native"
-import X from "lucide-react-native/icons/x"
-import { Action } from "./controls"
+import { ViewerTop } from "./bars"
 import { layout } from "./layout"
 import { ease } from "./motion"
 import { FullScreen } from "./Sheet"
+import { takesTouch } from "./Swipe"
 
 function ZoomPhoto({
   uri,
@@ -124,47 +123,7 @@ function ZoomPhoto({
   )
 }
 export const isPhoto = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
-/** Over what is open whole: which one it is, what can be done, and Close. */
-export function PhotoBar({
-  title,
-  sub,
-  tone = "#fff",
-  actions,
-  close,
-}: {
-  title?: string
-  sub?: string
-  tone?: string
-  actions?: ReactNode
-  close: () => void
-}) {
-  return (
-    <View style={[layout.bar, { paddingRight: 6 }]}>
-      <View style={[layout.fill, { paddingLeft: 12 }]}>
-        {!!title && (
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.4}
-            accessibilityRole="header"
-            style={[layout.label, { color: tone }]}
-          >
-            {title}
-          </Text>
-        )}
-        {!!sub && (
-          <Text
-            maxFontSizeMultiplier={1.4}
-            style={[layout.small, { color: tone, opacity: 0.7 }]}
-          >
-            {sub}
-          </Text>
-        )}
-      </View>
-      {actions}
-      <Action compact icon={X} label="Close" tone={tone} onPress={close} />
-    </View>
-  )
-}
+
 /** A picture to look at closely. Without a `uri` it is on its way. */
 export function PhotoZoom({
   uri,
@@ -197,14 +156,16 @@ export function PhotoZoom({
         if (contentOffset.y < -70 && (zoomScale ?? 1) <= 1.01) close()
       }}
     >
-      <Image source={{ uri }} resizeMode="contain" style={{ flex: 1 }} />
+      <View {...takesTouch} style={layout.fill}>
+        <Image source={{ uri }} resizeMode="contain" style={{ flex: 1 }} />
+      </View>
     </ScrollView>
   )
 }
 export function Photo({ uri, close }: { uri: string; close: () => void }) {
   return (
     <FullScreen dark close={close}>
-      <PhotoBar close={close} />
+      <ViewerTop dark close={close} />
       <PhotoZoom uri={uri} close={close} />
     </FullScreen>
   )

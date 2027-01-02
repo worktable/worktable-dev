@@ -67,6 +67,8 @@ declare class Device extends NativeModule<{
   startIn(look: "light" | "dark" | "auto"): Promise<void>
   /** Android 10 and later: put a copy where the phone keeps downloads. */
   saveFile(uri: string, name: string): Promise<void>
+  /** iOS only: what VoiceOver calls each icon in the tab bar. */
+  nameTabs(names: string[]): Promise<void>
   /** Each page's width for a height of one. */
   pdfPages(uri: string): Promise<number[]>
   /** A picture of one page. */

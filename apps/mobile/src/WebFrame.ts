@@ -54,10 +54,10 @@ if (window.top === window) {
   ${size === 1 ? "" : `document.documentElement.style.webkitTextSizeAdjust = "${Math.round(size * 100)}%";`}
   window.__worktableApp = ${JSON.stringify({ nonce, theme, prints: Platform.OS === "android" })};
   const embedded = () => document.documentElement.dataset.worktableEmbed === "1";
-  const tell = (ready) => window.ReactNativeWebView?.postMessage(JSON.stringify({
-    worktable: 1, nonce: ${JSON.stringify(nonce)}, type: "page",
-    embedded: embedded(), ready
+  const post = (message) => window.ReactNativeWebView?.postMessage(JSON.stringify({
+    worktable: 1, nonce: ${JSON.stringify(nonce)}, ...message
   }));
+  const tell = (ready) => post({ type: "page", embedded: embedded(), ready });
   // A Doc's text comes with the page and covers it until the page has its own.
   const early = () => document.querySelector("#worktable-opening-preview:not(:empty)");
   const logo = () => !early() && document.querySelector(".initial-loader");
@@ -69,6 +69,32 @@ if (window.top === window) {
     view()?.querySelector("[data-document-loading]");
   const loading = () => logo() || bars() || (view() && !view().textContent.trim() &&
     !view().querySelector("img, canvas, iframe, video, svg, input, button"));
+  // The name a page starts with, for as long as it is in sight.
+  const named = () => {
+    let last, due, pane;
+    const say = () => {
+      due = undefined;
+      const first = view()?.querySelector("h1");
+      const at = first?.getBoundingClientRect();
+      const text = at?.bottom > 12 ? first.textContent.trim() : "";
+      // Names of tabs can stay at the top, and nothing goes by under those.
+      const away = !!at?.width && !!pane?.contains(first) && pane.scrollTop > 4 &&
+        !view().querySelector("[data-sticky-tabs]");
+      if (last === text + away) return;
+      last = text + away;
+      post({ type: "heading", text, away });
+    };
+    const soon = () => { due ??= requestAnimationFrame(say); };
+    addEventListener("scroll", ({ target }) => {
+      const moved = target === document ? document.scrollingElement : target;
+      if (moved?.querySelector?.("h1")) pane = moved;
+      soon();
+    }, { capture: true, passive: true });
+    new MutationObserver(soon).observe(document.body, {
+      childList: true, subtree: true, characterData: true
+    });
+    say();
+  };
   const shown = () => {
     // This runs twice in a page. What has been shown isn't covered again.
     if (window.__worktableShown || !embedded()) return tell(true);
@@ -81,6 +107,7 @@ if (window.top === window) {
       window.__worktableShown = true;
       watch.disconnect();
       clearInterval(last);
+      named();
       tell(true);
     };
     const check = () => {

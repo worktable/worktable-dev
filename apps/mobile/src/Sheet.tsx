@@ -37,6 +37,7 @@ import {
 } from "react-native-safe-area-context"
 import { Action, PressRow, TextField } from "./controls"
 import { Covered, useCover, useCovers } from "./covered"
+import { glassy } from "./Glass"
 import { layout, radius, useFit, useLarge } from "./layout"
 import { ease, useStill } from "./motion"
 import { Notices } from "./Notice"
@@ -154,7 +155,7 @@ export function FullScreen({
           >
             <SafeAreaView style={layout.fill}>{children}</SafeAreaView>
             {swipe.edge}
-            <Notices />
+            <Notices modal />
           </SafeAreaProvider>
         </Animated.View>
       </Modal>
@@ -206,6 +207,12 @@ export function SheetField(props: ComponentProps<typeof TextInput>) {
   )
 }
 
+/** From iOS 26, a sheet stands clear of the edges. */
+const gap = glassy ? 8 : 0
+const corner = glassy ? 34 : Platform.OS === "android" ? 28 : radius.sheet
+/** As round as a phone with a round screen, so the space beside it is even. */
+const nested = 54
+
 /**
  * What comes up over a screen. One that leads on, such as from a menu to a name
  * to type, stays the same Sheet with other things in it, so it doesn't close
@@ -231,6 +238,7 @@ export function Sheet({
 }) {
   const c = useColors(),
     insets = useSafeAreaInsets()
+  const round = glassy && insets.bottom ? nested : corner
   useCloseOnLeave(close)
   useCover()
   const covers = useCovers()
@@ -257,11 +265,11 @@ export function Sheet({
   if (ready && !opened) open(true)
   useLayoutEffect(() => {
     if (!opened) return
-    y.setValue(height)
+    y.setValue(height + gap)
     rise()
     // Only as it opens: what it holds can change its height later.
   }, [opened])
-  const leave = () => settle(height, close)
+  const leave = () => settle(height + gap, close)
   const pull = (can: () => boolean) =>
     PanResponder.create({
       // A Modal takes every touch as it starts, unless something in it does.
@@ -331,15 +339,24 @@ export function Sheet({
             ),
             maxHeight: "85%",
             // On a tablet, or a phone on its side, rows this long are far apart.
-            width: "100%",
-            maxWidth: 640,
+            width: Math.min(640, width - 2 * gap),
             alignSelf: "center",
             backgroundColor: c.card,
-            borderTopLeftRadius: radius.sheet,
-            borderTopRightRadius: radius.sheet,
+            borderTopLeftRadius: round,
+            borderTopRightRadius: round,
+            borderCurve: "continuous",
             paddingBottom: Math.max(16, insets.bottom),
             borderColor: c.line,
             borderTopWidth: StyleSheet.hairlineWidth,
+            ...(glassy && {
+              marginBottom: gap,
+              paddingBottom: 16,
+              borderBottomLeftRadius: round,
+              borderBottomRightRadius: round,
+              borderWidth: StyleSheet.hairlineWidth,
+              // A row held down stays inside the corners.
+              overflow: "hidden",
+            }),
           }}
         >
           <View {...top}>
@@ -408,7 +425,7 @@ export function Sheet({
             <View style={[layout.inset, { paddingTop: 10 }]}>{footer}</View>
           )}
         </Animated.View>
-        <Notices />
+        <Notices modal />
       </KeyboardAvoidingView>
     </Modal>
   )

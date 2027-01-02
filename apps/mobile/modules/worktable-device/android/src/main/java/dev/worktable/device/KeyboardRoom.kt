@@ -8,7 +8,6 @@ import android.widget.ScrollView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -18,8 +17,7 @@ import kotlin.math.min
 /**
  * Makes room for the keyboard on every page. The app draws behind the system
  * bars, so Android no longer does. A page whose field is in a [KeyboardRoom]
- * moves with the keyboard. Any other gets shorter by it. The tab bar stays
- * where it is, behind the keyboard.
+ * moves with the keyboard. Any other gets shorter by it.
  */
 class Keyboard private constructor(private val content: View) :
   WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
@@ -27,19 +25,6 @@ class Keyboard private constructor(private val content: View) :
   private var moving = false
   private var elsewhere = false
   private var room: KeyboardRoom? = null
-  private var tabs: View? = null
-
-  /** How much of the keyboard's height is the tab bar's, which no page needs. */
-  private fun tabsHeight(): Int {
-    if (tabs?.isAttachedToWindow != true) tabs = tabsIn(content)
-    return tabs?.takeIf { it.isShown }?.height ?: 0
-  }
-
-  private fun tabsIn(view: View): View? {
-    if (view is BottomNavigationView) return view
-    if (view is ViewGroup) for (i in 0 until view.childCount) tabsIn(view.getChildAt(i))?.let { return it }
-    return null
-  }
 
   /** The room with the cursor in it. Closing a keyboard can take the cursor first. */
   private fun find(): KeyboardRoom? {
@@ -62,7 +47,7 @@ class Keyboard private constructor(private val content: View) :
       room?.follow(0)
       room = now
     }
-    val rest = if (now == null && tall > 0) max(0, tall - tabsHeight()) else 0
+    val rest = if (now == null) tall else 0
     if (content.paddingBottom != rest) content.setPadding(0, 0, 0, rest)
     if (!moving) now?.follow(tall)
   }
@@ -108,16 +93,14 @@ class Keyboard private constructor(private val content: View) :
       val again = { ViewCompat.getRootWindowInsets(content)?.let { keyboard.apply(keyboard.height(it)) } }
       content.viewTreeObserver.addOnGlobalFocusChangeListener { _, now -> if (now != null) again() }
       content.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) again() }
-      // So can the tab bar come and go.
-      content.viewTreeObserver.addOnGlobalLayoutListener { if (keyboard.ime > 0) again() }
     }
   }
 }
 
 /**
- * What scrolls, and under it the bar someone writes in. As the keyboard opens,
- * both move up with it instead of being laid out again, so nothing jumps. What
- * that takes out of sight at the top can still be scrolled to.
+ * What scrolls, and over its end the bar someone writes in. As the keyboard
+ * opens, both move up with it instead of being laid out again, so nothing jumps.
+ * What that takes out of sight at the top can still be scrolled to.
  */
 class KeyboardRoom(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   /** How far each has moved, once the keyboard is still. React Native finds touches by it. */
@@ -131,6 +114,11 @@ class KeyboardRoom(context: Context, appContext: AppContext) : ExpoView(context,
   /** How much of the top of what scrolls is out of sight. */
   var hidden = 0f
     private set
+
+  init {
+    // What scrolls goes on past the end of this, behind the phone's own bar.
+    clipChildren = false
+  }
 
   // React Native lays both out. The view under this one would stack them its own way.
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Unit
@@ -179,9 +167,16 @@ class KeyboardRoom(context: Context, appContext: AppContext) : ExpoView(context,
     else if (scroll.scrollY == 0) {
       var first = content.height
       for (i in 0 until content.childCount) content.getChildAt(i).let { if (it.height > 0) first = min(first, it.top) }
-      free = max(0f, first - margin)
+      free = max(0f, first - margin - behind())
     }
     return free
+  }
+
+  /** How much of what scrolls is behind the bar, wherever both have moved. */
+  private fun behind(): Int {
+    val list = getChildAt(0) ?: return 0
+    val bar = getChildAt(1) ?: return 0
+    return max(0, list.bottom - bar.top)
   }
 
   /** Lets the list scroll as much further as has gone out of sight. */

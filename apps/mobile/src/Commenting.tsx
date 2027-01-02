@@ -4,6 +4,7 @@ import { randomUUID } from "expo-crypto"
 import X from "lucide-react-native/icons/x"
 import type { DraftComment } from "../../../packages/types/src/thread-compose"
 import { useKeepComment } from "./drafts"
+import { Floating } from "./Glass"
 import { useRoom } from "./KeyboardRoom"
 import { QuoteSource } from "./RichMessage"
 import {
@@ -73,15 +74,12 @@ export function CommentBox({
     }
   }, [])
   return (
-    <View
+    <Floating
       style={{
         marginHorizontal: 12,
         marginBottom: 10,
         borderRadius: radius.sheet,
         padding: 10,
-        backgroundColor: c.raised,
-        borderColor: c.edge,
-        borderWidth: 1,
       }}
     >
       <View style={s.row}>
@@ -137,6 +135,6 @@ export function CommentBox({
           onPress={close}
         />
       </View>
-    </View>
+    </Floating>
   )
 }

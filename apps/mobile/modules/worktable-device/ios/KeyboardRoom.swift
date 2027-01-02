@@ -1,7 +1,7 @@
 import ExpoModulesCore
 import UIKit
 
-/// What scrolls, and under it the bar someone writes in. Both move with the
+/// What scrolls, and over its end the bar someone writes in. Both move with the
 /// keyboard, also while a finger drags it down, instead of being laid out again.
 /// What that takes out of sight at the top can still be scrolled to. Android's
 /// `KeyboardRoom` works the same way.
@@ -138,7 +138,14 @@ final class KeyboardRoom: ExpoView {
     // iOS puts views of its own in there too, and takes them out again.
     let rows = scroll.subviews.compactMap { $0.subviews.first?.subviews }.max { $0.count < $1.count }
     let first = rows?.filter { $0.frame.height > 0 }.map(\.frame.minY).min()
-    return max(0, (first ?? scroll.contentSize.height) - margin)
+    return max(0, (first ?? scroll.contentSize.height) - margin - behind)
+  }
+
+  /// How much of what scrolls is behind the bar, wherever both have moved.
+  private var behind: CGFloat {
+    guard subviews.count > 1 else { return 0 }
+    let list = subviews[0], bar = subviews[1]
+    return max(0, list.center.y + list.bounds.height / 2 - (bar.center.y - bar.bounds.height / 2))
   }
 
   /// Lets the list scroll as much further as has gone out of sight.

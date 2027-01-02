@@ -27,6 +27,7 @@ public class WorktableDeviceModule: Module {
     }
 
     View(KeyboardRoom.self) { Events("onMove") }
+    View(NoBlur.self) {}
     View(SelectWords.self) {
       Events("onWords", "onChoice")
       Prop("tint") { (view: SelectWords, tint: Int) in view.tint = color(tint) }
@@ -44,6 +45,10 @@ public class WorktableDeviceModule: Module {
       Prop("marks") { (view: TextMarks, marks: [[Double]]) in view.marks = marks.compactMap(Mark.init) }
       Prop("text") { (view: TextMarks, _: String) in view.setNeedsLayout() }
     }
+
+    AsyncFunction("nameTabs") { (names: [String]) in
+      MainActor.assumeIsolated { nameTabs(names) }
+    }.runOnQueue(.main)
 
     AsyncFunction("prepareLocalNotes") { () throws in
       let files = FileManager.default

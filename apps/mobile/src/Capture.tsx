@@ -8,16 +8,17 @@ import StickyNote from "lucide-react-native/icons/sticky-note"
 import Trash2 from "lucide-react-native/icons/trash-2"
 import X from "lucide-react-native/icons/x"
 import { launchImageLibraryAsync } from "expo-image-picker"
+import { Pinned } from "./edges"
 import type { Note } from "./model.ts"
 import { photoUri, removeNote, saveNote, updateNote } from "./device"
 import {
   Action,
+  Bar,
   layout as s,
   TextField,
   Photo,
   radius,
   RowLink,
-  Top,
   useColors,
 } from "./ui"
 
@@ -127,117 +128,133 @@ export function Capture({
   }
   return (
     <View style={s.fill}>
-      <Top
+      <Bar
         title={item ? "Private Note" : "New Note"}
         back={cancel}
-        right={
-          item && !dirty ? (
-            <Action
-              icon={Trash2}
-              compact
-              label="Delete Note"
-              onPress={remove}
-            />
-          ) : (
-            <Action
-              label={busy ? "Saving…" : "Save"}
-              disabled={!dirty || busy || (!text.trim() && !photo)}
-              onPress={save}
-            />
+        acts={[
+          item && !dirty
+            ? {
+                label: "Delete Note",
+                icon: Trash2,
+                symbol: "trash",
+                onPress: remove,
+              }
+            : {
+                label: busy ? "Saving…" : "Save",
+                main: true,
+                disabled: !dirty || busy || (!text.trim() && !photo),
+                onPress: () => void save(),
+              },
+        ]}
+      />
+      <Pinned
+        foot={
+          (!!problem || (!!useInThread && !dirty) || (!item && !photo)) && (
+            <>
+              {!!problem && (
+                <Text
+                  accessibilityRole="alert"
+                  style={[
+                    s.inset,
+                    s.body,
+                    { color: c.warning, paddingVertical: 8 },
+                  ]}
+                >
+                  {problem}
+                </Text>
+              )}
+              {!!useInThread && !dirty && (
+                <View style={[s.inset, { paddingVertical: 12 }]}>
+                  <Action
+                    label="Use in a Thread"
+                    onPress={useInThread}
+                    primary
+                  />
+                </View>
+              )}
+              {!item && !photo && (
+                <View style={{ paddingHorizontal: 6, paddingVertical: 4 }}>
+                  <Action
+                    label="Add Photo"
+                    icon={ImagePlus}
+                    onPress={pick}
+                    disabled={busy}
+                  />
+                </View>
+              )}
+            </>
           )
         }
-      />
-      <PageScroll
-        contentContainerStyle={[
-          s.inset,
-          { flexGrow: 1, gap: 16, paddingTop: 10 },
-        ]}
-        keyboardShouldPersistTaps="handled"
       >
-        <Text style={[s.small, { color: c.muted }]}>On this phone</Text>
-        {photo && (
-          <View>
-            <Pressable
-              onPress={() => show(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Preview photo"
-            >
-              <Image
-                source={{ uri: photo }}
-                accessibilityLabel="Attached photo"
-                resizeMode="contain"
-                style={{
-                  backgroundColor: c.press,
-                  height: 230,
-                  borderRadius: radius.control,
-                }}
-                onError={() => setProblem("Couldn’t display this photo.")}
-              />
-            </Pressable>
-            {preview && <Photo uri={photo} close={() => show(false)} />}
-            {!item && (
-              <View
-                style={{
-                  position: "absolute",
-                  right: 8,
-                  top: 8,
-                  borderRadius: radius.sheet,
-                  backgroundColor: c.paper,
-                }}
-              >
-                <Action
-                  icon={X}
-                  compact
-                  label="Remove Photo"
-                  onPress={() => {
-                    setPhoto(undefined)
-                    setProblem("")
-                  }}
-                />
-              </View>
-            )}
-          </View>
-        )}
-        <TextField
-          multiline
-          selectionColor={c.focus}
-          autoFocus={!item}
-          editable={!busy}
-          value={text}
-          onChangeText={setText}
-          textAlignVertical="top"
-          style={[
-            s.label,
-            { lineHeight: 25, color: c.ink, minHeight: 164, flexGrow: 1 },
+        <PageScroll
+          contentContainerStyle={[
+            s.inset,
+            { flexGrow: 1, gap: 16, paddingTop: 10 },
           ]}
-          accessibilityLabel="Private note"
-          placeholder="What’s on your mind?"
-          placeholderTextColor={c.muted}
-        />
-      </PageScroll>
-      {!!problem && (
-        <Text
-          accessibilityRole="alert"
-          style={[s.inset, s.body, { color: c.warning }]}
+          keyboardShouldPersistTaps="handled"
         >
-          {problem}
-        </Text>
-      )}
-      {!!useInThread && !dirty && (
-        <View style={[s.inset, { paddingVertical: 12 }]}>
-          <Action label="Use in a Thread" onPress={useInThread} primary />
-        </View>
-      )}
-      {!item && !photo && (
-        <View style={{ paddingHorizontal: 6, paddingVertical: 4 }}>
-          <Action
-            label="Add Photo"
-            icon={ImagePlus}
-            onPress={pick}
-            disabled={busy}
+          <Text style={[s.small, { color: c.muted }]}>On this phone</Text>
+          {photo && (
+            <View>
+              <Pressable
+                onPress={() => show(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Preview photo"
+              >
+                <Image
+                  source={{ uri: photo }}
+                  accessibilityLabel="Attached photo"
+                  resizeMode="contain"
+                  style={{
+                    backgroundColor: c.press,
+                    height: 230,
+                    borderRadius: radius.control,
+                  }}
+                  onError={() => setProblem("Couldn’t display this photo.")}
+                />
+              </Pressable>
+              {preview && <Photo uri={photo} close={() => show(false)} />}
+              {!item && (
+                <View
+                  style={{
+                    position: "absolute",
+                    right: 8,
+                    top: 8,
+                    borderRadius: radius.sheet,
+                    backgroundColor: c.paper,
+                  }}
+                >
+                  <Action
+                    icon={X}
+                    compact
+                    label="Remove Photo"
+                    onPress={() => {
+                      setPhoto(undefined)
+                      setProblem("")
+                    }}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+          <TextField
+            multiline
+            selectionColor={c.focus}
+            autoFocus={!item}
+            editable={!busy}
+            value={text}
+            onChangeText={setText}
+            textAlignVertical="top"
+            style={[
+              s.label,
+              { lineHeight: 25, color: c.ink, minHeight: 164, flexGrow: 1 },
+            ]}
+            accessibilityLabel="Private note"
+            placeholder="What’s on your mind?"
+            placeholderTextColor={c.muted}
           />
-        </View>
-      )}
+        </PageScroll>
+      </Pinned>
     </View>
   )
 }

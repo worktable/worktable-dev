@@ -6,11 +6,12 @@ import Ellipsis from "lucide-react-native/icons/ellipsis"
 import Layers from "lucide-react-native/icons/layers"
 import type { HomeFeed, HomePlace } from "../../../packages/types/src/activity"
 import { useArrangement } from "./arrange"
+import { Between } from "./edges"
 import { arranged, spaceRows, type Row } from "./model"
 import type { Nav } from "./navigation"
 import { homeFeed, usePull, useRead, useSpaces } from "./session"
 import { GroupSheet, SpaceSheet } from "./SpaceSheet"
-import { Busy, Failure, createListStyle, Refresh } from "./states"
+import { Busy, Failure, listStyle, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
 import {
   Action,
@@ -104,13 +105,18 @@ export function Spaces({ nav }: { nav: Nav }) {
     () => new Map(home.data?.places?.map((place) => [place.id, place])),
     [home.data]
   )
-  if (q.isError && !q.data) return <Failure retry={() => void q.refetch()} />
+  if (q.isError && !q.data)
+    return (
+      <Between>
+        <Failure retry={() => void q.refetch()} />
+      </Between>
+    )
   return (
     <>
       <SectionList
         renderScrollComponent={renderPageScroll}
         ref={list}
-        contentContainerStyle={createListStyle}
+        contentContainerStyle={listStyle}
         sections={sections}
         stickySectionHeadersEnabled={false}
         keyExtractor={(row) => row.path}

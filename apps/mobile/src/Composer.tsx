@@ -1,4 +1,5 @@
 import { threadMentionSegments } from "../../../packages/types/src/thread-chat"
+import { Floating } from "./Glass"
 import { useRoom } from "./KeyboardRoom"
 import { useMarks } from "./marks"
 import { PasteArea } from "./PasteArea"
@@ -466,7 +467,10 @@ export function Composer({
     />
   )
   return (
-    <View style={{ paddingHorizontal: 12, paddingBottom: 9, paddingTop: 6 }}>
+    <View
+      pointerEvents="box-none"
+      style={{ paddingHorizontal: 12, paddingBottom: 9, paddingTop: 6 }}
+    >
       <Queued
         jobs={outgoing}
         path={path}
@@ -534,17 +538,25 @@ export function Composer({
       {!!error && (
         <Text
           accessibilityRole="alert"
-          style={[s.detail, { padding: 8, color: c.warning }]}
+          style={[
+            s.detail,
+            {
+              marginBottom: 6,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: radius.card,
+              overflow: "hidden",
+              color: c.warning,
+              backgroundColor: c.raised,
+            },
+          ]}
         >
           {error}
         </Text>
       )}
-      <View
+      <Floating
         style={{
           borderRadius: expanded ? 23 : 26,
-          borderColor: c.edge,
-          borderWidth: 1,
-          backgroundColor: c.raised,
           padding: 3,
           ...(room ? { maxHeight: tallest } : {}),
         }}
@@ -720,7 +732,10 @@ export function Composer({
               multiline
               accessibilityLabel="Message"
               value={draft.text}
-              editable={!loading}
+              // An iPhone keeps its keyboard up only for a field that asks as it
+              // comes on screen, which is before the draft has been read.
+              autoFocus={eager && Platform.OS === "ios"}
+              editable={!loading || (eager && Platform.OS === "ios")}
               placeholder={
                 questions
                   ? answerPlaceholder(questions.question)
@@ -777,7 +792,7 @@ export function Composer({
             {submit}
           </View>
         )}
-      </View>
+      </Floating>
       {menu === "schedule" && (
         <Sheet close={() => show(undefined)}>
           <Choice icon={Send} label="Send Now" onPress={() => send()} />

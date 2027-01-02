@@ -3,24 +3,46 @@ import {
   useContext,
   useEffect,
   type ComponentRef,
+  type ReactNode,
   type RefObject,
 } from "react"
 import type { FlatList, ScrollView, SectionList } from "react-native"
 import { useStill } from "./motion"
-import type { NativeBottomTabNavigationProp } from "@react-navigation/bottom-tabs/unstable"
 import type { Page, Row } from "./model"
 
-export type Destinations = Record<Exclude<Page, "Notes">, undefined>
-export type TabsNav = NativeBottomTabNavigationProp<Destinations>
+/** The tab bar's places. An iPhone has Search among them. */
+export type Destinations = Record<Exclude<Page, "Notes"> | "Search", undefined>
+export type PlacesProps = {
+  initial: keyof Destinations
+  /** How many things in the Inbox wait for someone. */
+  waiting: number
+  /** Starts something new from the place that is open. */
+  create: (from: keyof Destinations) => void
+  /** The place that is open was pressed once more. */
+  again: (place: keyof Destinations) => void
+  page: (place: keyof Destinations) => ReactNode
+}
+
+/** Makes the other places once the first is there, so that they open at once. */
+export function useReady(
+  navigation: { preload: (place: keyof Destinations) => void },
+  places: readonly (keyof Destinations)[],
+  on = true
+) {
+  useEffect(() => {
+    if (!on) return
+    const timers = places.map((place, index) =>
+      setTimeout(() => navigation.preload(place), 1200 + 400 * index)
+    )
+    return () => timers.forEach(clearTimeout)
+  }, [navigation, places, on])
+}
 
 type Scrollable =
   FlatList<any> | ComponentRef<typeof ScrollView> | SectionList<Row, any>
 
-/** A full-screen viewer or embedded modal owns the entire screen. */
-export const TabCover = createContext<(cover: boolean) => void>(() => {})
-
 /** What a tab does when it is tapped while already open. */
-export const TopContext = createContext<Map<Page, () => void> | null>(null)
+export const TopContext = createContext<Map<string, () => void> | null>(null)
 export function useScrollTop(
   page: Page,
   list: RefObject<Scrollable | null>,

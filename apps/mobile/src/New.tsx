@@ -7,6 +7,7 @@ import MessagesSquare from "lucide-react-native/icons/messages-square"
 import UserRoundX from "lucide-react-native/icons/user-round-x"
 import X from "lucide-react-native/icons/x"
 import { Composer } from "./Composer"
+import { Pinned } from "./edges"
 import { KeyboardRoom } from "./KeyboardRoom"
 import type { Screen } from "./navigation"
 import { nextThreadDraft, useEarlierDraft } from "./drafts"
@@ -20,6 +21,7 @@ import {
 import { Busy, Failure } from "./states"
 import {
   Avatar,
+  Bar,
   WorktableTile,
   Empty,
   FaceDivider,
@@ -29,7 +31,6 @@ import {
   SectionTitle,
   Sheet,
   SpaceIcon,
-  Top,
   layout as s,
   useColors,
   useFit,
@@ -61,137 +62,162 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
     spaces.rows.find((r) => r.spaceId === space)?.title || workspace.name
   return (
     <>
-      <Top title="New Thread" back={() => nav.goBack()} />
-      <PressRow
-        accessibilityLabel={"Change location, " + title}
-        onPress={() => setChoose(true)}
-        style={s.item}
+      <Bar title="New Thread" />
+      <Pinned
+        tall={54}
+        row={
+          <>
+            <PressRow
+              accessibilityLabel={"Change location, " + title}
+              onPress={() => setChoose(true)}
+              style={s.item}
+            >
+              <Text style={[s.label, { color: c.muted, minWidth: 26 }]}>
+                In
+              </Text>
+              {space && spaces.rows.some((r) => r.spaceId === space) ? (
+                <SpaceIcon
+                  row={spaces.rows.find((r) => r.spaceId === space)!}
+                />
+              ) : (
+                <WorktableTile size={36} />
+              )}
+              <Text
+                style={[s.fill, s.label, { color: c.ink }]}
+                numberOfLines={large ? 2 : 1}
+                maxFontSizeMultiplier={fit(title, 16, 190)}
+              >
+                {title}
+              </Text>
+              <ChevronDown size={18} color={c.muted} />
+            </PressRow>
+            {participant !== undefined && (
+              <PressRow
+                accessibilityLabel={
+                  "Change recipient, " + (participant?.name ?? "No One")
+                }
+                onPress={() => pick(undefined)}
+                style={[
+                  s.item,
+                  {
+                    borderColor: c.line,
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                  },
+                ]}
+              >
+                <Text style={[s.label, { color: c.muted, minWidth: 26 }]}>
+                  To
+                </Text>
+                {participant && (
+                  <Avatar
+                    name={participant.name}
+                    id={participant.id}
+                    platform={participant.platform}
+                    icon={participant.icon}
+                  />
+                )}
+                <Text
+                  style={[s.fill, s.label, { color: c.ink }]}
+                  numberOfLines={large ? 2 : 1}
+                  maxFontSizeMultiplier={fit(
+                    participant?.name ?? "No One",
+                    16,
+                    190
+                  )}
+                >
+                  {participant?.name ?? "No One"}
+                </Text>
+                <X size={18} color={c.muted} />
+              </PressRow>
+            )}
+          </>
+        }
       >
-        <Text style={[s.label, { color: c.muted, minWidth: 26 }]}>In</Text>
-        {space && spaces.rows.some((r) => r.spaceId === space) ? (
-          <SpaceIcon row={spaces.rows.find((r) => r.spaceId === space)!} />
-        ) : (
-          <WorktableTile size={36} />
-        )}
-        <Text
-          style={[s.fill, s.label, { color: c.ink }]}
-          numberOfLines={large ? 2 : 1}
-          maxFontSizeMultiplier={fit(title, 16, 190)}
-        >
-          {title}
-        </Text>
-        <ChevronDown size={18} color={c.muted} />
-      </PressRow>
-      {participant !== undefined && (
-        <PressRow
-          accessibilityLabel={
-            "Change recipient, " + (participant?.name ?? "No One")
-          }
-          onPress={() => pick(undefined)}
-          style={[
-            s.item,
-            { borderColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
-          ]}
-        >
-          <Text style={[s.label, { color: c.muted, minWidth: 26 }]}>To</Text>
-          {participant && (
-            <Avatar
-              name={participant.name}
-              id={participant.id}
-              platform={participant.platform}
-              icon={participant.icon}
-            />
-          )}
-          <Text
-            style={[s.fill, s.label, { color: c.ink }]}
-            numberOfLines={large ? 2 : 1}
-            maxFontSizeMultiplier={fit(participant?.name ?? "No One", 16, 190)}
-          >
-            {participant?.name ?? "No One"}
-          </Text>
-          <X size={18} color={c.muted} />
-        </PressRow>
-      )}
-      {participant === undefined ? (
-        <FlatList
-          renderScrollComponent={renderPageScroll}
-          data={people.data?.participants}
-          ItemSeparatorComponent={FaceDivider}
-          ListHeaderComponent={<SectionTitle title="To" />}
-          ListEmptyComponent={
-            people.isPending ? (
-              <Busy round />
-            ) : people.isError && !people.data ? (
-              <Failure retry={() => void people.refetch()} />
-            ) : (
-              <Empty
-                title="No one available"
-                body="Choose another Space or connect an agent in Settings."
-                icon={MessagesSquare}
+        {participant === undefined ? (
+          <FlatList
+            renderScrollComponent={renderPageScroll}
+            data={people.data?.participants}
+            ItemSeparatorComponent={FaceDivider}
+            ListHeaderComponent={<SectionTitle title="To" />}
+            ListEmptyComponent={
+              people.isPending ? (
+                <Busy round />
+              ) : people.isError && !people.data ? (
+                <Failure retry={() => void people.refetch()} />
+              ) : (
+                <Empty
+                  title="No one available"
+                  body="Choose another Space or connect an agent in Settings."
+                  icon={MessagesSquare}
+                />
+              )
+            }
+            ListFooterComponent={
+              people.data ? (
+                <>
+                  {!!people.data.participants.length && <FaceDivider />}
+                  <RowLink
+                    title="No One"
+                    leading={
+                      <View
+                        style={{
+                          width: 36,
+                          height: 36,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <UserRoundX
+                          size={21}
+                          color={c.muted}
+                          strokeWidth={1.7}
+                        />
+                      </View>
+                    }
+                    onPress={() => pick(null)}
+                  />
+                </>
+              ) : undefined
+            }
+            renderItem={({ item }) => (
+              <RowLink
+                title={item.name}
+                leading={
+                  <Avatar
+                    name={item.name}
+                    id={item.id}
+                    platform={item.platform}
+                    icon={item.icon}
+                  />
+                }
+                onPress={() => pick(item.id)}
               />
-            )
-          }
-          ListFooterComponent={
-            people.data ? (
-              <>
-                {!!people.data.participants.length && <FaceDivider />}
-                <RowLink
-                  title="No One"
-                  leading={
-                    <View
-                      style={{
-                        width: 36,
-                        height: 36,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <UserRoundX size={21} color={c.muted} strokeWidth={1.7} />
-                    </View>
-                  }
-                  onPress={() => pick(null)}
-                />
-              </>
-            ) : undefined
-          }
-          renderItem={({ item }) => (
-            <RowLink
-              title={item.name}
-              leading={
-                <Avatar
-                  name={item.name}
-                  id={item.id}
-                  platform={item.platform}
-                  icon={item.icon}
-                />
-              }
-              onPress={() => pick(item.id)}
-            />
-          )}
-        />
-      ) : (
-        <KeyboardRoom
-          list={null}
-          bar={
-            <Composer
-              space={space}
-              // One draft, wherever it ends up going.
-              path={nextThreadDraft}
-              recipient={participant}
-              autoFocus
-              seed={route.params?.note}
-              sent={(job) =>
-                nav.replace("Conversation", {
-                  id: "",
-                  job,
-                  title: participant?.name ?? "New Thread",
-                  space,
-                })
-              }
-            />
-          }
-        />
-      )}
+            )}
+          />
+        ) : (
+          <KeyboardRoom
+            list={null}
+            bar={
+              <Composer
+                space={space}
+                // One draft, wherever it ends up going.
+                path={nextThreadDraft}
+                recipient={participant}
+                autoFocus
+                seed={route.params?.note}
+                sent={(job) =>
+                  nav.replace("Conversation", {
+                    id: "",
+                    job,
+                    title: participant?.name ?? "New Thread",
+                    space,
+                  })
+                }
+              />
+            }
+          />
+        )}
+      </Pinned>
       {choose && (
         <Sheet title="Start In" close={() => setChoose(false)}>
           <Option

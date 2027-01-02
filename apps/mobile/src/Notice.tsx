@@ -82,7 +82,8 @@ export function Notices() {
         ...(now.top
           ? { top: 2, left: 44, right: 100 }
           : { bottom: insets.bottom + 76, left: 16, right: 16 }),
-        alignItems: now.top ? "flex-start" : "center",
+        // As wide as the title can be, so that none of it shows beside this.
+        alignItems: now.top ? "stretch" : "center",
         opacity: seen,
       }}
     >
@@ -106,7 +107,10 @@ export function Notices() {
       >
         <Text
           numberOfLines={now.top ? 1 : undefined}
-          style={[s.label, { color: c.ink, flexShrink: 1 }]}
+          style={[
+            s.label,
+            { color: c.ink, flexShrink: 1, flexGrow: now.top ? 1 : 0 },
+          ]}
         >
           {now.text}
         </Text>

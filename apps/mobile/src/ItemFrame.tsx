@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Pressable, Text, useWindowDimensions, View } from "react-native"
 import { PageScroll } from "./PageScroll"
 import type { LucideIcon } from "lucide-react-native"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
@@ -85,6 +85,8 @@ export function ItemFrame({
   const { steps, close } = useContext(ItemPlace)
   // The writing has the whole row.
   const arrows = useTyping() ? undefined : steps
+  const { width } = useWindowDimensions()
+  const asideWidth = 0.45 * (width - 40)
   const from = (
     <View style={[s.row, { gap: 12, marginBottom: 20 }]}>
       <ItemFace row={row} />
@@ -113,8 +115,13 @@ export function ItemFrame({
         )}
       </Pressable>
       {aside && (
-        <View style={{ marginRight: -10, flexShrink: 0, maxWidth: "45%" }}>
-          <Action label={aside.label} tone={c.muted} onPress={aside.run} />
+        <View style={{ marginRight: -10, flexShrink: 0, maxWidth: asideWidth }}>
+          <Action
+            label={aside.label}
+            tone={c.muted}
+            beside={width - asideWidth + 20}
+            onPress={aside.run}
+          />
         </View>
       )}
     </View>

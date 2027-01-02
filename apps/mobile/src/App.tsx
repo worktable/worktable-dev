@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import {
   ActivityIndicator,
   Platform,
@@ -34,6 +34,7 @@ import {
   initialWindowMetrics,
   SafeAreaProvider,
   SafeAreaView,
+  useSafeAreaInsets,
 } from "react-native-safe-area-context"
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole"
 import { useQueryClient } from "@tanstack/react-query"
@@ -258,6 +259,26 @@ function DestinationsView(props: FlowProps) {
   )
 }
 
+/**
+ * Keeps a page above an iPhone's keyboard. It goes inside a tab, so that the
+ * tab bar stays behind the keyboard. Android's own activity makes the room, and
+ * so does a page in a `KeyboardRoom`.
+ */
+function AboveKeyboard({ children }: { children: ReactNode }) {
+  const inRoom = useInRoom()
+  const { top } = useSafeAreaInsets()
+  return (
+    <KeyboardAvoidingView
+      style={s.fill}
+      behavior="padding"
+      keyboardVerticalOffset={top}
+      enabled={Platform.OS === "ios" && !inRoom}
+    >
+      {children}
+    </KeyboardAvoidingView>
+  )
+}
+
 /** A tab owns its entire path. Only the active tab consumes an incoming link. */
 function Flow({
   page,
@@ -269,66 +290,68 @@ function Flow({
   const active = useIsFocused()
   return (
     <ScreenArea edges={{ bottom: true }}>
-      <Stack.Navigator
-        screenLayout={({ navigation, children }) => (
-          <Safe back={navigation.canGoBack() ? navigation.goBack : undefined}>
-            {children}
-          </Safe>
-        )}
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: c.paper },
-          // An iPhone asks the screen for its clock's color, not <StatusBar>.
-          ...(Platform.OS === "ios" && {
-            statusBarStyle: c.dark ? "light" : "dark",
-          }),
-        }}
-      >
-        <Stack.Screen name="Start">
-          {(props) => (
-            <Browse
-              {...props}
-              disconnect={disconnect}
-              page={page}
-              incoming={active ? incoming : undefined}
-              setLink={setLink}
-            />
+      <AboveKeyboard>
+        <Stack.Navigator
+          screenLayout={({ navigation, children }) => (
+            <Safe back={navigation.canGoBack() ? navigation.goBack : undefined}>
+              {children}
+            </Safe>
           )}
-        </Stack.Screen>
-        <Stack.Screen
-          name="Conversation"
-          component={ConversationView}
-          options={({ route }) => ({
-            // A swipe on a message replies to it. Going back starts at the edge.
-            fullScreenGestureEnabled: false,
-            // A new thread carries on where it was written.
-            ...(route.params.job && { animation: "none" }),
-          })}
-        />
-        <Stack.Screen
-          name="Item"
-          component={ItemScreen}
-          // A swipe goes to the one before. Going back starts at the edge.
-          options={{ fullScreenGestureEnabled: false }}
-        />
-        <Stack.Screen name="Notes" component={NotesScreen} />
-        <Stack.Screen name="Activity" component={Activity} />
-        <Stack.Screen name="Space" component={Space} />
-        <Stack.Screen name="Archived" component={Archived} />
-        <Stack.Screen
-          name="Capture"
-          component={NoteScreen}
-          options={{ gestureEnabled: false }}
-        />
-        <Stack.Screen name="Destination" component={Destination} />
-        <Stack.Screen
-          name="Search"
-          component={Search}
-          options={{ animation: "fade" }}
-        />
-        <Stack.Screen name="New" component={NewThread} />
-        <Stack.Screen name="Web" component={Web} />
-      </Stack.Navigator>
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: c.paper },
+            // An iPhone asks the screen for its clock's color, not <StatusBar>.
+            ...(Platform.OS === "ios" && {
+              statusBarStyle: c.dark ? "light" : "dark",
+            }),
+          }}
+        >
+          <Stack.Screen name="Start">
+            {(props) => (
+              <Browse
+                {...props}
+                disconnect={disconnect}
+                page={page}
+                incoming={active ? incoming : undefined}
+                setLink={setLink}
+              />
+            )}
+          </Stack.Screen>
+          <Stack.Screen
+            name="Conversation"
+            component={ConversationView}
+            options={({ route }) => ({
+              // A swipe on a message replies to it. Going back starts at the edge.
+              fullScreenGestureEnabled: false,
+              // A new thread carries on where it was written.
+              ...(route.params.job && { animation: "none" }),
+            })}
+          />
+          <Stack.Screen
+            name="Item"
+            component={ItemScreen}
+            // A swipe goes to the one before. Going back starts at the edge.
+            options={{ fullScreenGestureEnabled: false }}
+          />
+          <Stack.Screen name="Notes" component={NotesScreen} />
+          <Stack.Screen name="Activity" component={Activity} />
+          <Stack.Screen name="Space" component={Space} />
+          <Stack.Screen name="Archived" component={Archived} />
+          <Stack.Screen
+            name="Capture"
+            component={NoteScreen}
+            options={{ gestureEnabled: false }}
+          />
+          <Stack.Screen name="Destination" component={Destination} />
+          <Stack.Screen
+            name="Search"
+            component={Search}
+            options={{ animation: "fade" }}
+          />
+          <Stack.Screen name="New" component={NewThread} />
+          <Stack.Screen name="Web" component={Web} />
+        </Stack.Navigator>
+      </AboveKeyboard>
     </ScreenArea>
   )
 }
@@ -498,113 +521,119 @@ function Phone() {
         edges={["bottom"]}
         style={[s.fill, { backgroundColor: c.paper }]}
       >
-        <ScrollView
-          contentContainerStyle={{
-            flexGrow: 1,
-            justifyContent: "center",
-            paddingHorizontal: 26,
-            paddingVertical: 36,
-          }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 440,
-              alignSelf: "center",
-              gap: 16,
+        <AboveKeyboard>
+          <ScrollView
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: "center",
+              paddingHorizontal: 26,
+              paddingVertical: 36,
             }}
+            keyboardShouldPersistTaps="handled"
           >
-            <View style={[s.row, { marginBottom: 6 }]}>
-              <Brand />
-              <Text style={[s.title, { color: c.ink }]}>Worktable</Text>
-            </View>
-            <Text
-              accessibilityRole="header"
-              style={[s.display, { color: c.ink }]}
+            <View
+              style={{
+                width: "100%",
+                maxWidth: 440,
+                alignSelf: "center",
+                gap: 16,
+              }}
             >
-              {login ? "Welcome back" : "Open your Worktable"}
-            </Text>
-            {login ? (
-              <Text style={[s.body, { color: c.muted }]}>
-                {new URL(login).host}
-              </Text>
-            ) : null}
-            <TextInput
-              key={login}
-              selectionColor={c.focus}
-              defaultValue={login ? "" : address}
-              placeholderTextColor={c.muted}
-              onChangeText={(v) => {
-                setProblem("")
-                if (login) setPassword(v)
-                else setAddress(v)
-              }}
-              style={[
-                s.field,
-                {
-                  color: c.ink,
-                  backgroundColor: c.raised,
-                  borderColor: c.edge,
-                },
-              ]}
-              autoFocus={!!login}
-              secureTextEntry={!!login}
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete={login ? "current-password" : "off"}
-              accessibilityLabel={login ? "Password" : "Worktable address"}
-              inputMode={login ? "text" : "url"}
-              placeholder={login ? "Password" : "work.example.org"}
-              returnKeyType="go"
-              submitBehavior="submit"
-              onSubmitEditing={() => {
-                if (!busy && (!login || password))
-                  void connect(login || address, password)
-              }}
-            />
-            {!!problem && (
+              <View style={[s.row, { marginBottom: 6 }]}>
+                <Brand />
+                <Text style={[s.title, { color: c.ink }]}>Worktable</Text>
+              </View>
               <Text
-                accessibilityRole="alert"
-                style={[s.body, { color: c.warning }]}
+                accessibilityRole="header"
+                style={[s.display, { color: c.ink }]}
               >
-                {problem}
+                {login ? "Welcome back" : "Open your Worktable"}
               </Text>
-            )}
-            {busy ? (
-              <ActivityIndicator style={{ height: 44 }} color={c.focus} />
-            ) : (
-              <Action
-                primary
-                label={login ? "Sign In" : "Connect"}
-                disabled={login ? !password : !address.trim()}
-                onPress={() => void connect(login || address, password)}
-              />
-            )}
-            {!busy && fallback}
-            {login ? (
-              <Action
-                label="Use Another Address"
-                disabled={busy}
-                onPress={() => {
-                  setLogin("")
-                  setPassword("")
+              {login ? (
+                <Text style={[s.body, { color: c.muted }]}>
+                  {new URL(login).host}
+                </Text>
+              ) : null}
+              <TextInput
+                key={login}
+                selectionColor={c.focus}
+                defaultValue={login ? "" : address}
+                placeholderTextColor={c.muted}
+                onChangeText={(v) => {
                   setProblem("")
+                  if (login) setPassword(v)
+                  else setAddress(v)
+                }}
+                style={[
+                  s.field,
+                  {
+                    color: c.ink,
+                    backgroundColor: c.raised,
+                    borderColor: c.edge,
+                  },
+                ]}
+                autoFocus={!!login}
+                secureTextEntry={!!login}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete={login ? "current-password" : "off"}
+                accessibilityLabel={login ? "Password" : "Worktable address"}
+                inputMode={login ? "text" : "url"}
+                placeholder={login ? "Password" : "work.example.org"}
+                returnKeyType="go"
+                submitBehavior="submit"
+                onSubmitEditing={() => {
+                  if (!busy && (!login || password))
+                    void connect(login || address, password)
                 }}
               />
-            ) : null}
-            <View
-              style={{ height: 1, backgroundColor: c.line, marginVertical: 12 }}
-            />
-            <Action
-              icon={LockKeyhole}
-              label="Private Notes"
-              tone={c.muted}
-              onPress={() => setConnection(disconnected)}
-              disabled={busy}
-            />
-          </View>
-        </ScrollView>
+              {!!problem && (
+                <Text
+                  accessibilityRole="alert"
+                  style={[s.body, { color: c.warning }]}
+                >
+                  {problem}
+                </Text>
+              )}
+              {busy ? (
+                <ActivityIndicator style={{ height: 44 }} color={c.focus} />
+              ) : (
+                <Action
+                  primary
+                  label={login ? "Sign In" : "Connect"}
+                  disabled={login ? !password : !address.trim()}
+                  onPress={() => void connect(login || address, password)}
+                />
+              )}
+              {!busy && fallback}
+              {login ? (
+                <Action
+                  label="Use Another Address"
+                  disabled={busy}
+                  onPress={() => {
+                    setLogin("")
+                    setPassword("")
+                    setProblem("")
+                  }}
+                />
+              ) : null}
+              <View
+                style={{
+                  height: 1,
+                  backgroundColor: c.line,
+                  marginVertical: 12,
+                }}
+              />
+              <Action
+                icon={LockKeyhole}
+                label="Private Notes"
+                tone={c.muted}
+                onPress={() => setConnection(disconnected)}
+                disabled={busy}
+              />
+            </View>
+          </ScrollView>
+        </AboveKeyboard>
       </SafeAreaView>
     )
 
@@ -643,7 +672,6 @@ function Phone() {
 }
 export default function App() {
   const c = useColors()
-  const inRoom = useInRoom()
   const [ready, error] = useFonts({
     JetBrainsMono: JetBrainsMono_500Medium,
     GeneralMedium: require("../fonts/GeneralSans-Medium.otf"),
@@ -656,20 +684,12 @@ export default function App() {
         style={[s.fill, { backgroundColor: c.paper }]}
       >
         <StatusBar style={c.dark ? "light" : "dark"} />
-        {/* Android's own activity makes room for the keyboard, and so does a
-            page in a KeyboardRoom. */}
-        <KeyboardAvoidingView
-          style={s.fill}
-          behavior="padding"
-          enabled={Platform.OS === "ios" && !inRoom}
-        >
-          {ready || error ? (
-            <Phone />
-          ) : (
-            // The next frame has the app's fonts. A spinner would only flash.
-            <View style={s.fill} />
-          )}
-        </KeyboardAvoidingView>
+        {ready || error ? (
+          <Phone />
+        ) : (
+          // The next frame has the app's fonts. A spinner would only flash.
+          <View style={s.fill} />
+        )}
       </SafeAreaView>
       <Clock />
     </SafeAreaProvider>

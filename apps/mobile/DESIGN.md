@@ -9,14 +9,42 @@ Never write a color, a font size or a radius in a screen. If `layout.ts` doesn't
 have what you need, the screen is usually showing something that has a style
 already.
 
+## One pattern for each job
+
+Each job has one way of working on each phone, and one component that knows it. A
+screen says what the job is. It never asks which phone it is on.
+
+| Job                                         | Component     | iPhone                                                 | Android                                |
+| ------------------------------------------- | ------------- | ------------------------------------------------------ | -------------------------------------- |
+| Pick one of a few, such as a filter         | `Pick`        | Apple's menu, out of the button                        | A small menu at the button             |
+| Act on a thing: its arrow, or holding a row | `ActionSheet` | Apple's menu, out of the button; holding lifts the row | A drawer                               |
+| Make something                              | `CreateSheet` | Apple's menu, out of the button                        | A drawer, with the usual choices large |
+| Steps, a name to type, a long list          | `Sheet`       | Apple's own card                                       | A drawer                               |
+| Move between the places                     | `Places`      | Apple's tab bar                                        | Ours                                   |
+
+`ActionSheet` and `Pick` take a list of `Act` and nothing to draw, which is what
+lets a phone use its own menu. An act that is one of several, such as how a list
+is sorted, goes in an `ActGroup`. A menu grows out of whatever was pressed:
+`PressRow`, `PressTile`, `Action`, `Chip` and `Bar` note that by themselves, and
+anything else that opens one calls `growFrom`.
+
+An iPhone's menu is gone once it led somewhere, and Android's drawer isn't. Give
+the step after a menu `back={backToMenu(…)}` and both are right.
+
+An icon in a menu or a bar has the iPhone's own counterpart in `symbols.ts`. Add
+it there when an icon is new.
+
 ## Navigation
 
 Home, Inbox, Threads and Spaces are in a tab bar that floats over the page:
 icons alone, and the one that is open filled in. An iPhone's is the system's own
-(`Places.ios.tsx`), with Search apart from the rest and Create in the top bar.
-Android's is ours (`Places.tsx`), with Create beside it and Search in the top
-bar. Switching keeps what each one shows. Tapping the open one again scrolls it
-to the top: call `useScrollTop` for its list, including both Inbox views.
+(`Places.ios.tsx`) and Android's is ours (`Places.tsx`). Switching keeps what
+each one shows. Tapping the open one again scrolls it to the top: call
+`useScrollTop` for its list, including both Inbox views.
+
+Create stands beside the tab bar and Search in the top bar, or the other way
+around: each person chooses in This Phone. `corner.tsx` has both buttons. Ask it
+for them, and never draw either.
 
 **The tab bar is on those places and nowhere else.** Everything that opens, such
 as a thread, a Doc or a Space, covers it, on one stack in `App.tsx`. The bar at
@@ -25,11 +53,16 @@ message box, an answer, or nothing. Never put both there.
 
 Every screen has the phone's own top bar. Put a `Bar` among what the screen
 draws; it draws nothing there itself. Say what it holds and not how it looks:
-`title`, up to two `acts`, and `menu` for everything else, which shows as More. A
-place is `root`, which makes its name large. An act needs an `icon` and the
-`symbol` an iPhone has for it. Without them it shows its words. The full name,
-where it is and its other actions go in the menu. Storage, delivery and offline
-status go beside the work they affect.
+`title`, up to two `acts`, and `menu` for everything else. The name has a small
+arrow after it then, and the two open the menu together. There is no More button.
+An act without an `icon` shows its words. The full name, where it is and its
+other actions go in the menu. Storage, delivery and offline status go beside the
+work they affect.
+
+A place is `root`, which makes its name large. Once its page has scrolled, its
+tabs or filters take the name's place in the bar, and their own row folds away:
+give `SwipeTabs` `rises`, or `Pinned` the same row for the bar as `up`. On what
+opens over a place the name stays, since that is what says where someone is.
 
 What opens over the whole screen, such as a photo or a table, has no such bar.
 It draws a `ViewerTop`.
@@ -46,6 +79,8 @@ much that is at the top and bottom.
 - What doesn't scroll goes in `Between`, which ends at the bars.
 - A row that stays under the top bar, such as filters, and what answers a page at
   its bottom go in `Pinned`. The page goes on behind those too.
+- A thread and a Doc show how far along someone is, so they have a scrollbar. A
+  list has none.
 - A box to write in, or a button over a page, is a `Floating` or a
   `FloatingButton`: glass from iOS 26, and a raised surface elsewhere. Only what
   floats is glass, and never one piece over another.
@@ -117,8 +152,9 @@ card, 24 for a sheet. What floats is as round as the phone it is on.
 | What stays at a page's top or bottom    | `Pinned`                            |
 | What floats over a page                 | `Floating`, `FloatingButton`        |
 | The rest of a list                      | `More` in place, `Onward` to a page |
-| Things to do with what was held         | `ActionSheet`, or `Actions`         |
-| Picking one of several                  | `Sheet` with `Option`               |
+| Things to do with something             | `ActionSheet`                       |
+| Picking one of a few                    | `Pick`                              |
+| Picking one of many                     | `Sheet` with `Option`               |
 | Picking a Space, a group, an icon       | `SpaceChoices`, `Groups`, `Icons`   |
 | Naming or renaming                      | `NameForm`                          |
 | Saying that something was done          | `notice`, with its undo             |
@@ -130,7 +166,9 @@ card, 24 for a sheet. What floats is as round as the phone it is on.
 view. `outline` is another way on. `compact` is an icon in a bar. Anything else
 is a link among words.
 
-**Icons.** `docIcon` gives a Doc the icon it has in the web app's sidebar. A Doc
+**Icons.** `IconWeight` gives every icon lines of one weight, so never give one a
+`strokeWidth`. Only a check is bolder. The tab bar's are filled, in
+`TabIcon.tsx`, and smaller than the rest. `docIcon` gives a Doc the icon it has in the web app's sidebar. A Doc
 has the same icon wherever it is listed. No row has a chevron to say that it can
 be tapped.
 
@@ -138,6 +176,9 @@ be tapped.
 `GroupSheet`, `ThreadSheet`, `MessageSheet`. Its actions are a list of `Act`, made
 with `acts` so that one that doesn't apply is left out. What can be made is in
 `CreateSheet`, and what is about the person or this phone is in `AccountSheet`.
+Create starts with what is made most, large: a Note, a Thread and a Doc, or what
+fits the Space or folder that is open. A Note and a Doc open ready to write in.
+Neither asks for a name first.
 
 **Color.** Cobalt means something to do, something chosen or something new. A
 Space's own color stays on its icon and the wells around its Docs, never on
@@ -149,6 +190,7 @@ Everything answers a finger at once. A row tints; a card gives a little; a
 button moves. Aim for at least 44pt on iOS and 48dp on Android.
 
 Holding a row opens its menu. Keep its actions available from the open item too.
+`Hold` is around what can be held, so that an iPhone can lift it.
 
 Holding words selects them, in a message as anywhere else on the phone. What can
 be done with them floats beside them, with Comment first. Holding the rest of a
@@ -167,19 +209,20 @@ slip never answers.
 What an opened file is part of can be finished under it: put that in
 `ViewerFoot`.
 
-An action that needs an answer first leads on inside its sheet, with a way back.
+An action that needs an answer first leads on inside its sheet.
 Return the same `<Sheet>` for each step and change its title and what is in it;
 another component's sheet would close and open again. What was typed stays while
 someone looks at another step.
 
-A sheet closes by pulling it down, tapping outside it or going back. The page
-behind it darkens where it is. Only the sheet moves.
+A sheet closes by pulling it down, tapping outside it or going back. Behind
+Android's drawer the page darkens where it is, and only the drawer moves.
 
 ## Keyboard
 
 A page with a box to write in over something that scrolls puts both in a
 `KeyboardRoom`. They move up with the keyboard as one, and nothing is laid out
-again. What scrolls goes on behind the top of the box: `useBehind` says how far.
+again. What scrolls goes on behind the box to the end of the screen: `onBar` says
+how much of it that covers.
 On Android, touching or scrolling what is behind the box leaves the keyboard
 open. Any other page gets shorter by it.
 

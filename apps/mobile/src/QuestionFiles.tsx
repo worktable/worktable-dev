@@ -241,7 +241,9 @@ function Other({
             backgroundColor: c.panel,
           }}
         >
-          <View style={{ height: 208, backgroundColor: "#fff" }}>
+          <View
+            style={{ height: 208, overflow: "hidden", backgroundColor: "#fff" }}
+          >
             <Image
               source={{ uri: cover.uri }}
               style={{ width: "100%", aspectRatio: cover.shape }}

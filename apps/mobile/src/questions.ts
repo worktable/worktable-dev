@@ -134,7 +134,7 @@ export function useAnswer() {
     notice(
       offline ? "Sends once you’re connected" : "Sent to " + asker,
       () => {
-        if (!outbox.remove(key)) return notice("Already sent")
+        if (!outbox.remove(key)) return notice("Already sent", undefined, true)
         back?.()
         undone?.()
       },

@@ -164,9 +164,14 @@ enum WorktableRequests {
   // The cookies last seen. The store can leave a read or a write unanswered for
   // good on a busy phone, which would hold up every request after it.
   @MainActor private static var known: [HTTPCookie]?
+  @MainActor private static var signOuts = 0
 
   @MainActor private static func signIn() async throws -> [HTTPCookie] {
-    if let all = await inTime({ done in jar.getAllCookies { done($0) } }) { known = all }
+    // A read from before a sign-out can answer after it.
+    let before = signOuts
+    if let all = await inTime({ done in jar.getAllCookies { done($0) } }), before == signOuts {
+      known = all
+    }
     // Going without them would look signed out.
     guard let known else { throw URLError(.timedOut) }
     return known
@@ -196,6 +201,7 @@ enum WorktableRequests {
   @MainActor private static var jar: WKHTTPCookieStore { WKWebsiteDataStore.default().httpCookieStore }
 
   @MainActor static func forget() async {
+    signOuts += 1
     known = nil
     await WKWebsiteDataStore.default().removeData(
       ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)

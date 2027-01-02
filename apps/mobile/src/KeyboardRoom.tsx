@@ -30,6 +30,24 @@ export function useTyping() {
   return typing
 }
 
+/** How much an iPhone's keyboard covers. Android's window ends above its own. */
+export function useKeyboardHeight() {
+  const [height, set] = useState(0)
+  useEffect(() => {
+    if (Platform.OS !== "ios") return
+    set(Keyboard.metrics()?.height ?? 0)
+    const moved = Keyboard.addListener("keyboardWillShow", (event) =>
+      set(event.endCoordinates.height)
+    )
+    const hidden = Keyboard.addListener("keyboardWillHide", () => set(0))
+    return () => {
+      moved.remove()
+      hidden.remove()
+    }
+  }, [])
+  return height
+}
+
 type Moved = { list: number; bar: number }
 const NativeRoom =
   Platform.OS === "web"

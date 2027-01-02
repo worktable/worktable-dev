@@ -8,6 +8,7 @@ import android.widget.ScrollView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -17,7 +18,8 @@ import kotlin.math.min
 /**
  * Makes room for the keyboard on every page. The app draws behind the system
  * bars, so Android no longer does. A page whose field is in a [KeyboardRoom]
- * moves with the keyboard. Any other gets shorter by it.
+ * moves with the keyboard. Any other gets shorter by it. The tab bar stays
+ * where it is, behind the keyboard.
  */
 class Keyboard private constructor(private val content: View) :
   WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
@@ -25,6 +27,19 @@ class Keyboard private constructor(private val content: View) :
   private var moving = false
   private var elsewhere = false
   private var room: KeyboardRoom? = null
+  private var tabs: View? = null
+
+  /** How much of the keyboard's height is the tab bar's, which no page needs. */
+  private fun tabsHeight(): Int {
+    if (tabs?.isAttachedToWindow != true) tabs = tabsIn(content)
+    return tabs?.takeIf { it.isShown }?.height ?: 0
+  }
+
+  private fun tabsIn(view: View): View? {
+    if (view is BottomNavigationView) return view
+    if (view is ViewGroup) for (i in 0 until view.childCount) tabsIn(view.getChildAt(i))?.let { return it }
+    return null
+  }
 
   /** The room with the cursor in it. Closing a keyboard can take the cursor first. */
   private fun find(): KeyboardRoom? {
@@ -47,7 +62,7 @@ class Keyboard private constructor(private val content: View) :
       room?.follow(0)
       room = now
     }
-    val rest = if (now == null) tall else 0
+    val rest = if (now == null && tall > 0) max(0, tall - tabsHeight()) else 0
     if (content.paddingBottom != rest) content.setPadding(0, 0, 0, rest)
     if (!moving) now?.follow(tall)
   }
@@ -93,6 +108,8 @@ class Keyboard private constructor(private val content: View) :
       val again = { ViewCompat.getRootWindowInsets(content)?.let { keyboard.apply(keyboard.height(it)) } }
       content.viewTreeObserver.addOnGlobalFocusChangeListener { _, now -> if (now != null) again() }
       content.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (focused) again() }
+      // So can the tab bar come and go.
+      content.viewTreeObserver.addOnGlobalLayoutListener { if (keyboard.ime > 0) again() }
     }
   }
 }

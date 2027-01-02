@@ -47,6 +47,17 @@ const pictureSnapshot = `
    if (png.length<1500000) report(png);
  } catch {}
 `
+// Opened on its own, a drawing is as large as the screen can show all of it, and
+// never smaller than in the text.
+const opened = (width: number, height: number) =>
+  `max(${width}px,calc(100vh*${width / height}))`
+const openedDiagram = `
+ const {style,viewBox:{baseVal:box}}=el.firstElementChild;
+ style.margin="auto";
+ if(box.width && box.height)
+   style.maxWidth="max("+box.width+"px,calc(100vh*"+box.width/box.height+"))";
+`
+const inline = (height: number) => Math.max(55, Math.min(420, height))
 interface Drawing {
   code: string
   /** An `svg` block, not Mermaid. */
@@ -54,8 +65,6 @@ interface Drawing {
 }
 function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
   const c = useColors()
-  const [snapshot, save] = useState<string>()
-  const [size, setSize] = useState(0)
   const source = useMemo(() => {
     const page = [
       '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=6">',
@@ -82,7 +91,9 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
       return {
         html: [
           ...page,
-          `<img id="view" alt="" style="max-width:${picture.width}px;margin:auto"><script>`,
+          `<img id="view" alt="" style="max-width:${
+            full ? opened(picture.width, picture.height) : picture.width + "px"
+          };margin:auto"><script>`,
           report,
           'const el=document.getElementById("view");el.onerror=()=>report(-1);',
           "el.onload=()=>measured(el,()=>{",
@@ -115,6 +126,7 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
         'mermaid.render("diagram",',
         literal(code),
         ').then(({svg})=>{const el=document.getElementById("view");el.innerHTML=svg;',
+        full ? openedDiagram : "",
         "measured(el,()=>{",
         full ? "" : inlineSnapshot,
         "})}).catch(()=>report(-1))} catch{report(-1)}",
@@ -122,28 +134,38 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
       ].join(""),
     }
   }, [c, code, full, svg])
+  const [drawn, draw] = useState<{
+    source: typeof source
+    /** Its height, or -1 when it can't be drawn. */
+    size: number
+    /** What it was drawn on. */
+    paper: string
+    snapshot?: string
+  }>()
+  const size = (drawn?.source === source && drawn?.size) || 0
+  const sized = (size: number) => draw({ source, size, paper: c.chat })
   if (!source || size < 0)
     return (
       <Text selectable style={[layout.detail, { color: c.reading }]}>
         {code}
       </Text>
     )
-  if (snapshot && !full)
-    return (
-      <Image
-        accessibilityIgnoresInvertColors
-        source={{ uri: snapshot }}
-        resizeMode="contain"
-        style={{ width: "100%", height: Math.max(55, Math.min(420, size)) }}
-      />
-    )
+  const picture = drawn?.snapshot && (
+    <Image
+      accessibilityIgnoresInvertColors
+      source={{ uri: drawn.snapshot }}
+      resizeMode="contain"
+      style={{
+        width: "100%",
+        height: inline(drawn.size),
+        backgroundColor: drawn.paper,
+      }}
+    />
+  )
+  if (picture && size) return picture
   return (
     <View
-      style={
-        full
-          ? layout.fill
-          : { height: size ? Math.max(55, Math.min(420, size)) : 115 }
-      }
+      style={full ? layout.fill : { height: drawn ? inline(drawn.size) : 115 }}
     >
       <WebView
         source={source}
@@ -162,7 +184,7 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
         }
         onOpenWindow={() => {}}
         scrollEnabled={full}
-        onError={() => setSize(-1)}
+        onError={() => sized(-1)}
         onMessage={(event) => {
           const value = event.nativeEvent.data
           if (
@@ -170,22 +192,28 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
             value.startsWith("data:image/png;base64,") &&
             value.length < 1500000
           )
-            return save(value)
+            return draw((now) => now && { ...now, snapshot: value })
           const h = Number(value)
-          if (Number.isFinite(h)) setSize(h > 0 ? h : -1)
+          if (Number.isFinite(h)) sized(h > 0 ? h : -1)
         }}
       />
-      {!size && (
-        <ActivityIndicator
-          style={{ position: "absolute", alignSelf: "center", top: 40 }}
-          color={c.focus}
-        />
-      )}
+      {!size &&
+        // Drawing it again for the other theme takes a while. The last one
+        // stays until then.
+        (picture ? (
+          <View style={{ position: "absolute", left: 0, right: 0 }}>
+            {picture}
+          </View>
+        ) : (
+          <ActivityIndicator
+            style={{ position: "absolute", alignSelf: "center", top: 40 }}
+            color={c.focus}
+          />
+        ))}
     </View>
   )
 }
 export const Diagram = memo(function Diagram({ code, svg }: Drawing) {
-  const c = useColors()
   const [expanded, open] = useState(false)
   const close = () => open(false)
   const name = svg ? svgPictureAlt(code) : "Diagram"
@@ -197,7 +225,7 @@ export const Diagram = memo(function Diagram({ code, svg }: Drawing) {
         onPress={() => open(true)}
       >
         <View pointerEvents="none">
-          <Render key={String(c.dark) + code} code={code} svg={svg} />
+          <Render key={code} code={code} svg={svg} />
         </View>
       </Pressable>
       {expanded && (

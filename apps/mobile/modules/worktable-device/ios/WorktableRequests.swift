@@ -66,7 +66,7 @@ enum WorktableRequests {
           let url = URL(string: scheme + origin.dropFirst(5) + path) else { throw URLError(.badURL) }
     var request = URLRequest(url: url)
     request.setValue(origin, forHTTPHeaderField: "Origin")
-    let cookies = await jar.allCookies().filter {
+    let cookies = try await signIn().filter {
       ($0.domain == host || ($0.domain.hasPrefix(".") && ("." + host).hasSuffix($0.domain)))
         && url.path.hasPrefix($0.path)
     }
@@ -157,14 +157,61 @@ enum WorktableRequests {
   private static func keepSession(_ response: HTTPURLResponse) async {
     guard let url = response.url, let fields = response.allHeaderFields as? [String: String] else { return }
     for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
-      await jar.setCookie(cookie)
+      await keep(cookie)
+    }
+  }
+
+  // The cookies last seen. The store can leave a read or a write unanswered for
+  // good on a busy phone, which would hold up every request after it.
+  @MainActor private static var known: [HTTPCookie]?
+  // Goes up with each change to them, which a read from before it must not undo.
+  @MainActor private static var changes = 0
+
+  @MainActor private static func signIn() async throws -> [HTTPCookie] {
+    let before = changes
+    await inTime { done in
+      jar.getAllCookies { all in
+        // An answer that comes too late for this request still helps the next.
+        if before == changes { known = all }
+        done()
+      }
+    }
+    // Going without them would look signed out.
+    guard let known else { throw URLError(.timedOut) }
+    return known
+  }
+
+  @MainActor private static func keep(_ cookie: HTTPCookie) async {
+    changes += 1
+    known = (known ?? []).filter {
+      $0.name != cookie.name || $0.domain != cookie.domain || $0.path != cookie.path
+    } + [cookie]
+    await inTime { done in jar.setCookie(cookie) { done() } }
+  }
+
+  /** Waits for the store to answer, for three seconds at most. */
+  @MainActor private static func inTime(_ ask: (@escaping () -> Void) -> Void) async {
+    await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in
+      var open = true
+      func finish() {
+        guard open else { return }
+        open = false
+        waiting.resume()
+      }
+      ask { finish() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish() }
     }
   }
 
   @MainActor private static var jar: WKHTTPCookieStore { WKWebsiteDataStore.default().httpCookieStore }
 
   @MainActor static func forget() async {
+    changes += 1
+    known = nil
     await WKWebsiteDataStore.default().removeData(
       ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    // A read from while they were being removed may still have seen them.
+    changes += 1
+    known = nil
   }
 }

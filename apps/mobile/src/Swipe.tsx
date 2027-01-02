@@ -90,7 +90,13 @@ export function Swipe({
   const [kept, keep] = useState<Seat>({ at, place: 0, previous, next })
   let seat = kept
   if (kept.at !== at) {
-    const way = at === kept.previous ? -1 : at === kept.next ? 1 : 0
+    // One that comes back wasn't beside the last, but the last is beside it.
+    const way =
+      at === kept.previous || next === kept.at
+        ? -1
+        : at === kept.next || previous === kept.at
+          ? 1
+          : 0
     seat = {
       at,
       place: kept.place + way,

@@ -176,6 +176,7 @@ export function Action({
   disabled = false,
   compact = false,
   tone,
+  beside = Icon ? 110 : 84,
 }: {
   label: string
   icon?: LucideIcon
@@ -185,6 +186,8 @@ export function Action({
   disabled?: boolean
   compact?: boolean
   tone?: string
+  /** How much of the screen's width its words don't have. */
+  beside?: number
 }) {
   const c = useColors()
   const fit = useFit()
@@ -217,7 +220,7 @@ export function Action({
       )}
       {!compact && (
         <Text
-          maxFontSizeMultiplier={fit(label, 15, Icon ? 110 : 84)}
+          maxFontSizeMultiplier={fit(label, 15, beside)}
           style={[layout.body, { color, lineHeight: 20, flexShrink: 1 }]}
         >
           {label}

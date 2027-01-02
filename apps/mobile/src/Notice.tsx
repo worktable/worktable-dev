@@ -7,6 +7,7 @@ import {
   View,
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { useInRoom, useKeyboardHeight } from "./KeyboardRoom"
 import { radius, layout as s } from "./layout"
 import { useColors } from "./theme"
 
@@ -49,7 +50,9 @@ export function notice(text: string, undo?: () => void, top = false) {
 /** Shows what is said. One stands in every Modal, which covers the others. */
 export function Notices() {
   const c = useColors(),
-    insets = useSafeAreaInsets()
+    insets = useSafeAreaInsets(),
+    keyboard = useKeyboardHeight(),
+    room = useInRoom()
   const [me] = useState(() => Symbol())
   useEffect(() => {
     hosts = [...hosts, me]
@@ -78,11 +81,19 @@ export function Notices() {
       style={{
         position: "absolute",
         // Over the title in a screen's bar, between its buttons, or clear of
-        // the tabs and a thread's composer. The app starts below the clock.
+        // the tabs and of a thread's composer, which takes their place above
+        // the keyboard. The app starts below the clock.
         ...(now.top
           ? { top: 2, left: 44, right: 100 }
-          : { bottom: insets.bottom + 76, left: 16, right: 16 }),
-        alignItems: now.top ? "flex-start" : "center",
+          : {
+              bottom:
+                Math.max(insets.bottom, keyboard) +
+                (room && !keyboard ? 152 : 88),
+              left: 16,
+              right: 16,
+            }),
+        // As wide as the title can be, so that none of it shows beside this.
+        alignItems: now.top ? "stretch" : "center",
         opacity: seen,
       }}
     >
@@ -106,7 +117,10 @@ export function Notices() {
       >
         <Text
           numberOfLines={now.top ? 1 : undefined}
-          style={[s.label, { color: c.ink, flexShrink: 1 }]}
+          style={[
+            s.label,
+            { color: c.ink, flexShrink: 1, flexGrow: now.top ? 1 : 0 },
+          ]}
         >
           {now.text}
         </Text>

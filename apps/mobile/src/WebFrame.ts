@@ -76,7 +76,7 @@ if (window.top === window) {
       due = undefined;
       const first = view()?.querySelector("h1");
       const at = first?.getBoundingClientRect();
-      const text = at?.bottom > 12 ? first.textContent.trim() : "";
+      const text = at?.bottom > 12 && at.top < innerHeight ? first.textContent.trim() : "";
       // Names of tabs can stay at the top, and nothing goes by under those.
       const away = !!at?.width && !!pane?.contains(first) && pane.scrollTop > 4 &&
         !view().querySelector("[data-sticky-tabs]");

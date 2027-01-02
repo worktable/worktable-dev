@@ -175,6 +175,7 @@ function Start({
   })
   useEffect(() => {
     if (!origin || !incoming) return
+    make(false)
     let active = true
     void openLink(incoming.url, origin, navigate, () => active).finally(() => {
       if (active)

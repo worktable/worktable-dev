@@ -55,6 +55,7 @@ function draftStore(key: string) {
       const saved = file.exists ? file : earlier.exists ? earlier : undefined
       // Something was put here before the saved one could be read.
       if (!state.loading) return persist()
+      const typed = state.draft.text
       if (saved) {
         const d = JSON.parse(saved.textSync()) as Draft
         if (
@@ -76,8 +77,8 @@ function draftStore(key: string) {
         draft.text = [
           draft.text,
           ...(waiting ?? []).map((w) => w.text),
-          // Typed before this was read.
-          state.draft.text,
+          // Before this was read.
+          typed,
         ]
           .filter(Boolean)
           .join("\n\n")
@@ -88,6 +89,7 @@ function draftStore(key: string) {
         }
       }
       set({ loading: false })
+      if (typed) persist()
     })
     .catch(() => set({ loading: false, error: "Couldn’t restore this draft." }))
   function change(patch: Partial<Draft>) {

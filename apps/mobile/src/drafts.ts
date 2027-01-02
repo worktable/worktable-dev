@@ -73,7 +73,12 @@ function draftStore(key: string) {
           waiting?: { text: string }[]
           submission?: unknown
         }
-        draft.text = [draft.text, ...(waiting ?? []).map((w) => w.text)]
+        draft.text = [
+          draft.text,
+          ...(waiting ?? []).map((w) => w.text),
+          // Typed before this was read.
+          state.draft.text,
+        ]
           .filter(Boolean)
           .join("\n\n")
         set({ draft: restored(draft), loading: false })

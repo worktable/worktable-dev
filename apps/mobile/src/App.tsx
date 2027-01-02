@@ -261,8 +261,8 @@ function DestinationsView(props: FlowProps) {
 
 /**
  * Keeps a page above an iPhone's keyboard. It goes inside a tab, so that the
- * tab bar stays behind the keyboard. Android's own activity makes the room, and
- * so does a page in a `KeyboardRoom`.
+ * tab bar stays behind the keyboard. Android's own activity does the same, and
+ * a page in a `KeyboardRoom` makes its own room.
  */
 function AboveKeyboard({ children }: { children: ReactNode }) {
   const inRoom = useInRoom()
@@ -684,12 +684,11 @@ export default function App() {
         style={[s.fill, { backgroundColor: c.paper }]}
       >
         <StatusBar style={c.dark ? "light" : "dark"} />
-        {ready || error ? (
-          <Phone />
-        ) : (
-          // The next frame has the app's fonts. A spinner would only flash.
-          <View style={s.fill} />
-        )}
+        {/* What is placed by its edges, like a notice, starts under the clock. */}
+        <View style={s.fill}>
+          {/* The next frame has the app's fonts. A spinner would only flash. */}
+          {(ready || error) && <Phone />}
+        </View>
       </SafeAreaView>
       <Clock />
     </SafeAreaProvider>

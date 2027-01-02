@@ -85,7 +85,7 @@ export function Notices() {
         ...(now.top
           ? { top: 2, left: 44, right: 100 }
           : {
-              bottom: Math.max(insets.bottom, keyboard) + 76,
+              bottom: Math.max(insets.bottom, keyboard) + 88,
               left: 16,
               right: 16,
             }),

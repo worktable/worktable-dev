@@ -52,9 +52,10 @@ const pictureSnapshot = `
 const opened = (width: number, height: number) =>
   `max(${width}px,calc(100vh*${width / height}))`
 const openedDiagram = `
- const box=el.firstElementChild.viewBox.baseVal;
+ const {style,viewBox:{baseVal:box}}=el.firstElementChild;
+ style.margin="auto";
  if(box.width && box.height)
-   el.firstElementChild.style.maxWidth="max("+box.width+"px,calc(100vh*"+box.width/box.height+"))";
+   style.maxWidth="max("+box.width+"px,calc(100vh*"+box.width/box.height+"))";
 `
 const inline = (height: number) => Math.max(55, Math.min(420, height))
 interface Drawing {
@@ -141,9 +142,9 @@ function Render({ code, svg, full = false }: Drawing & { full?: boolean }) {
     paper: string
     snapshot?: string
   }>()
-  const size = drawn?.source === source ? drawn?.size : 0
+  const size = (drawn?.source === source && drawn?.size) || 0
   const sized = (size: number) => draw({ source, size, paper: c.chat })
-  if (!source || (drawn && drawn.size < 0))
+  if (!source || size < 0)
     return (
       <Text selectable style={[layout.detail, { color: c.reading }]}>
         {code}

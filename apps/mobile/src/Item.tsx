@@ -42,7 +42,15 @@ import {
 import { SkillJob } from "./SkillJob"
 import { Busy, Failure } from "./states"
 import { Swipe } from "./Swipe"
-import { Action, Empty, layout as s, sheetGone, Top, useColors } from "./ui"
+import {
+  Action,
+  Empty,
+  layout as s,
+  sheetGone,
+  Top,
+  useColors,
+  useLarge,
+} from "./ui"
 
 export type ItemNav = Parameters<typeof useFollow>[0]
 
@@ -360,7 +368,11 @@ function Asked({
       true
     )
   }
-  const hint = questions?.text.trim() && noteHint(questions.question)
+  // Above the keyboard, large letters leave room for the writing alone.
+  const typing = useTyping()
+  const crowded = useLarge() && typing
+  const hint =
+    !crowded && questions?.text.trim() && noteHint(questions.question)
   return (
     <ItemFrame
       row={row}
@@ -378,6 +390,7 @@ function Asked({
         <>
           {!!hint && (
             <Text
+              maxFontSizeMultiplier={1.6}
               style={[
                 s.detail,
                 { color: c.muted, paddingHorizontal: 8, paddingBottom: 8 },

@@ -7,7 +7,7 @@ import {
   View,
 } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { useKeyboardHeight } from "./KeyboardRoom"
+import { useInRoom, useKeyboardHeight } from "./KeyboardRoom"
 import { radius, layout as s } from "./layout"
 import { useColors } from "./theme"
 
@@ -51,7 +51,8 @@ export function notice(text: string, undo?: () => void, top = false) {
 export function Notices() {
   const c = useColors(),
     insets = useSafeAreaInsets(),
-    keyboard = useKeyboardHeight()
+    keyboard = useKeyboardHeight(),
+    room = useInRoom()
   const [me] = useState(() => Symbol())
   useEffect(() => {
     hosts = [...hosts, me]
@@ -80,12 +81,14 @@ export function Notices() {
       style={{
         position: "absolute",
         // Over the title in a screen's bar, between its buttons, or clear of
-        // the tabs, or of a thread's composer above the keyboard. The app
-        // starts below the clock.
+        // the tabs and of a thread's composer, which takes their place above
+        // the keyboard. The app starts below the clock.
         ...(now.top
           ? { top: 2, left: 44, right: 100 }
           : {
-              bottom: Math.max(insets.bottom, keyboard) + 88,
+              bottom:
+                Math.max(insets.bottom, keyboard) +
+                (room && !keyboard ? 152 : 88),
               left: 16,
               right: 16,
             }),

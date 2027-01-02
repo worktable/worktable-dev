@@ -105,8 +105,7 @@ export function preview(excerpt: unknown) {
       .replace(/(^|\s)[-*+]\s+\[[ xX]\]\s+/g, "$1")
       .replace(/(^|\s)#{1,6}\s+(?=\S)/g, "$1")
       .replace(/\s+/g, " ")
-      .trim() ||
-    (fence ? (FENCES.get(fence[1]!.toLowerCase()) ?? "Code") : "")
+      .trim() || (fence ? (FENCES.get(fence[1]!.toLowerCase()) ?? "Code") : "")
   )
 }
 
@@ -539,8 +538,10 @@ export function destination(path: string) {
     return { kind: "tab" as const, page: "Threads" as const }
   if (!url.hash && !url.search) {
     if (!route) return { kind: "tab" as const, page: "Home" as const }
-    if (route === "/inbox") return { kind: "tab" as const, page: "Inbox" as const }
-    if (route === "/spaces") return { kind: "tab" as const, page: "Spaces" as const }
+    if (route === "/inbox")
+      return { kind: "tab" as const, page: "Inbox" as const }
+    if (route === "/spaces")
+      return { kind: "tab" as const, page: "Spaces" as const }
   }
   if (route === "/activity")
     return {

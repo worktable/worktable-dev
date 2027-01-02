@@ -1,7 +1,6 @@
 import { useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { Text } from "react-native"
 import { setStringAsync } from "expo-clipboard"
-import { selectionAsync } from "expo-haptics"
 import AtSign from "lucide-react-native/icons/at-sign"
 import Copy from "lucide-react-native/icons/copy"
 import MessageSquarePlus from "lucide-react-native/icons/message-square-plus"
@@ -18,17 +17,10 @@ import type {
 } from "../../../packages/types/src/threads"
 import { Actions, acts } from "./actions"
 import { dayLabel, timeOf } from "./dates"
+import { ActionSheet, backToMenu } from "./Menu"
 import type { Look } from "./Message"
 import type { useThreadChanges } from "./thread-changes"
-import {
-  Avatar,
-  Choice,
-  layout as s,
-  Option,
-  radius,
-  Sheet,
-  useColors,
-} from "./ui"
+import { Avatar, Choice, layout as s, Option, Sheet, useColors } from "./ui"
 
 const quickReactions = ["👍", "❤️", "😂", "🎉", "👀", "✅"]
 
@@ -54,7 +46,6 @@ export function MessageSheet({
   select: () => void
   close: () => void
 }) {
-  const c = useColors()
   const [assigning, assign] = useState(false)
   const { members, identities } = read.thread
   const asked =
@@ -67,7 +58,11 @@ export function MessageSheet({
   }
   if (assigning)
     return (
-      <Sheet title="Assign" close={close} back={() => assign(false)}>
+      <Sheet
+        title="Assign"
+        close={close}
+        back={backToMenu(() => assign(false))}
+      >
         {identities
           .filter((i) => i.status === "active" && i.default)
           .map((identity) => (
@@ -89,72 +84,35 @@ export function MessageSheet({
       </Sheet>
     )
   return (
-    <Sheet
+    <ActionSheet
       title={who}
       sub={dayLabel(message.createdAt) + ", " + timeOf(message.createdAt)}
       close={close}
-    >
-      <View
-        style={[
-          s.row,
-          { gap: 6, paddingHorizontal: 12, paddingTop: 2, paddingBottom: 6 },
-        ]}
-      >
-        {quickReactions.map((emoji) => {
-          const own = message.reactions?.some(
-            (r) => r.by === read.viewerMemberId && r.emoji === emoji
-          )
-          return (
-            <Pressable
-              key={emoji}
-              accessibilityRole="button"
-              accessibilityLabel={emoji}
-              accessibilityState={{ selected: own }}
-              style={({ pressed }) => [
-                s.fill,
-                {
-                  height: 48,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: radius.control,
-                },
-                own && { backgroundColor: c.focus + "1c" },
-                pressed && { backgroundColor: c.press },
-              ]}
-              onPress={() => {
-                void selectionAsync().catch(() => {})
-                close()
-                changes.react(message.id, emoji)
-              }}
-            >
-              <Text allowFontScaling={false} style={{ fontSize: 24 }}>
-                {emoji}
-              </Text>
-            </Pressable>
-          )
-        })}
-      </View>
-      <Actions
-        close={close}
-        of={acts(
-          { icon: Reply, label: "Reply", run: reply },
-          { icon: MessageSquarePlus, label: "Comment", run: comment },
-          members.length > 2 && {
-            icon: AtSign,
-            label: "Assign",
-            detail: identities.find((i) => i.id === asked)?.name,
-            leads: true,
-            run: () => assign(true),
-          },
-          {
-            icon: Copy,
-            label: "Copy",
-            run: () => void setStringAsync(markdownPlainText(message.body)),
-          },
-          { icon: TextSelect, label: "Select Text", run: select }
-        )}
-      />
-    </Sheet>
+      quick={quickReactions.map((emoji) => ({
+        label: emoji,
+        on: !!message.reactions?.some(
+          (r) => r.by === read.viewerMemberId && r.emoji === emoji
+        ),
+        run: () => changes.react(message.id, emoji),
+      }))}
+      of={acts(
+        { icon: Reply, label: "Reply", run: reply },
+        { icon: MessageSquarePlus, label: "Comment", run: comment },
+        members.length > 2 && {
+          icon: AtSign,
+          label: "Assign",
+          detail: identities.find((i) => i.id === asked)?.name,
+          leads: true,
+          run: () => assign(true),
+        },
+        {
+          icon: Copy,
+          label: "Copy",
+          run: () => void setStringAsync(markdownPlainText(message.body)),
+        },
+        { icon: TextSelect, label: "Select Text", run: select }
+      )}
+    />
   )
 }
 

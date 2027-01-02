@@ -146,7 +146,7 @@ export function RowLink({
       accessibilityLabel={spoken(title, count, detail, !!at && stamp(at))}
       style={[layout.item, large && layout.tall]}
     >
-      {leading ?? <Icon color={tone ?? c.muted} size={22} strokeWidth={1.7} />}
+      {leading ?? <Icon color={tone ?? c.muted} size={22} />}
       <View style={layout.fill}>
         <View style={[layout.row, { gap: 8 }]}>
           <Text
@@ -215,7 +215,7 @@ export function Empty({
   const fit = useFit()
   return (
     <View style={[layout.center, { paddingTop: 72, gap: 0 }]}>
-      <Icon size={28} strokeWidth={1.6} color={c.muted} />
+      <Icon size={28} color={c.muted} />
       <Text
         maxFontSizeMultiplier={fit(title, 16, 48)}
         style={[

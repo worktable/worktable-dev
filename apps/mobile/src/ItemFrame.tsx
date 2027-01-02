@@ -66,7 +66,7 @@ function Step({
         },
       ]}
     >
-      <Icon size={24} color={c.ink} strokeWidth={1.9} />
+      <Icon size={24} color={c.ink} />
     </Pressable>
   )
 }

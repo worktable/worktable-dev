@@ -77,28 +77,29 @@ export const useInRoom = () =>
     () => rooms > 0
   )
 
-/** How far what scrolls goes on behind the bar, from the bar's own top. */
-const behind = 44
-/** How much of the end of a `KeyboardRoom`'s list is behind its bar. */
-export const useBehind = () => behind + useEdges().bottom
+/** How tall the bar to write in is, until it has been measured: its one line. */
+export const usualBar = 65
 
 /**
- * What scrolls, with the bar to write in over its end. Both move up with the
- * keyboard, frame by frame.
+ * What scrolls, to the bottom of the screen, with the bar to write in over its
+ * end. Both move up with the keyboard, frame by frame.
  */
 export function KeyboardRoom({
   list,
   bar,
+  onBar,
   onHiddenChange,
 }: {
   list: ReactNode
   bar: ReactNode
+  /** How tall the bar is, which is how much of the end of the list it covers. */
+  onBar?: (height: number) => void
   /** How much of the top of the list has moved out of sight. */
   onHiddenChange?: (height: number) => void
 }) {
   const edges = useEdges()
   const [height, measure] = useState(0)
-  const [tall, setTall] = useState(0)
+  const [tall, setTall] = useState(usualBar)
   // Where the native view has already put them, so that touches find them there.
   const [moved, move] = useState<Moved>({ list: 0, bar: 0 })
   const front = useIsFocused()
@@ -108,7 +109,7 @@ export function KeyboardRoom({
     return () => count(-1)
   }, [front])
   // Android's window doesn't say what its keyboard covers.
-  useClearance(tall && tall + (Platform.OS === "android" ? moved.bar : 0))
+  useClearance(tall + (Platform.OS === "android" ? moved.bar : 0))
   return (
     <Room value={height - edges.top - edges.bottom - moved.bar}>
       <View
@@ -130,7 +131,7 @@ export function KeyboardRoom({
             style={[
               layout.fill,
               {
-                marginBottom: -behind - edges.bottom,
+                marginBottom: -tall - edges.bottom,
                 transform: [{ translateY: -moved.list }],
               },
             ]}
@@ -140,7 +141,14 @@ export function KeyboardRoom({
           <View
             collapsable={false}
             pointerEvents="box-none"
-            onLayout={(event) => setTall(event.nativeEvent.layout.height)}
+            onLayout={({
+              nativeEvent: {
+                layout: { height },
+              },
+            }) => {
+              setTall(height)
+              onBar?.(height)
+            }}
             style={{ transform: [{ translateY: -moved.bar }] }}
           >
             {bar}

@@ -57,6 +57,7 @@ import {
   refreshWork,
 } from "./session"
 import { Capture } from "./Capture"
+import { IconWeight } from "./icons"
 import { InboxBar } from "./InboxBar"
 import { WarmWeb, WorktableView } from "./WorktableView"
 import { Activity } from "./Activity"
@@ -106,6 +107,7 @@ function Web({ route, navigation }: Screen<"Web">) {
       origin={origin}
       path={route.params.path}
       title={route.params.title}
+      created={route.params.created}
       foot={
         route.params.inbox && (
           <InboxBar
@@ -187,9 +189,17 @@ function Start({
   }, [origin, incoming, setLink])
   const create = (from: keyof Destinations) =>
     from === "Threads" ? nav.push("New") : make(true)
+  const search = (from: keyof Destinations) =>
+    nav.push("Search", { threads: from === "Threads" })
   if (!origin)
     return (
-      <Browse nav={nav} page="Notes" disconnect={disconnect} create={create} />
+      <Browse
+        nav={nav}
+        page="Notes"
+        disconnect={disconnect}
+        create={create}
+        search={search}
+      />
     )
   return (
     <TopContext value={tops}>
@@ -197,16 +207,18 @@ function Start({
         initial={initial}
         waiting={pending.total}
         create={create}
+        search={search}
         again={(place) => tops.get(place)?.()}
         page={(place) =>
           place === "Search" ? (
             <Search nav={nav} />
-          ) : (
+          ) : place === "Create" ? null : (
             <Browse
               nav={nav}
               page={place}
               disconnect={disconnect}
               create={create}
+              search={search}
             />
           )
         }
@@ -606,16 +618,18 @@ export default function App() {
   })
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <SafeAreaView
-        // The bars and pages reach the top and bottom by themselves.
-        edges={["left", "right"]}
-        style={[s.fill, { backgroundColor: c.paper }]}
-      >
-        <StatusBar style={c.dark ? "light" : "dark"} />
-        {/* The next frame has the app's fonts. A spinner would only flash. */}
-        {(ready || error) && <Phone />}
-      </SafeAreaView>
-      <DimmedBar />
+      <IconWeight>
+        <SafeAreaView
+          // The bars and pages reach the top and bottom by themselves.
+          edges={["left", "right"]}
+          style={[s.fill, { backgroundColor: c.paper }]}
+        >
+          <StatusBar style={c.dark ? "light" : "dark"} />
+          {/* The next frame has the app's fonts. A spinner would only flash. */}
+          {(ready || error) && <Phone />}
+        </SafeAreaView>
+        <DimmedBar />
+      </IconWeight>
     </SafeAreaProvider>
   )
 }

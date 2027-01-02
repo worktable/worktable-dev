@@ -24,7 +24,7 @@ import { searchResultKind } from "../../../packages/types/src/search-kinds"
 import { libraryKey } from "../../../packages/types/src/library-key"
 import { recentOpenSpace, type RecentOpen } from "../../web/src/lib/recent-list"
 import { matchPlaces } from "../../web/src/lib/search-places"
-import { tabs } from "./bars"
+import { tabs } from "./tabs"
 import {
   Filter,
   Filters,
@@ -32,6 +32,7 @@ import {
   SpaceFilter,
   SpaceFilterSheet,
 } from "./Filters"
+import { Pick } from "./Menu"
 import { documentPath, preview } from "./model"
 import {
   openTab,
@@ -50,10 +51,8 @@ import {
   Bar,
   docIcon,
   Empty,
-  Option,
   RowLink,
   SectionTitle,
-  Sheet,
   TextField,
   SpaceIcon,
   layout as s,
@@ -344,19 +343,15 @@ export function Search({
         )}
       </Pinned>
       {picking === "kind" && (
-        <Sheet title="Show" close={() => pick(undefined)}>
-          {kinds.map(([key, label]) => (
-            <Option
-              key={label}
-              label={label}
-              on={key === kind}
-              onPress={() => {
-                pick(undefined)
-                only(key)
-              }}
-            />
-          ))}
-        </Sheet>
+        <Pick
+          title="Show"
+          of={kinds.map(([key, label]) => ({
+            label,
+            on: key === kind,
+            run: () => only(key),
+          }))}
+          close={() => pick(undefined)}
+        />
       )}
       {picking === "space" && (
         <SpaceFilterSheet

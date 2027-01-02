@@ -1,9 +1,10 @@
 import { useState } from "react"
-import { StyleSheet, Text, View } from "react-native"
+import { Platform, StyleSheet, Text, View } from "react-native"
 import { Alert } from "./alert"
 import CircleAlert from "lucide-react-native/icons/circle-alert"
 import Paperclip from "lucide-react-native/icons/paperclip"
 import Search from "lucide-react-native/icons/search"
+import Users from "lucide-react-native/icons/users"
 import type {
   ThreadActivity,
   ThreadMember,
@@ -21,14 +22,14 @@ import { FilePreview } from "./FilePreview"
 import { documentPath } from "./model"
 import { sharedFiles, useRead, useSession, type Conversation } from "./session"
 import { Busy, Failure } from "./states"
-import { Actions } from "./actions"
+import { Actions, acts, type Act } from "./actions"
+import { ActionSheet, backToMenu } from "./Menu"
 import { RenameThread, useThreadActs } from "./ThreadActions"
 import { TypingDots } from "./motion"
 import { useFile } from "./RichMessage"
 import {
   Action,
   Avatar,
-  Choice,
   docIcon,
   Empty,
   RowLink,
@@ -219,8 +220,18 @@ function Member({
   )
 }
 
-/** Who is in a thread, and what can be done with it. */
+const titles = {
+  members: "Members",
+  files: "Shared Files",
+  rename: "Rename Thread",
+}
+
+/**
+ * Who is in a thread, and what can be done with it. Android's drawer has room
+ * for both. An iPhone's menu leads to who is in it, or `people` starts there.
+ */
 export function ThreadSheet({
+  people: only = false,
   t,
   path,
   read,
@@ -231,6 +242,7 @@ export function ThreadSheet({
   jump,
   follow,
 }: {
+  people?: boolean
   t: Conversation
   path: string
   read: ThreadReadResult
@@ -243,7 +255,9 @@ export function ThreadSheet({
   follow: (path: string, title?: string) => void
 }) {
   const c = useColors()
-  const [view, setView] = useState<"rename" | "files">()
+  const [view, setView] = useState<keyof typeof titles | undefined>(
+    only && Platform.OS === "ios" ? "members" : undefined
+  )
   const { thread } = read
   const archived = isStoredThreadArchived(thread, Date.now())
   const kept = threadLifetimeChoice(thread)?.state === "kept"
@@ -256,15 +270,32 @@ export function ThreadSheet({
     change: read.canRename,
     rename: () => setView("rename"),
   })
-  const back = () => setView(undefined)
+  const people = others.map((member) => (
+    <Member
+      key={member.id}
+      member={member}
+      read={read}
+      look={look(member.id)}
+      working={working.has(member.id)}
+      failed={[...failed.values()].some(
+        (activity) => activity.participantId === member.id
+      )}
+      jump={(id) => {
+        close()
+        jump(id)
+      }}
+    />
+  ))
   if (view)
     return (
       <Sheet
-        title={view === "rename" ? "Rename Thread" : "Shared Files"}
+        title={titles[view]}
         close={close}
-        back={back}
+        back={backToMenu(() => setView(undefined))}
       >
-        {view === "rename" ? (
+        {view === "members" ? (
+          people
+        ) : view === "rename" ? (
           <RenameThread t={conversation} close={close} />
         ) : (
           <SharedFiles
@@ -277,24 +308,32 @@ export function ThreadSheet({
         )}
       </Sheet>
     )
+  const files: Act = {
+    icon: Paperclip,
+    label: "Shared Files",
+    leads: true,
+    run: () => setView("files"),
+  }
+  if (Platform.OS === "ios")
+    return (
+      <ActionSheet
+        title={thread.title}
+        close={close}
+        of={acts(
+          others.length > 0 && {
+            icon: Users,
+            label: "Members",
+            leads: true,
+            run: () => setView("members"),
+          },
+          files,
+          ...actions
+        )}
+      />
+    )
   return (
     <Sheet title={thread.title} close={close}>
-      {others.map((member) => (
-        <Member
-          key={member.id}
-          member={member}
-          read={read}
-          look={look(member.id)}
-          working={working.has(member.id)}
-          failed={[...failed.values()].some(
-            (activity) => activity.participantId === member.id
-          )}
-          jump={(id) => {
-            close()
-            jump(id)
-          }}
-        />
-      ))}
+      {people}
       <View
         style={{
           height: StyleSheet.hairlineWidth,
@@ -302,12 +341,7 @@ export function ThreadSheet({
           marginVertical: 6,
         }}
       />
-      <Choice
-        icon={Paperclip}
-        label="Shared Files"
-        onPress={() => setView("files")}
-      />
-      <Actions of={actions} close={close} />
+      <Actions of={[files, ...actions]} close={close} />
     </Sheet>
   )
 }

@@ -1,7 +1,9 @@
 import { threadMentionSegments } from "../../../packages/types/src/thread-chat"
+import { acts, type AnyAct } from "./actions"
 import { Floating } from "./Glass"
 import { useRoom } from "./KeyboardRoom"
 import { useMarks } from "./marks"
+import { ActionSheet } from "./Menu"
 import { PasteArea } from "./PasteArea"
 import { useEffect, useRef, useState } from "react"
 import {
@@ -30,7 +32,7 @@ import Camera from "lucide-react-native/icons/camera"
 import ImagePlus from "lucide-react-native/icons/image-plus"
 import Paperclip from "lucide-react-native/icons/paperclip"
 import FileText from "lucide-react-native/icons/file-text"
-import Clock from "lucide-react-native/icons/clock"
+import Clock from "lucide-react-native/icons/clock-3"
 import Send from "lucide-react-native/icons/send"
 import AtSign from "lucide-react-native/icons/at-sign"
 import Reply from "lucide-react-native/icons/reply"
@@ -51,7 +53,6 @@ import type { Note, Row } from "./model"
 import {
   Action,
   Avatar,
-  Choice,
   Sheet,
   SheetField,
   useKeyboard,
@@ -86,6 +87,9 @@ import type { Questions } from "./questions"
 import { answerPlaceholder } from "../../web/src/lib/question-words"
 import { useRecentDocs, useSearch } from "./search"
 import { docRow } from "./work"
+
+/** Over a line in the box. Android draws words high in theirs. */
+const hintTop = Platform.OS === "android" ? 11.5 : 9
 
 type Intent =
   | { reply: NonNullable<Draft["reply"]>; answer?: string }
@@ -205,7 +209,7 @@ export function Composer({
   const large = useLarge()
   const { fontScale } = useWindowDimensions()
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
-  const [menu, show] = useState<"tools" | "docs" | "ask" | "schedule">()
+  const [menu, show] = useState<"tools" | "docs" | "schedule">()
   const [previewFile, viewFile] = useState<Attachment>()
   const [photo, preview] = useState<string>()
   const [tall, expand] = useState(false)
@@ -439,6 +443,8 @@ export function Composer({
     const next = replaceThreadMention(draft.text, where, made.token)
     put(next.value, next.cursor, { docs: [...docsIn(draft), made] })
   }
+  // Android's drawer needs the room. An iPhone's menu fits over the keyboard.
+  const putAway = () => Platform.OS === "android" && Keyboard.dismiss()
   const add = (
     <Action
       icon={Plus}
@@ -446,7 +452,7 @@ export function Composer({
       label="Attach"
       disabled={busy || loading}
       onPress={() => {
-        Keyboard.dismiss()
+        putAway()
         show("tools")
       }}
     />
@@ -458,7 +464,7 @@ export function Composer({
       onLongPress={
         canHold
           ? () => {
-              Keyboard.dismiss()
+              putAway()
               show("schedule")
             }
           : undefined
@@ -755,7 +761,8 @@ export function Composer({
                 {
                   color: c.ink,
                   paddingHorizontal: expanded ? 12 : 2,
-                  paddingVertical: 9,
+                  paddingTop: hintTop,
+                  paddingBottom: 18 - hintTop,
                   minHeight: 44,
                   // The hint and what is typed sit on the same line.
                   textAlignVertical: "center",
@@ -794,67 +801,47 @@ export function Composer({
         )}
       </Floating>
       {menu === "schedule" && (
-        <Sheet close={() => show(undefined)}>
-          <Choice icon={Send} label="Send Now" onPress={() => send()} />
-          <Choice
-            icon={Clock}
-            label="Queue After Reply"
-            onPress={() => send(true)}
-          />
-        </Sheet>
-      )}
-      {menu === "ask" && (
-        <Sheet close={() => show(undefined)} title="Ask for a Reply">
-          {choices.map((entry) => (
-            <RowLink
-              key={entry.id}
-              title={entry.name}
-              icon={AtSign}
-              onPress={() => {
-                store.change({ ask: entry.id, mention: undefined })
-                show(undefined)
-              }}
-            />
-          ))}
-        </Sheet>
+        <ActionSheet
+          close={() => show(undefined)}
+          of={[
+            { icon: Send, label: "Send Now", run: () => send() },
+            { icon: Clock, label: "Queue After Reply", run: () => send(true) },
+          ]}
+        />
       )}
       {menu === "tools" && (
-        <Sheet close={() => show(undefined)}>
-          {canHold && (
-            <Choice
-              icon={Clock}
-              label="Queue After Reply"
-              onPress={() => send(true)}
-            />
+        <ActionSheet
+          close={() => show(undefined)}
+          of={acts<AnyAct>(
+            canHold && {
+              icon: Clock,
+              label: "Queue After Reply",
+              run: () => send(true),
+            },
+            !!choices.length && {
+              icon: AtSign,
+              label: "Ask for a Reply",
+              of: choices.map((entry) => ({
+                label: entry.name,
+                on: entry.id === draft.ask,
+                run: () => store.change({ ask: entry.id, mention: undefined }),
+              })),
+            },
+            { icon: Camera, label: "Camera", run: () => void pick("camera") },
+            {
+              icon: ImagePlus,
+              label: "Photos",
+              run: () => void pick("photos"),
+            },
+            { icon: Paperclip, label: "Files", run: () => void pick("files") },
+            {
+              icon: FileText,
+              label: "Link a Doc",
+              leads: true,
+              run: () => show("docs"),
+            }
           )}
-          {!!choices.length && (
-            <Choice
-              icon={AtSign}
-              label="Ask for a Reply"
-              onPress={() => show("ask")}
-            />
-          )}
-          <Choice
-            icon={Camera}
-            label="Camera"
-            onPress={() => void pick("camera")}
-          />
-          <Choice
-            icon={ImagePlus}
-            label="Photos"
-            onPress={() => void pick("photos")}
-          />
-          <Choice
-            icon={Paperclip}
-            label="Files"
-            onPress={() => void pick("files")}
-          />
-          <Choice
-            icon={FileText}
-            label="Link a Doc"
-            onPress={() => show("docs")}
-          />
-        </Sheet>
+        />
       )}
       {menu === "docs" && (
         <LinkDoc

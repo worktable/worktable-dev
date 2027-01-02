@@ -17,9 +17,16 @@ import {
 // What a list shows, narrowed: a row of chips, each opening its choices.
 
 /** How tall they are in usual letters, until they have been measured. */
-export const filtersTall = 58
+export const filtersTall = 54
 
-export function Filters({ children }: { children: ReactNode }) {
+export function Filters({
+  inBar = false,
+  children,
+}: {
+  /** They stand in the top bar, where a place's name was. */
+  inBar?: boolean
+  children: ReactNode
+}) {
   return (
     <View>
       <Sideways
@@ -27,8 +34,8 @@ export function Filters({ children }: { children: ReactNode }) {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={[
           s.row,
-          s.inset,
-          { gap: 6, paddingTop: 8, paddingBottom: 2 },
+          { gap: 6 },
+          !inBar && [s.inset, { paddingTop: 8, paddingBottom: 2 }],
         ]}
       >
         {children}

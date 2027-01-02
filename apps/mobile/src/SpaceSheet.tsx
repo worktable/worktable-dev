@@ -18,9 +18,10 @@ import Trash from "lucide-react-native/icons/trash-2"
 import type { SpaceFile as SpaceSettings } from "../../../packages/types/src/index"
 import { sortedGroups } from "../../web/src/lib/navigation-changes"
 import { getDocSort } from "../../web/src/lib/space-document-tree"
-import { Actions, acts, type Act } from "./actions"
+import { acts } from "./actions"
 import { useArrangement } from "./arrange"
 import { Look } from "./Look"
+import { ActionSheet, backToMenu } from "./Menu"
 import type { Row } from "./model"
 import { NameForm } from "./Naming"
 import type { Nav } from "./navigation"
@@ -62,7 +63,7 @@ export function Groups({
   )
 }
 
-type View_ = "group" | "new" | "rename" | "look" | "sort" | "delete"
+type View_ = "group" | "new" | "rename" | "look" | "delete"
 
 /** Everything that can be done with a Space, wherever it is shown. */
 export function SpaceSheet({
@@ -88,7 +89,7 @@ export function SpaceSheet({
   const id = shown.spaceId!
   // What was just changed shows here too.
   const row = spaces.rows.find((row) => row.spaceId === id) ?? shown
-  const back = () => show(undefined)
+  const back = backToMenu(() => show(undefined))
   if (view === "new")
     return (
       <Sheet title="New Group" close={close} back={() => show("group")}>
@@ -137,22 +138,6 @@ export function SpaceSheet({
     (entry) => entry.id === id
   )
   const sort = settings ? getDocSort(settings) : "custom"
-  if (view === "sort")
-    return (
-      <Sheet title="Sort" sub={row.title} close={close} back={back}>
-        {sorts.map(([value, label]) => (
-          <Option
-            key={value}
-            label={label}
-            on={value === sort}
-            onPress={() => {
-              close()
-              void changes.sort(id, value)
-            }}
-          />
-        ))}
-      </Sheet>
-    )
   if (view === "delete")
     return (
       <Sheet title="Delete Space?" sub={row.title} close={close} back={back}>
@@ -183,88 +168,90 @@ export function SpaceSheet({
   const pinned = arrangement?.pins.includes(id)
   const manage = !row.fixed
   return (
-    <Sheet title={row.title} close={close}>
-      <Actions
-        close={close}
-        of={acts(
-          !archived && {
-            icon: SearchIcon,
-            label: "Search This Space",
-            run: () => nav.push("Search", { space: id }),
+    <ActionSheet
+      title={row.title}
+      close={close}
+      of={acts(
+        !archived && {
+          icon: SearchIcon,
+          label: "Search This Space",
+          run: () => nav.push("Search", { space: id }),
+        },
+        !archived &&
+          !!arrangement && {
+            icon: pinned ? PinOff : Pin,
+            label: pinned ? "Unpin" : "Pin",
+            run: () => pin(id),
           },
-          !archived &&
-            !!arrangement && {
-              icon: pinned ? PinOff : Pin,
-              label: pinned ? "Unpin" : "Pin",
-              run: () => pin(id),
-            },
-          !archived &&
-            !!arrangement && {
-              icon: FolderInput,
-              label: "Move to Group",
-              leads: true,
-              run: () => show("group"),
-            },
-          {
-            icon: LinkIcon,
-            label: "Copy Link",
-            run: () => void setStringAsync(origin + row.path),
-          },
-          !archived &&
-            manage && {
-              icon: Pencil,
-              label: "Rename",
-              leads: true,
-              run: () => show("rename"),
-            },
-          !archived &&
-            manage && {
-              icon: Smile,
-              label: "Icon and Color",
-              leads: true,
-              run: () => show("look"),
-            },
-          !archived &&
-            !row.readOnly && {
-              icon: ArrowUpDown,
-              label: "Sort",
-              detail: sorts.find(([value]) => value === sort)?.[1],
-              leads: true,
-              run: () => show("sort"),
-            },
-          !archived && {
-            icon: Eye,
-            label: "Show Archived",
-            run: () => nav.push("Archived", { space: row }),
-          },
-          {
-            icon: SlidersHorizontal,
-            label: "Space Details",
-            run: () => nav.push("Web", { path: row.path, title: row.title }),
-          },
-          manage &&
-            (archived
-              ? {
-                  icon: ArchiveRestore,
-                  label: "Restore",
-                  run: () => void changes.restore(id),
-                }
-              : {
-                  icon: Archive,
-                  label: "Archive",
-                  run: () =>
-                    void changes.archive(id).then((done) => done && gone?.()),
-                }),
-          manage && {
-            icon: Trash,
-            label: "Delete",
-            danger: true,
+        !archived &&
+          !!arrangement && {
+            icon: FolderInput,
+            label: "Move to Group",
             leads: true,
-            run: () => show("delete"),
-          }
-        )}
-      />
-    </Sheet>
+            run: () => show("group"),
+          },
+        {
+          icon: LinkIcon,
+          label: "Copy Link",
+          run: () => void setStringAsync(origin + row.path),
+        },
+        !archived &&
+          manage && {
+            icon: Pencil,
+            label: "Rename",
+            leads: true,
+            run: () => show("rename"),
+          },
+        !archived &&
+          manage && {
+            icon: Smile,
+            label: "Icon and Color",
+            leads: true,
+            run: () => show("look"),
+          },
+        !archived &&
+          !row.readOnly && {
+            icon: ArrowUpDown,
+            label: "Sort",
+            detail: sorts.find(([value]) => value === sort)?.[1],
+            of: sorts.map(([value, label]) => ({
+              label,
+              on: value === sort,
+              run: () => void changes.sort(id, value),
+            })),
+          },
+        !archived && {
+          icon: Eye,
+          label: "Show Archived",
+          run: () => nav.push("Archived", { space: row }),
+        },
+        {
+          icon: SlidersHorizontal,
+          label: "Space Details",
+          run: () => nav.push("Web", { path: row.path, title: row.title }),
+        },
+        manage &&
+          (archived
+            ? {
+                icon: ArchiveRestore,
+                label: "Restore",
+                run: () => void changes.restore(id),
+              }
+            : {
+                icon: Archive,
+                label: "Archive",
+                run: () =>
+                  void changes.archive(id).then((done) => done && gone?.()),
+              }),
+        manage && {
+          icon: Trash,
+          label: "Delete",
+          danger: true,
+          leads: true,
+          run: () => show("delete"),
+        }
+      )}
+    />
   )
 }
 
@@ -278,27 +265,30 @@ export function GroupSheet({
 }) {
   const { rename, ungroup } = useArrangement()
   const [naming, name] = useState(false)
-  const of: Act[] = [
-    { icon: Pencil, label: "Rename", leads: true, run: () => name(true) },
-    { icon: Trash, label: "Remove Group", run: () => ungroup(group.id) },
-  ]
+  if (!naming)
+    return (
+      <ActionSheet
+        title={group.title}
+        close={close}
+        of={[
+          { icon: Pencil, label: "Rename", leads: true, run: () => name(true) },
+          { icon: Trash, label: "Remove Group", run: () => ungroup(group.id) },
+        ]}
+      />
+    )
   return (
     <Sheet
-      title={naming ? "Rename Group" : group.title}
-      back={naming ? () => name(false) : undefined}
+      title="Rename Group"
+      back={backToMenu(() => name(false))}
       close={close}
     >
-      {naming ? (
-        <NameForm
-          label="Group name"
-          value={group.title}
-          max={groupMax}
-          save={(name) => rename(group.id, name)}
-          close={close}
-        />
-      ) : (
-        <Actions of={of} close={close} />
-      )}
+      <NameForm
+        label="Group name"
+        value={group.title}
+        max={groupMax}
+        save={(name) => rename(group.id, name)}
+        close={close}
+      />
     </Sheet>
   )
 }

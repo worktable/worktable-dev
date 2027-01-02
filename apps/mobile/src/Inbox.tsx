@@ -248,7 +248,7 @@ export function RequestCard({
   )
 }
 
-function NeedsYou({ nav, shown }: { nav: Nav; shown: boolean }) {
+function Pending({ nav, shown }: { nav: Nav; shown: boolean }) {
   const pending = usePending()
   const pull = usePull(pending)
   const list = useRef<FlatList<Waiting>>(null)
@@ -397,18 +397,19 @@ function HistoryRow({ row, nav }: { row: Waiting; nav: Nav }) {
 }
 
 export function Inbox({ nav }: { nav: Nav }) {
-  const [tab, show] = useState<"needs" | "history">("needs")
+  const [tab, show] = useState<"pending" | "history">("pending")
   const focused = useIsFocused()
   return (
     <SwipeTabs
       label="Inbox"
       value={tab}
       onChange={show}
+      rises
       tabs={[
         {
-          value: "needs",
-          label: "Needs You",
-          content: <NeedsYou nav={nav} shown={focused && tab === "needs"} />,
+          value: "pending",
+          label: "Pending",
+          content: <Pending nav={nav} shown={focused && tab === "pending"} />,
         },
         {
           value: "history",

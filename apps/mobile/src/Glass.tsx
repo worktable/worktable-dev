@@ -93,7 +93,7 @@ export function FloatingButton({
           opacity: pressed && !glassy ? 0.6 : 1,
         })}
       >
-        <Icon size={21} color={dark ? "#fff" : c.ink} strokeWidth={1.9} />
+        <Icon size={21} color={dark ? "#fff" : c.ink} />
       </Pressable>
     </Floating>
   )

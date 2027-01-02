@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ComponentType,
   type ReactNode,
 } from "react"
 import {
@@ -27,6 +28,7 @@ import ArrowUp from "lucide-react-native/icons/arrow-up"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import SearchIcon from "lucide-react-native/icons/search"
 import X from "lucide-react-native/icons/x"
+import { growFrom } from "./anchor"
 import { layout, radius, useFit, useGrown } from "./layout"
 import { useStill } from "./motion"
 import { ownSwipe } from "./Swipe"
@@ -79,9 +81,39 @@ export function useTap({
       from.current = null
       if (start !== null && Math.abs(event.nativeEvent?.pageX - start) > 12)
         return
+      growFrom(event.currentTarget)
       onPress?.(event)
     },
   }
+}
+
+// An iPhone lifts what is held, and its menu comes out from under that.
+const HoldArea =
+  Platform.OS === "ios"
+    ? (requireNativeView("WorktableDevice", "HoldArea") as ComponentType<
+        ViewProps & { round: number; onHold: () => void }
+      >)
+    : undefined
+/** Whether `Hold` notices a hold by itself, without a Pressable's help. */
+export const holdsItself = !!HoldArea
+
+/** Around something that has a menu when it's held. Android's comes from a press. */
+export function Hold({
+  open,
+  round = 0,
+  children,
+}: {
+  open?: () => void
+  /** The corners of what is lifted. */
+  round?: number
+  children: ReactNode
+}) {
+  if (!HoldArea || !open) return children
+  return (
+    <HoldArea round={round} onHold={open}>
+      {children}
+    </HoldArea>
+  )
 }
 
 /** VoiceOver and TalkBack expose the same menu without requiring a hold. */
@@ -91,33 +123,41 @@ function menuAction(
   if (!open) return {}
   return {
     accessibilityActions: [{ name: "menu", label: "Show actions" }],
-    onAccessibilityAction: ({ nativeEvent }) => {
-      if (nativeEvent.actionName === "menu") open()
+    onAccessibilityAction: ({ nativeEvent, currentTarget }) => {
+      if (nativeEvent.actionName !== "menu") return
+      growFrom(currentTarget)
+      open()
     },
   }
 }
 
 /** A row people tap: it tints under the finger. */
-export function PressRow({ style, children, ...props }: Press) {
+export function PressRow({ style, children, onLongPress, ...props }: Press) {
   const c = useColors()
   const tap = useTap(props)
   return (
-    <Pressable
-      accessibilityRole="button"
-      // Long enough that a scroll which starts on a row doesn't tint it.
-      unstable_pressDelay={50}
-      {...menuAction(props.onLongPress)}
-      {...props}
-      {...tap}
-      style={({ pressed }) => [style, pressed && { backgroundColor: c.press }]}
-    >
-      {children}
-    </Pressable>
+    <Hold open={onLongPress}>
+      <Pressable
+        accessibilityRole="button"
+        // Long enough that a scroll which starts on a row doesn't tint it.
+        unstable_pressDelay={50}
+        {...menuAction(onLongPress)}
+        {...props}
+        {...tap}
+        onLongPress={holdsItself ? undefined : onLongPress}
+        style={({ pressed }) => [
+          style,
+          pressed && { backgroundColor: c.press },
+        ]}
+      >
+        {children}
+      </Pressable>
+    </Hold>
   )
 }
 
 /** A card or tile people tap: it gives a little. */
-export function PressTile({ style, children, ...props }: Press) {
+export function PressTile({ style, children, onLongPress, ...props }: Press) {
   const still = useStill()
   const tap = useTap(props)
   const [scale] = useState(() => new Animated.Value(1))
@@ -131,20 +171,23 @@ export function PressTile({ style, children, ...props }: Press) {
     }).start()
   }
   return (
-    <Animated.View style={{ transform: [{ scale }] }}>
-      <Pressable
-        accessibilityRole="button"
-        unstable_pressDelay={50}
-        {...menuAction(props.onLongPress)}
-        {...props}
-        {...tap}
-        onPressIn={() => to(0.97)}
-        onPressOut={() => to(1)}
-        style={style}
-      >
-        {children}
-      </Pressable>
-    </Animated.View>
+    <Hold open={onLongPress} round={radius.card}>
+      <Animated.View style={{ transform: [{ scale }] }}>
+        <Pressable
+          accessibilityRole="button"
+          unstable_pressDelay={50}
+          {...menuAction(onLongPress)}
+          {...props}
+          {...tap}
+          onLongPress={holdsItself ? undefined : onLongPress}
+          onPressIn={() => to(0.97)}
+          onPressOut={() => to(1)}
+          style={style}
+        >
+          {children}
+        </Pressable>
+      </Animated.View>
+    </Hold>
   )
 }
 
@@ -200,7 +243,10 @@ export function Action({
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={(event) => {
+        growFrom(event.currentTarget)
+        onPress(event)
+      }}
       android_ripple={
         compact ? { color: c.press, borderless: true, radius: 20 } : undefined
       }
@@ -218,9 +264,7 @@ export function Action({
         { opacity: disabled ? 0.5 : pressed && !primary && !outline ? 0.6 : 1 },
       ]}
     >
-      {Icon && (
-        <Icon color={color} size={compact ? 22 : 18} strokeWidth={1.9} />
-      )}
+      {Icon && <Icon color={color} size={compact ? 22 : 18} />}
       {!compact && (
         <Text
           maxFontSizeMultiplier={fit(label, 15, beside)}
@@ -252,7 +296,13 @@ export function SendKey({
       accessibilityLabel="Send"
       disabled={disabled}
       accessibilityState={{ disabled }}
-      onLongPress={onLongPress}
+      onLongPress={
+        onLongPress &&
+        ((event) => {
+          growFrom(event.currentTarget)
+          onLongPress()
+        })
+      }
       onPress={onPress}
       style={({ pressed }) => [layout.target, { opacity: pressed ? 0.65 : 1 }]}
     >
@@ -297,8 +347,11 @@ export function Chip({
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: on }}
-      style={{ minHeight: 48, justifyContent: "center" }}
-      onPress={onPress}
+      style={{ minHeight: 44, justifyContent: "center" }}
+      onPress={(event) => {
+        growFrom(event.currentTarget)
+        onPress()
+      }}
     >
       {({ pressed }) => (
         <View

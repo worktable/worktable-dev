@@ -1,6 +1,9 @@
 import {
   cloneElement,
+  useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentPropsWithRef,
   type ComponentType,
@@ -11,6 +14,8 @@ import {
   Platform,
   StyleSheet,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type RefreshControlProps,
   type ScrollView,
   type ScrollViewProps,
@@ -20,6 +25,7 @@ import { requireNativeView } from "expo"
 import { useEdges } from "./edges"
 import { layout } from "./layout"
 import { useColors } from "./theme"
+import { InView, useTop } from "./top"
 
 /**
  * Goes around what scrolls. An iPhone blurs that under its bars, and all of a
@@ -100,9 +106,32 @@ export function ScrollFade({
 
 const size = (value: unknown) => (typeof value === "number" ? value : 0)
 
+/** How far down a page is past its top, and how close to it is back there. */
+const past = { from: 28, until: 6 }
+
+/** Tells the bar at the top whether the page under it has left its top. */
+function usePast() {
+  const top = useTop()
+  const shown = useContext(InView)
+  const [is, set] = useState(false)
+  const now = useRef(is)
+  useLayoutEffect(() => {
+    if (!shown) return
+    top.set({ past: is })
+    return () => top.set({ past: false })
+  }, [top, shown, is])
+  return useRef((y: number) => {
+    const next = y > (now.current ? past.until : past.from)
+    if (next === now.current) return
+    now.current = next
+    set(next)
+  }).current
+}
+
 /**
  * Scrolls a page from edge to edge: behind the bars, and clear of them at
- * either end.
+ * either end. Where someone is matters in a thread or a Doc, which show it. A
+ * list is for going through, and its edges say enough.
  */
 export function PageScroll({
   onScroll,
@@ -113,7 +142,8 @@ export function PageScroll({
   ...props
 }: ComponentPropsWithRef<typeof ScrollView>) {
   const c = useColors()
-  const { top, bottom, firm } = useEdges()
+  const { top, bottom, firm, freed = 0 } = useEdges()
+  const passed = usePast()
   const [height, setHeight] = useState(0)
   const [content, setContent] = useState(0)
   const end = content - height
@@ -122,15 +152,20 @@ export function PageScroll({
     () =>
       Animated.event([{ nativeEvent: { contentOffset: { y: offset } } }], {
         useNativeDriver: true,
-        listener: onScroll,
+        listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+          passed(event.nativeEvent.contentOffset.y)
+          onScroll?.(event)
+        },
       }),
-    [offset, onScroll]
+    [offset, onScroll, passed]
   )
   const own = StyleSheet.flatten(contentContainerStyle)
   return (
     <View style={layout.fill}>
       <NoBlur style={layout.fill}>
         <Animated.ScrollView
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
           {...props}
           contentContainerStyle={[
             own,
@@ -141,8 +176,6 @@ export function PageScroll({
             },
           ]}
           contentInsetAdjustmentBehavior="never"
-          automaticallyAdjustsScrollIndicatorInsets={false}
-          scrollIndicatorInsets={{ top, bottom }}
           refreshControl={
             refreshControl &&
             cloneElement(refreshControl as ReactElement<RefreshControlProps>, {
@@ -162,7 +195,7 @@ export function PageScroll({
       </NoBlur>
       <ScrollFade
         color={c.paper}
-        under={top}
+        under={top - freed}
         firm={firm}
         opacity={offset.interpolate({
           inputRange: [0, depth.top],

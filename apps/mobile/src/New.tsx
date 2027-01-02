@@ -167,11 +167,7 @@ export function NewThread({ navigation: nav, route }: Screen<"New">) {
                           justifyContent: "center",
                         }}
                       >
-                        <UserRoundX
-                          size={21}
-                          color={c.muted}
-                          strokeWidth={1.7}
-                        />
+                        <UserRoundX size={21} color={c.muted} />
                       </View>
                     }
                     onPress={() => pick(null)}

@@ -72,29 +72,25 @@ export function useCreate() {
       }
     }
     return {
-      doc: ({ space, folder }: Place, title: string) =>
+      /** Opens on its empty title, and takes the name that is written there. */
+      doc: ({ space, folder }: Place) =>
         make(
           space,
-          title,
+          "",
           async () => {
             const done = await write<{ path: string }>({
               route: spaceAt(space) + "/docs",
               body: {
-                title: inFolder(folder, title),
+                title: inFolder(folder, "Untitled"),
                 lifetime,
                 content: [
-                  {
-                    type: "heading",
-                    props: { level: 1 },
-                    content: [{ type: "text", text: title, styles: {} }],
-                  },
+                  { type: "heading", props: { level: 1 }, content: [] },
                 ],
               },
             })
             return documentPath(space, done!.value.path)
           },
-          "Doc",
-          "There’s already a Doc with this title."
+          "Doc"
         ),
       drawing: ({ space, folder }: Place, name: string) => {
         const title = name || "Untitled drawing"

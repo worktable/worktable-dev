@@ -48,11 +48,13 @@ export const start = (
   nonce: string,
   theme: "light" | "dark",
   /** The phone's text size, where the web view doesn't follow it itself. */
-  size = 1
+  size = 1,
+  /** The Doc it opens was just made, and starts in its title. */
+  created = false
 ) => `
 if (window.top === window) {
   ${size === 1 ? "" : `document.documentElement.style.webkitTextSizeAdjust = "${Math.round(size * 100)}%";`}
-  window.__worktableApp = ${JSON.stringify({ nonce, theme, prints: Platform.OS === "android" })};
+  window.__worktableApp = ${JSON.stringify({ nonce, theme, prints: Platform.OS === "android", created })};
   const embedded = () => document.documentElement.dataset.worktableEmbed === "1";
   const post = (message) => window.ReactNativeWebView?.postMessage(JSON.stringify({
     worktable: 1, nonce: ${JSON.stringify(nonce)}, ...message

@@ -12,6 +12,7 @@ import { Pinned } from "./edges"
 import { layout, useFit } from "./layout"
 import { useStill } from "./motion"
 import { useColors } from "./theme"
+import { InView } from "./top"
 
 const Pager = Animated.createAnimatedComponent(PagerView)
 const line = 100
@@ -29,11 +30,14 @@ export function SwipeTabs<Tab extends string>({
   tabs,
   value,
   onChange,
+  rises = false,
 }: {
   label: string
   tabs: { value: Tab; label: string; content: ReactNode }[]
   value: Tab
   onChange: (value: Tab) => void
+  /** In one of the places: the names move into its bar as it scrolls. */
+  rises?: boolean
 }) {
   const c = useColors()
   const still = useStill()
@@ -74,60 +78,65 @@ export function SwipeTabs<Tab extends string>({
     at.current = next
     onChange(tabs[next].value)
   }
+  const nameOf = (tab: (typeof tabs)[number], i: number, inBar = false) => {
+    const type = inBar ? layout.heading : layout.body
+    return (
+      <Pressable
+        key={tab.value}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: i === index }}
+        onPress={() => onChange(tab.value)}
+        style={({ pressed }) => [
+          layout.target,
+          inBar ? { paddingHorizontal: 8 } : [layout.fill, { minHeight: 46 }],
+          { opacity: pressed ? 0.6 : 1 },
+        ]}
+      >
+        <View
+          onLayout={(event) => {
+            if (inBar) return
+            const size = event.nativeEvent.layout.width
+            measure((all) => (all[i] === size ? all : { ...all, [i]: size }))
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={inBar ? 1.2 : most}
+            style={[type, { color: c.muted }]}
+          >
+            {tab.label}
+          </Text>
+          <Animated.Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={inBar ? 1.2 : most}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            style={[
+              type,
+              StyleSheet.absoluteFill,
+              {
+                color: c.ink,
+                opacity: x.interpolate({
+                  inputRange: [i - 1, i, i + 1],
+                  outputRange: [0, 1, 0],
+                  extrapolate: "clamp",
+                }),
+              },
+            ]}
+          >
+            {tab.label}
+          </Animated.Text>
+        </View>
+      </Pressable>
+    )
+  }
   const bar = (
     <View
       accessibilityRole="tablist"
       accessibilityLabel={label}
       style={{ flexDirection: "row" }}
     >
-      {tabs.map((tab, i) => (
-        <Pressable
-          key={tab.value}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: i === index }}
-          onPress={() => onChange(tab.value)}
-          style={({ pressed }) => [
-            layout.fill,
-            layout.target,
-            { minHeight: 46, opacity: pressed ? 0.6 : 1 },
-          ]}
-        >
-          <View
-            onLayout={(event) => {
-              const size = event.nativeEvent.layout.width
-              measure((all) => (all[i] === size ? all : { ...all, [i]: size }))
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={most}
-              style={[layout.body, { color: c.muted }]}
-            >
-              {tab.label}
-            </Text>
-            <Animated.Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={most}
-              accessibilityElementsHidden
-              importantForAccessibility="no"
-              style={[
-                layout.body,
-                StyleSheet.absoluteFill,
-                {
-                  color: c.ink,
-                  opacity: x.interpolate({
-                    inputRange: [i - 1, i, i + 1],
-                    outputRange: [0, 1, 0],
-                    extrapolate: "clamp",
-                  }),
-                },
-              ]}
-            >
-              {tab.label}
-            </Animated.Text>
-          </View>
-        </Pressable>
-      ))}
+      {tabs.map((tab, i) => nameOf(tab, i))}
       <Animated.View
         pointerEvents="none"
         style={{
@@ -158,7 +167,21 @@ export function SwipeTabs<Tab extends string>({
     </View>
   )
   return (
-    <Pinned row={bar} tall={46}>
+    <Pinned
+      row={bar}
+      tall={46}
+      up={
+        rises && (
+          <View
+            accessibilityRole="tablist"
+            accessibilityLabel={label}
+            style={{ flexDirection: "row", marginLeft: -8 }}
+          >
+            {tabs.map((tab, i) => nameOf(tab, i, true))}
+          </View>
+        )
+      }
+    >
       <Pager
         ref={pager}
         style={layout.fill}
@@ -187,7 +210,9 @@ export function SwipeTabs<Tab extends string>({
               i === index ? "auto" : "no-hide-descendants"
             }
           >
-            {shown.includes(tab.value) && tab.content}
+            {shown.includes(tab.value) && (
+              <InView value={i === index}>{tab.content}</InView>
+            )}
           </View>
         ))}
       </Pager>

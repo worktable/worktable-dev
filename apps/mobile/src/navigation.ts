@@ -15,8 +15,11 @@ export type Routes = {
   Item: { id: string; jump?: number }
   /** No id yet: a thread whose first message, `job`, is on its way. */
   Conversation: Conversation & { note?: Note; job?: string; jump?: number }
-  /** `inbox` is the Inbox item it was opened from, finished from here too. */
-  Web: { path: string; title?: string; inbox?: string }
+  /**
+   * `inbox` is the Inbox item it was opened from, finished from here too.
+   * `created` starts a Doc that was just made in its title.
+   */
+  Web: { path: string; title?: string; inbox?: string; created?: boolean }
   Capture: { item: Note | null }
   Notes: undefined
   Activity: { space?: string } | undefined

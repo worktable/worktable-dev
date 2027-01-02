@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ActionSheetIOS, Platform, SectionList, Text, View } from "react-native"
+import { SectionList, Text, View } from "react-native"
 import { renderPageScroll } from "./PageScroll"
 import { useIsFocused } from "@react-navigation/native"
 import { useInfiniteQuery } from "@tanstack/react-query"
@@ -18,7 +18,8 @@ import {
   activitySentence,
   activityTarget,
 } from "../../web/src/lib/activity-sentence"
-import { ActionSheet, acts } from "./actions"
+import { acts } from "./actions"
+import { ActionSheet, Pick } from "./Menu"
 import { dayLabel, timeOf } from "./dates"
 import { request } from "./device"
 import { useDocMenu } from "./DocSheet"
@@ -35,16 +36,7 @@ import { activityFeed } from "./routes"
 import { useFresh, usePull, useRead, useSession, useSpaces } from "./session"
 import { Busy, Failure, listStyle, Refresh } from "./states"
 import { font } from "./theme"
-import {
-  Bar,
-  Empty,
-  layout as s,
-  Option,
-  PressRow,
-  Sheet,
-  spoken,
-  useColors,
-} from "./ui"
+import { Bar, Empty, layout as s, PressRow, spoken, useColors } from "./ui"
 import { docRow, Face, openDoc, useNames } from "./work"
 
 type Who = "person" | "agent" | { agent: ActivityActor }
@@ -144,22 +136,6 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
       }
     )
 
-  function showChanges(entry: ActivityEntry) {
-    if (Platform.OS !== "ios" || Platform.isPad) return hold(entry)
-    const actions = choices(entry)
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        title: activityTarget(entry),
-        message: spaces.get(entry.spaceId!)?.title,
-        options: [...actions.map((action) => action.label), "Cancel"],
-        cancelButtonIndex: actions.length,
-      },
-      (index) => {
-        if (nav.isFocused()) actions[index]?.run()
-      }
-    )
-  }
-
   return (
     <>
       <Bar title="Activity" />
@@ -218,7 +194,7 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
                   row
                     ? () => menu(row)
                     : activityHasChanges(item)
-                      ? () => showChanges(item)
+                      ? () => hold(item)
                       : undefined
                 }
               />
@@ -259,31 +235,22 @@ export function Activity({ route, navigation: nav }: Screen<"Activity">) {
         />
       )}
       {picking === "who" && (
-        <Sheet title="Show" close={() => pick(undefined)}>
-          {[undefined, "person" as const, "agent" as const].map((key) => (
-            <Option
-              key={key ?? ""}
-              label={key ? words[key] : "Everyone"}
-              on={who === key}
-              onPress={() => {
-                pick(undefined)
-                by(key)
-              }}
-            />
-          ))}
-          {agents.data?.agents.map((agent) => (
-            <Option
-              key={agent.id}
-              leading={<Face actor={agent} size={28} />}
-              label={nameOf(agent)}
-              on={typeof who === "object" && who.agent.id === agent.id}
-              onPress={() => {
-                pick(undefined)
-                by({ agent })
-              }}
-            />
-          ))}
-        </Sheet>
+        <Pick
+          title="Show"
+          close={() => pick(undefined)}
+          of={[
+            ...[undefined, "person" as const, "agent" as const].map((key) => ({
+              label: key ? words[key] : "Everyone",
+              on: who === key,
+              run: () => by(key),
+            })),
+            ...(agents.data?.agents ?? []).map((agent) => ({
+              label: nameOf(agent),
+              on: typeof who === "object" && who.agent.id === agent.id,
+              run: () => by({ agent }),
+            })),
+          ]}
+        />
       )}
       {held && (
         <ActionSheet

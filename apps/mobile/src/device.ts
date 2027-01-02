@@ -27,6 +27,28 @@ export function why(error: unknown, otherwise: string) {
  * has no Google Play services to receive them.
  */
 export type AlertsStatus = "on" | "off" | "blocked" | "old" | "unavailable"
+/** A line in one of the iPhone's menus. */
+export type MenuRow = {
+  /** What `openMenu` answers when it is chosen. */
+  id: number
+  label: string
+  detail?: string
+  symbol?: string
+  on?: boolean
+  danger?: boolean
+  disabled?: boolean
+  /** A menu inside this one. */
+  rows?: MenuRow[]
+}
+export type PhoneMenu = {
+  title?: string
+  sub?: string
+  /** Emoji, in a row at the top. */
+  quick?: MenuRow[]
+  /** Larger, side by side. */
+  big?: MenuRow[]
+  rows: MenuRow[]
+}
 declare class Device extends NativeModule<{
   change: (event: DeviceChange) => void
   network: (event: { online: boolean }) => void
@@ -69,6 +91,18 @@ declare class Device extends NativeModule<{
   saveFile(uri: string, name: string): Promise<void>
   /** iOS only: what VoiceOver calls each icon in the tab bar. */
   nameTabs(names: string[]): Promise<void>
+  /**
+   * iOS only: one of its menus, out of a view by its tag, out of `corner` or
+   * `bar`, or out of what is being held. Answers what was chosen, or nothing.
+   * A phone that can't open one from code refuses.
+   */
+  openMenu(
+    menu: PhoneMenu,
+    from?: number | "corner" | "bar" | null
+  ): Promise<number | null>
+  /** Changes the one that is open. */
+  updateMenu(menu: PhoneMenu): Promise<void>
+  closeMenu(): Promise<void>
   /** Each page's width for a height of one. */
   pdfPages(uri: string): Promise<number[]>
   /** A picture of one page. */

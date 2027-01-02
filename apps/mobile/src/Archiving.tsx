@@ -84,11 +84,7 @@ function GroupRow({
         large && { flexWrap: "wrap" },
       ]}
     >
-      <Icon
-        size={20}
-        color={group.folder ? c.folder : c.muted}
-        strokeWidth={1.8}
-      />
+      <Icon size={20} color={group.folder ? c.folder : c.muted} />
       <Text
         numberOfLines={large ? 2 : 1}
         maxFontSizeMultiplier={fit(group.label, 16, inset.icon + edge)}
@@ -152,7 +148,7 @@ export function ArchivingLine({
           }}
           style={s.item}
         >
-          <Clock size={22} color={c.muted} strokeWidth={1.7} />
+          <Clock size={22} color={c.muted} />
           <Text style={[s.label, s.fill, { color: c.ink }]}>
             {count} {count === 1 ? "Doc archives" : "Docs archive"} this week
           </Text>

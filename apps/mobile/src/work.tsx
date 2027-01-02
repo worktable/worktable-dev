@@ -403,7 +403,7 @@ export function PinChip({
           backgroundColor: tint.soft,
         }}
       >
-        <Icon size={17} color={tint.ink} strokeWidth={1.8} />
+        <Icon size={17} color={tint.ink} />
         {!!pin.picture && !failed && here && (
           <Image
             source={{
@@ -462,7 +462,7 @@ export function FolderPlace({ path }: { path: string }) {
   if (!folder) return null
   return (
     <View style={[s.row, { gap: 5, flexShrink: 1 }]}>
-      <Folder size={14} color={c.muted} strokeWidth={1.8} />
+      <Folder size={14} color={c.muted} />
       <Text
         numberOfLines={1}
         style={[s.detail, { color: c.muted, flexShrink: 1 }]}
@@ -543,7 +543,7 @@ export function DocCard({
               },
             ]}
           >
-            <Icon size={24} color={tint.ink} strokeWidth={1.6} />
+            <Icon size={24} color={tint.ink} />
           </View>
         ) : (
           <>

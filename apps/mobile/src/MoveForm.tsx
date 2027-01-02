@@ -54,7 +54,7 @@ export function MoveForm({
     label: string
   }) => Promise<string | undefined>
   close: () => void
-  back: () => void
+  back?: () => void
 }) {
   const c = useColors()
   const home = parentFolder(item.path)

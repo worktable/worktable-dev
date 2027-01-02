@@ -74,11 +74,7 @@ export function Icons({
                       },
                     ]}
                   >
-                    <Icon
-                      size={22}
-                      color={on ? tint.ink : c.muted}
-                      strokeWidth={1.8}
-                    />
+                    <Icon size={22} color={on ? tint.ink : c.muted} />
                   </PressTile>
                 </View>
               )

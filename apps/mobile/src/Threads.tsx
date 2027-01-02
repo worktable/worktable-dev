@@ -32,7 +32,6 @@ import {
 } from "./session"
 import { Busy, Failure, listStyle, Notice, Refresh } from "./states"
 import { useScrollTop } from "./tabs"
-import { Actions } from "./actions"
 import { nextThreadDraft } from "./drafts"
 import { RenameThread, useThreadActs } from "./ThreadActions"
 import {
@@ -43,7 +42,6 @@ import {
   Empty,
   FaceDivider,
   inset,
-  Option,
   PressRow,
   RowLink,
   Sheet,
@@ -57,8 +55,9 @@ import {
   useLarge,
   useColors,
 } from "./ui"
-import { Between } from "./edges"
-import { Filter, Filters } from "./Filters"
+import { Between, Pinned } from "./edges"
+import { Filter, Filters, filtersTall } from "./Filters"
+import { ActionSheet, backToMenu, Pick } from "./Menu"
 
 const views = [
   ["people", "People"],
@@ -276,17 +275,15 @@ function ThreadMenu({
     change: !place?.readOnly,
     rename: () => name(true),
   })
+  if (!naming)
+    return <ActionSheet title={thread.title} of={actions} close={close} />
   return (
     <Sheet
-      title={naming ? "Rename Thread" : thread.title}
+      title="Rename Thread"
       close={close}
-      back={naming ? () => name(false) : undefined}
+      back={backToMenu(() => name(false))}
     >
-      {naming ? (
-        <RenameThread t={t} close={close} />
-      ) : (
-        <Actions of={actions} close={close} />
-      )}
+      <RenameThread t={t} close={close} />
     </Sheet>
   )
 }
@@ -446,8 +443,34 @@ export function Threads({
         <Failure retry={() => void q.refetch()} />
       </Between>
     )
+  const chips = (inBar: boolean) => (
+    <Filters inBar={inBar}>
+      <Filter
+        title={views.find(([key]) => key === view)![1]}
+        on={view !== "people"}
+        onPress={() => pick(true)}
+      />
+      {!space &&
+        places.length > 1 &&
+        places.map(({ id, title, icon }) => (
+          <Chip
+            key={id}
+            title={title}
+            on={chosen === id}
+            icon={icon}
+            onPress={() => setFilter(chosen === id ? "" : id)}
+          />
+        ))}
+    </Filters>
+  )
+  // One of the places has them over the list, and then in its bar.
+  const place = !space && !choose
   return (
-    <>
+    <Pinned
+      row={place && chips(false)}
+      up={place && chips(true)}
+      tall={filtersTall}
+    >
       <FlatList
         renderScrollComponent={renderPageScroll}
         ref={list}
@@ -459,26 +482,7 @@ export function Threads({
         ListHeaderComponent={
           <>
             {head}
-            {!choose && (
-              <Filters>
-                <Filter
-                  title={views.find(([key]) => key === view)![1]}
-                  on={view !== "people"}
-                  onPress={() => pick(true)}
-                />
-                {!space &&
-                  places.length > 1 &&
-                  places.map(({ id, title, icon }) => (
-                    <Chip
-                      key={id}
-                      title={title}
-                      on={chosen === id}
-                      icon={icon}
-                      onPress={() => setFilter(chosen === id ? "" : id)}
-                    />
-                  ))}
-              </Filters>
-            )}
+            {!!space && !choose && chips(false)}
             {offline && <Notice>Offline</Notice>}
             {!archived &&
               !choose &&
@@ -528,22 +532,20 @@ export function Threads({
       />
       {sheet}
       {picking && (
-        <Sheet title="Show" close={() => pick(false)}>
-          {views.map(([key, label]) => (
-            <Option
-              key={key}
-              label={label}
-              on={key === view}
-              onPress={() => {
-                pick(false)
-                showArchived(key === "archived")
-                if (key !== "archived") remember(key)
-              }}
-            />
-          ))}
-        </Sheet>
+        <Pick
+          title="Show"
+          close={() => pick(false)}
+          of={views.map(([key, label]) => ({
+            label,
+            on: key === view,
+            run: () => {
+              showArchived(key === "archived")
+              if (key !== "archived") remember(key)
+            },
+          }))}
+        />
       )}
-    </>
+    </Pinned>
   )
 }
 

@@ -93,7 +93,6 @@ export function NotesScreen({ navigation: nav }: Screen<"Notes">) {
           {
             label: "New Private Note",
             icon: SquarePen,
-            symbol: "square.and.pencil",
             onPress: () => nav.push("Capture", { item: null }),
           },
         ]}

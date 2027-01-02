@@ -450,7 +450,7 @@ export function FilePreviews({
       )
     const other = (
       <View {...takesTouch} style={[s.fill, s.center]}>
-        <FileText size={28} strokeWidth={1.6} color={c.muted} />
+        <FileText size={28} color={c.muted} />
         <Text style={[s.title, { color: c.ink, textAlign: "center" }]}>
           {name}
         </Text>

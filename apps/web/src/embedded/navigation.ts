@@ -14,25 +14,34 @@ let leaving = false
 /** Once the page said it is finished, whatever else it does by itself. */
 let closed = false
 
-/** What the tab already calls the document at this path. */
-function titleOf(client: QueryClient, pathname: string): string | undefined {
+/** The document that an address of this Worktable's leads to. */
+export function documentAt(
+  pathname: string
+): { spaceId: string; path: string } | undefined {
   const [, spaceId, path] =
-    /^\/spaces\/([^/]+)\/documents\/(.+)$/.exec(pathname) ?? []
+    /^\/spaces\/([^/]+)\/documents\/(.+)$/.exec(
+      pathname.slice(RUNTIME_BASE_PATH.length)
+    ) ?? []
   if (!spaceId || !path) return
   try {
-    return documentOpenHint(
-      client,
-      decodeURIComponent(spaceId),
-      decodeURIComponent(path)
-    )?.title
+    return {
+      spaceId: decodeURIComponent(spaceId),
+      path: decodeURIComponent(path),
+    }
   } catch {
     return
   }
 }
 
+/** What the tab already calls the document at this path. */
+function titleOf(client: QueryClient, pathname: string): string | undefined {
+  const doc = documentAt(pathname)
+  return doc && documentOpenHint(client, doc.spaceId, doc.path)?.title
+}
+
 function openPage(client: QueryClient, path: string): void {
   const { pathname } = new URL(path, window.location.origin)
-  const title = titleOf(client, pathname.slice(RUNTIME_BASE_PATH.length))
+  const title = titleOf(client, pathname)
   send({ type: "navigate", path, ...(title ? { title } : {}) })
   // What was open here would still be open when the person comes back. What
   // the page's address holds, such as an open record, stays, so the closing

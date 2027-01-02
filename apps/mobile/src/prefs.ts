@@ -10,6 +10,8 @@ type Prefs = {
   wrap?: boolean
   /** Whether what this person makes archives itself. */
   lifetime?: "durable" | "temporary"
+  /** The button at the bottom, beside the tab bar. The other is at the top. */
+  corner?: "create" | "search"
   /** Light or dark, whatever the phone is. */
   look?: "light" | "dark"
 }

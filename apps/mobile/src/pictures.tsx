@@ -102,11 +102,7 @@ export function SpaceIcon({
         },
       ]}
     >
-      <Icon
-        color={c.ink}
-        size={bare ? size : Math.round(size * 0.62)}
-        strokeWidth={1.8}
-      />
+      <Icon color={c.ink} size={bare ? size : Math.round(size * 0.62)} />
     </View>
   )
 }

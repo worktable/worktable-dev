@@ -2,6 +2,7 @@ import { noteRecent, readdressRecent } from "./recent"
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -29,10 +30,12 @@ import LinkIcon from "lucide-react-native/icons/link"
 import Maximize from "lucide-react-native/icons/maximize"
 import Minimize from "lucide-react-native/icons/minimize"
 import { WebView } from "react-native-webview"
+import { acts, type Act } from "./actions"
 import { Alert } from "./alert"
 import { device, download } from "./device"
 import { FilePreview } from "./FilePreview"
 import { Between, useEdges } from "./edges"
+import { ActionSheet } from "./Menu"
 import { useDimmedBar } from "./Notice"
 import { ScrollFade } from "./PageScroll"
 import { browser, openLink } from "./links"
@@ -45,36 +48,22 @@ import {
 } from "./model.ts"
 import { nameOf, toSpace, useDestination, type Nav } from "./navigation"
 import { useSpaces } from "./session"
+import { symbolOf } from "./symbols"
 import { openSettings, returnLink, start } from "./WebFrame"
 import {
   Action,
   Bar,
-  Choice,
+  docIcon,
   Empty,
   radius,
-  Sheet,
   layout as s,
   symbol,
   useColors,
-  type SFSymbol,
 } from "./ui"
 
 // Whether the server's pages know the app. The first page says, and the ones
 // after it can then open in the right shape at once.
 let knowsApp = true
-
-/** The web app's icons for a page's bar, by the name an iPhone has for each. */
-const symbols: Record<string, SFSymbol> = {
-  check: "checkmark",
-  download: "arrow.down.to.line",
-  "message-square-plus": "plus.bubble",
-  "message-square-text": "text.bubble",
-  pencil: "pencil",
-  plus: "plus",
-  "rotate-ccw": "arrow.counterclockwise",
-  "share-2": "square.and.arrow.up",
-  "square-pen": "square.and.pencil",
-}
 
 /**
  * Android stops the web engine when the last page closes, and starting it takes
@@ -110,11 +99,14 @@ export function WorktableView({
   origin,
   path,
   title: given,
+  created = false,
   foot,
 }: {
   origin: string
   path: string
   title?: string
+  /** It was just made, so it opens in its title with the keyboard up. */
+  created?: boolean
   /** Stays under the page. */
   foot?: ReactNode
 }) {
@@ -315,6 +307,13 @@ export function WorktableView({
   const run = (action: WebAction) => tell({ type: "action", id: action.id })
   const bar = !full && (embedded || !shown || error)
   const called = header?.title ?? title ?? (settings ? "Settings" : "Page")
+  // Something for the arrow to stand beside, while the page has the name.
+  const format = header?.format
+  const lead = useMemo(() => {
+    if (!format) return undefined
+    const Icon = docIcon(format, address.current)
+    return <Icon size={20} color={c.muted} />
+  }, [format, c])
   useLayoutEffect(() => {
     nav.setOptions({ headerShown: bar })
   }, [nav, bar])
@@ -322,6 +321,7 @@ export function WorktableView({
     <View style={s.fill}>
       <Bar
         title={called}
+        lead={lead}
         // Once is enough, and the page's own is the larger.
         bare={shown && !error && heading === called}
         back={back}
@@ -330,12 +330,11 @@ export function WorktableView({
             ? []
             : inBar.map((action) => {
                 const icon = symbol(action.icon)
-                const apple = symbols[action.icon ?? ""]
                 return {
                   label: action.label,
                   // An icon the phone doesn't have gives way to its words.
-                  icon: Platform.OS === "ios" && !apple ? undefined : icon,
-                  symbol: apple,
+                  icon:
+                    Platform.OS === "ios" && !symbolOf(icon) ? undefined : icon,
                   disabled: action.disabled || overlay,
                   onPress: () => run(action),
                 }
@@ -363,9 +362,15 @@ export function WorktableView({
             contentInsetAdjustmentBehavior="never"
             // An iPhone's own bar over the keyboard, on top of the page's tools.
             hideKeyboardAccessoryView
-            injectedJavaScriptBeforeContentLoaded={start(nonce, first, size)}
+            keyboardDisplayRequiresUserAction={!created}
+            injectedJavaScriptBeforeContentLoaded={start(
+              nonce,
+              first,
+              size,
+              created
+            )}
             injectedJavaScript={
-              start(nonce, first, size) +
+              start(nonce, first, size, created) +
               (settings && !embedded ? openSettings(settings[1]) : "")
             }
             onMessage={(event) => {
@@ -450,59 +455,39 @@ export function WorktableView({
         />
       )}
       {menu && (
-        <Sheet
+        <ActionSheet
           title={header?.title ?? title}
           sub={
             [!place && where, header?.status].filter(Boolean).join(" · ") ||
             undefined
           }
           close={() => setMenu(false)}
-        >
-          {place && (
-            <Choice
-              icon={FolderOpen}
-              label={where || place.title}
-              onPress={() => {
-                setMenu(false)
-                toSpace(nav, place, at.folder)
-              }}
-            />
+          of={acts<Act>(
+            place && {
+              icon: FolderOpen,
+              label: where || place.title,
+              run: () => toSpace(nav, place, at.folder),
+            },
+            link && {
+              icon: LinkIcon,
+              label: "Copy Link",
+              run: () => void setStringAsync(origin + address.current),
+            },
+            header?.format === "worktable.html" && {
+              icon: Maximize,
+              label: "Full Screen",
+              run: () => setFull(true),
+            },
+            ...inMenu.map((action) => ({
+              icon: action.checked ? Check : (symbol(action.icon) ?? Ellipsis),
+              label: action.label,
+              detail: action.detail,
+              danger: action.danger,
+              disabled: action.disabled,
+              run: () => run(action),
+            }))
           )}
-          {link && (
-            <Choice
-              icon={LinkIcon}
-              label="Copy Link"
-              onPress={() => {
-                setMenu(false)
-                void setStringAsync(origin + address.current)
-              }}
-            />
-          )}
-          {header?.format === "worktable.html" && (
-            <Choice
-              icon={Maximize}
-              label="Full Screen"
-              onPress={() => {
-                setMenu(false)
-                setFull(true)
-              }}
-            />
-          )}
-          {inMenu.map((action) => (
-            <Choice
-              key={action.id}
-              icon={action.checked ? Check : (symbol(action.icon) ?? Ellipsis)}
-              label={action.label}
-              detail={action.detail}
-              danger={action.danger}
-              disabled={action.disabled}
-              onPress={() => {
-                setMenu(false)
-                run(action)
-              }}
-            />
-          ))}
-        </Sheet>
+        />
       )}
       {full && (
         // Clear of a cutout, and faint enough to read through.

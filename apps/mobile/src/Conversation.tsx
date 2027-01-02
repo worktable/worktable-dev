@@ -14,6 +14,7 @@ import {
   Text,
   View,
 } from "react-native"
+import { growFrom } from "./anchor"
 import { Alert } from "./alert"
 import { useQueryClient } from "@tanstack/react-query"
 import { useIsFocused } from "@react-navigation/native"
@@ -69,7 +70,7 @@ import { CommentBox, type Commenting } from "./Commenting"
 import { Docked } from "./Docked"
 import { FailureSheet, MessageSheet } from "./MessageSheet"
 import { useThreadChanges } from "./thread-changes"
-import { KeyboardRoom, useBehind } from "./KeyboardRoom"
+import { KeyboardRoom, usualBar } from "./KeyboardRoom"
 import { NoBlur, ScrollFade } from "./PageScroll"
 import { useClosed, useQuestions } from "./questions"
 import { noteRecent } from "./recent"
@@ -117,7 +118,7 @@ function useWorking(turns: ThreadHeldTurn[] | undefined) {
 }
 
 type Menu =
-  | { kind: "details" }
+  | { kind: "details"; people?: boolean }
   | { kind: "message"; message: ThreadMessage }
   | { kind: "failure"; activity: ThreadActivity }
   | { kind: "unsent"; key: string }
@@ -136,7 +137,9 @@ export function ConversationView({
     { rowKey, arrived } = useSending()
   const focused = useIsFocused()
   const edges = useEdges()
-  const behind = useBehind()
+  const [bar, setBar] = useState(usualBar)
+  /** How much of the end of the list is behind what stands over it. */
+  const behind = bar + edges.bottom
   // Reading a thread acknowledges replies. An inactive screen should become
   // stale but must not fetch while another view covers it.
   const q = useRead<ThreadReadResult>(path, focused && !starting),
@@ -466,7 +469,7 @@ export function ConversationView({
     },
     follow,
     failure: (_, activity) => setMenu({ kind: "failure", activity }),
-    details: () => setMenu({ kind: "details" }),
+    details: () => setMenu({ kind: "details", people: true }),
     unsent: (job) => {
       Keyboard.dismiss()
       setMenu({ kind: "unsent", key: job.key })
@@ -511,7 +514,6 @@ export function ConversationView({
           !lost && {
             label: "Search This Thread",
             icon: SearchIcon,
-            symbol: "magnifyingglass",
             onPress: () => nav.push("Search", { thread: t }),
           },
       ]}
@@ -635,6 +637,7 @@ export function ConversationView({
       {heading}
       <View style={[s.fill, { backgroundColor: c.chat }]}>
         <KeyboardRoom
+          onBar={setBar}
           onHiddenChange={(hidden) => measure({ hidden })}
           list={
             !rows.length && !questions ? (
@@ -656,6 +659,8 @@ export function ConversationView({
                     if (message) annotate(about(message, text))
                   }}
                   more={(id) => {
+                    // The phone's own bar over the words, which is no view of ours.
+                    growFrom(undefined)
                     const message = messageOf(id)
                     if (message) actions.menu(message)
                   }}
@@ -844,6 +849,7 @@ export function ConversationView({
       </View>
       {menu?.kind === "details" && read && (
         <ThreadSheet
+          people={menu.people}
           t={t}
           path={path}
           read={read}

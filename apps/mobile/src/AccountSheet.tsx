@@ -2,13 +2,17 @@ import { useState } from "react"
 import { Platform, Text } from "react-native"
 import Constants from "expo-constants"
 import Bell from "lucide-react-native/icons/bell"
+import Clock from "lucide-react-native/icons/clock-3"
 import History from "lucide-react-native/icons/history"
 import Library from "lucide-react-native/icons/library"
 import Link2 from "lucide-react-native/icons/link-2"
 import LogOut from "lucide-react-native/icons/log-out"
+import PanelBottom from "lucide-react-native/icons/panel-bottom"
 import Settings from "lucide-react-native/icons/settings"
 import SunMoon from "lucide-react-native/icons/sun-moon"
 import { Actions, acts } from "./actions"
+import { useCorner } from "./corner"
+import { useStartTemporary } from "./creating"
 import type { Nav } from "./navigation"
 import {
   hasNotifications,
@@ -18,13 +22,16 @@ import {
   useLook,
 } from "./PhoneSettings"
 import { useSession } from "./session"
-import { layout as s, SectionTitle, Sheet, useColors } from "./ui"
+import { layout as s, Option, SectionTitle, Sheet, useColors } from "./ui"
 
 const inside = {
   notifications: "Notifications",
   look: "Appearance",
+  corner: "Bottom Button",
   links: "Open Links in Worktable",
 }
+
+const corners = { create: "Create", search: "Search" }
 
 /** Behind the Worktable's name: its other places, and this phone's settings. */
 export function AccountSheet({
@@ -41,6 +48,8 @@ export function AccountSheet({
   const [at, show] = useState<keyof typeof inside>()
   const back = () => show(undefined)
   const look = useLook()
+  const [corner, choose] = useCorner()
+  const [temporary, turn] = useStartTemporary()
   const web = (path: string, title: string) => () =>
     nav.push("Web", { path, title })
   return (
@@ -54,6 +63,18 @@ export function AccountSheet({
         <NotificationSettings />
       ) : at === "look" ? (
         <LookSettings done={back} />
+      ) : at === "corner" ? (
+        (["create", "search"] as const).map((which) => (
+          <Option
+            key={which}
+            label={corners[which]}
+            on={which === corner}
+            onPress={() => {
+              close()
+              choose(which)
+            }}
+          />
+        ))
       ) : at === "links" ? (
         <LinkSettings />
       ) : (
@@ -94,6 +115,20 @@ export function AccountSheet({
                 detail: look,
                 leads: true,
                 run: () => show("look"),
+              },
+              {
+                icon: PanelBottom,
+                label: inside.corner,
+                detail: corners[corner],
+                leads: true,
+                run: () => show("corner"),
+              },
+              {
+                icon: Clock,
+                label: "New Docs",
+                detail: temporary ? "Temporary" : "Kept",
+                leads: true,
+                run: turn,
               },
               Platform.OS === "android" && {
                 icon: Link2,

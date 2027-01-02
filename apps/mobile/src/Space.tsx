@@ -15,7 +15,6 @@ import FileText from "lucide-react-native/icons/file-text"
 import Folder from "lucide-react-native/icons/folder"
 import FolderOpen from "lucide-react-native/icons/folder-open"
 import Plus from "lucide-react-native/icons/plus"
-import SearchIcon from "lucide-react-native/icons/search"
 import SearchX from "lucide-react-native/icons/search-x"
 import type { HomeFeed } from "../../../packages/types/src/activity"
 import type {
@@ -48,6 +47,7 @@ import {
 } from "../../web/src/lib/space-files"
 import { nodeTime, type TreeNode } from "../../web/src/lib/tree"
 import { ArchivingLine } from "./Archiving"
+import { CornerButton, useTopAct } from "./corner"
 import { CreateSheet } from "./Create"
 import { DocSheet, useDocMenu } from "./DocSheet"
 import { Between, Edges, useEdges } from "./edges"
@@ -69,7 +69,6 @@ import { SwipeTabs } from "./SwipeTabs"
 import { Threads } from "./Threads"
 import {
   Bar,
-  CreateButton,
   docIcon,
   Empty,
   Find,
@@ -102,7 +101,7 @@ const rowsUnder = 6
 const foundRows = 50
 /** A folder this short is quicker to read than to search. */
 const findFrom = 8
-/** What Android's button to make something takes of the bottom of a page. */
+/** What Android's button takes of the bottom of a page. */
 const corner = 72
 
 type Pin = ResolvedStartHerePin & { picture?: string }
@@ -176,7 +175,6 @@ function LatestTab({ row, nav, contents, menu }: Place) {
     )
   return (
     <PageScroll
-      showsVerticalScrollIndicator={false}
       contentContainerStyle={listStyle}
       refreshControl={<Refresh {...pull} />}
     >
@@ -379,7 +377,7 @@ function RecordChips({
               },
             ]}
           >
-            <Database size={16} color={c.muted} strokeWidth={1.8} />
+            <Database size={16} color={c.muted} />
             <Text
               numberOfLines={1}
               style={[s.detail, { color: c.ink, flexShrink: 1 }]}
@@ -680,7 +678,9 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
   }, [documents, folder, settings])
   const composing = !folder && tab === "threads"
   const create = () => (composing ? nav.push("New", { space }) : show("create"))
-  // Android's button to make something stands over the corner of the page.
+  const search = () => nav.push("Search", { space, threads: composing })
+  const act = useTopAct(composing, { create, search })
+  // Android's button stands over the corner of the page.
   const android = Platform.OS === "android"
   const edges = useEdges()
   useClearance(android ? corner : 0)
@@ -695,27 +695,12 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
         lead={icon}
         title={folder ? title : row.title}
         acts={[
-          android &&
-            !folder &&
-            tab !== "files" && {
-              label: "Search This Space",
-              icon: SearchIcon,
-              onPress: () => nav.push("Search", { space, threads: composing }),
-            },
-          !android &&
-            (composing
-              ? {
-                  label: "New Thread",
-                  icon: Compose,
-                  symbol: "square.and.pencil",
-                  onPress: create,
-                }
-              : {
-                  label: "Create",
-                  icon: Plus,
-                  symbol: "plus",
-                  onPress: create,
-                }),
+          // An iPhone has no corner here, and Search is in the menu.
+          android
+            ? act
+            : composing
+              ? { label: "New Thread", icon: Compose, onPress: create }
+              : { label: "Create", icon: Plus, onPress: create },
         ]}
         menu={() => show(folder ? "folder" : "space")}
       />
@@ -749,7 +734,9 @@ export function Space({ route, navigation: nav }: Screen<"Space">) {
           />
         )}
       </Edges>
-      {android && <CreateButton thread={composing} onPress={create} />}
+      {android && (
+        <CornerButton threads={composing} create={create} search={search} />
+      )}
       {doc.sheet}
       {sheet === "space" && (
         <SpaceSheet row={row} nav={nav} close={hide} gone={leave} />

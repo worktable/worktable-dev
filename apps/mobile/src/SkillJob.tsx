@@ -235,7 +235,7 @@ function Change({
               backgroundColor: on ? c.primary : c.raised,
             }}
           >
-            {on && <Check size={15} strokeWidth={2.6} color={c.contrast} />}
+            {on && <Check size={15} strokeWidth={2.4} color={c.contrast} />}
           </View>
           <View style={s.fill}>
             <Text

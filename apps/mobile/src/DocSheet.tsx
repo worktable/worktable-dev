@@ -24,7 +24,7 @@ import {
   spaceDocumentIndex,
   type FolderOperation,
 } from "../../web/src/lib/space-document-tree"
-import { Actions, acts } from "./actions"
+import { acts } from "./actions"
 import { Alert } from "./alert"
 import { useHomePins } from "./arrange"
 import { dateOf } from "./dates"
@@ -39,6 +39,7 @@ import {
   type DocItem,
   type Moved,
 } from "./docs"
+import { ActionSheet, backToMenu } from "./Menu"
 import type { Row } from "./model"
 import { MoveForm } from "./MoveForm"
 import { NameForm } from "./Naming"
@@ -187,7 +188,7 @@ export function DocSheet({
     !folder
   ).data?.pins
   const noun = nounOf(item)
-  const back = () => show(undefined)
+  const back = backToMenu(() => show(undefined))
   if (view === "rename") {
     const name = titled(item) ? row.title : leaf(path)
     return (
@@ -258,107 +259,107 @@ export function DocSheet({
   const onHome = home.pinned(row)
   const here = !!pins?.some((pin) => pin.path === path)
   return (
-    <Sheet title={row.title} sub={row.detail || undefined} close={close}>
-      <Actions
-        close={close}
-        of={acts(
-          parent && { icon: FolderOpen, label: parent.name, run: parent.open },
-          searchSpace && {
-            icon: SearchIcon,
-            label: "Search This Space",
-            run: searchSpace,
+    <ActionSheet
+      title={row.title}
+      sub={row.detail || undefined}
+      close={close}
+      of={acts(
+        parent && { icon: FolderOpen, label: parent.name, run: parent.open },
+        searchSpace && {
+          icon: SearchIcon,
+          label: "Search This Space",
+          run: searchSpace,
+        },
+        {
+          icon: LinkIcon,
+          label: "Copy Link",
+          run: () => void setStringAsync(origin + row.path),
+        },
+        titled(item) && {
+          icon: Copy,
+          label: "Copy Markdown",
+          run: async () => {
+            try {
+              const { markdown } = await request<{ markdown: string }>(
+                origin,
+                docAt(spaceId, path) + "?format=markdown"
+              )
+              await setStringAsync(markdown)
+              notice("Copied as Markdown")
+            } catch {
+              Alert.alert("Couldn’t copy this Doc")
+            }
           },
-          {
-            icon: LinkIcon,
-            label: "Copy Link",
-            run: () => void setStringAsync(origin + row.path),
-          },
-          titled(item) && {
-            icon: Copy,
-            label: "Copy Markdown",
-            run: async () => {
-              try {
-                const { markdown } = await request<{ markdown: string }>(
-                  origin,
-                  docAt(spaceId, path) + "?format=markdown"
-                )
-                await setStringAsync(markdown)
-                notice("Copied as Markdown")
-              } catch {
-                Alert.alert("Couldn’t copy this Doc")
-              }
-            },
-          },
-          !archived &&
-            can("move") && {
-              icon: Pencil,
-              label: "Rename",
-              leads: true,
-              run: () => show("rename"),
-            },
-          !archived &&
-            can("move") && {
-              icon: FolderInput,
-              label: "Move",
-              leads: true,
-              run: () => show("move"),
-            },
-          !archived &&
-            !folder &&
-            home.available && {
-              icon: onHome ? PinOff : House,
-              label: onHome ? "Unpin From Home" : "Pin To Home",
-              detail: !onHome && home.full ? "Home is full" : undefined,
-              disabled: !onHome && home.full,
-              run: () => void home.toggle(row),
-            },
-          !archived &&
-            !folder &&
-            mine && {
-              icon: here ? PinOff : Pin,
-              label: here ? "Unpin From Space" : "Pin in Space",
-              detail:
-                !here && (pins?.length ?? 0) >= spacePinLimit
-                  ? "The Space is full"
-                  : undefined,
-              disabled: !pins || (!here && pins.length >= spacePinLimit),
-              run: () => void changes.pin(item, pins ?? []),
-            },
-          !archived &&
-            !folder &&
-            mine && {
-              icon: temporary ? Infinite : Clock,
-              label: temporary ? "Keep" : "Make Temporary",
-              detail:
-                temporary && summary.archiveOn
-                  ? "Archives " + dateOf(summary.archiveOn)
-                  : undefined,
-              disabled: !summary,
-              run: () => void changes.keep(item, temporary),
-            },
-          can("archive") &&
-            (archived
-              ? {
-                  icon: ArchiveRestore,
-                  label: "Restore",
-                  run: () => void changes.restore(item),
-                }
-              : {
-                  icon: Archive,
-                  label: "Archive",
-                  run: () =>
-                    void changes.archive(item).then((done) => done && gone?.()),
-                }),
-          can("delete") && {
-            icon: Trash,
-            label: "Delete",
-            danger: true,
+        },
+        !archived &&
+          can("move") && {
+            icon: Pencil,
+            label: "Rename",
             leads: true,
-            run: () => show("delete"),
-          }
-        )}
-      />
-    </Sheet>
+            run: () => show("rename"),
+          },
+        !archived &&
+          can("move") && {
+            icon: FolderInput,
+            label: "Move",
+            leads: true,
+            run: () => show("move"),
+          },
+        !archived &&
+          !folder &&
+          home.available && {
+            icon: onHome ? PinOff : House,
+            label: onHome ? "Unpin From Home" : "Pin To Home",
+            detail: !onHome && home.full ? "Home is full" : undefined,
+            disabled: !onHome && home.full,
+            run: () => void home.toggle(row),
+          },
+        !archived &&
+          !folder &&
+          mine && {
+            icon: here ? PinOff : Pin,
+            label: here ? "Unpin From Space" : "Pin in Space",
+            detail:
+              !here && (pins?.length ?? 0) >= spacePinLimit
+                ? "The Space is full"
+                : undefined,
+            disabled: !pins || (!here && pins.length >= spacePinLimit),
+            run: () => void changes.pin(item, pins ?? []),
+          },
+        !archived &&
+          !folder &&
+          mine && {
+            icon: temporary ? Infinite : Clock,
+            label: temporary ? "Keep" : "Make Temporary",
+            detail:
+              temporary && summary.archiveOn
+                ? "Archives " + dateOf(summary.archiveOn)
+                : undefined,
+            disabled: !summary,
+            run: () => void changes.keep(item, temporary),
+          },
+        can("archive") &&
+          (archived
+            ? {
+                icon: ArchiveRestore,
+                label: "Restore",
+                run: () => void changes.restore(item),
+              }
+            : {
+                icon: Archive,
+                label: "Archive",
+                run: () =>
+                  void changes.archive(item).then((done) => done && gone?.()),
+              }),
+        can("delete") && {
+          icon: Trash,
+          label: "Delete",
+          danger: true,
+          leads: true,
+          run: () => show("delete"),
+        }
+      )}
+    />
   )
 }
 

@@ -168,7 +168,6 @@ export function Home({
   return (
     <PageScroll
       ref={list}
-      showsVerticalScrollIndicator={false}
       contentContainerStyle={listStyle}
       refreshControl={<Refresh {...pull} />}
     >

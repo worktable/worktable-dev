@@ -4,10 +4,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
 } from "react"
-import { Animated, PanResponder, Pressable, Text, View } from "react-native"
+import {
+  Animated,
+  PanResponder,
+  Pressable,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from "react-native"
 import { Alert } from "./alert"
+import { growFrom } from "./anchor"
 import { selectionAsync } from "expo-haptics"
 import CircleAlert from "lucide-react-native/icons/circle-alert"
 import type {
@@ -273,8 +282,13 @@ export const MessageRow = memo(function MessageRow({
 }) {
   const c = useColors()
   const large = useLarge()
-  const menu = () => {
-    if (!commenting) actions.menu(m)
+  // Also given to what is inside the message, which would take the hold.
+  const all = useRef<ComponentRef<typeof View>>(null)
+  const menu = (event?: GestureResponderEvent) => {
+    if (commenting) return
+    // A hold is over its event by now, and is about all of the message.
+    growFrom(event?.currentTarget ?? all.current)
+    actions.menu(m)
   }
   // A header has the time already. Elsewhere it's a tap away.
   const headed = !mine && !grouped
@@ -327,6 +341,8 @@ export const MessageRow = memo(function MessageRow({
           {/* Large words need the width that the face would stand beside. */}
           {!mine && !large && (grouped ? <View style={{ width: 28 }} /> : face)}
           <View
+            ref={all}
+            collapsable={false}
             style={
               mine
                 ? {
@@ -506,7 +522,11 @@ export const OutgoingRow = memo(function OutgoingRow({
   )
   const failed = job.state === "failed"
   const { reply, files } = job.draft
-  const press = () => actions.unsent(job)
+  const all = useRef<ComponentRef<typeof View>>(null)
+  const press = (event?: GestureResponderEvent) => {
+    growFrom(event?.currentTarget ?? all.current)
+    actions.unsent(job)
+  }
   return (
     <Presence open enter={arrives}>
       {!!day && <Day label={day} first={first} />}
@@ -519,6 +539,7 @@ export const OutgoingRow = memo(function OutgoingRow({
         }}
       >
         <Pressable
+          ref={all}
           accessible={false}
           onPress={failed || slow ? press : undefined}
           onLongPress={press}

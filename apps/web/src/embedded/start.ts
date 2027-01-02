@@ -3,11 +3,12 @@
 
 import type { AnyRouter } from "@tanstack/react-router"
 import type { EmbeddedStart } from "@/lib/embedded"
+import { noteCreated } from "@/hooks/use-new-doc"
 import { onOpenSettings, settingsAgent } from "@/lib/settings-open"
 import { showTheme } from "@/lib/theme"
 import { runAction, offerPrint } from "./actions"
 import { receive, send } from "./bridge"
-import { takeNavigation } from "./navigation"
+import { documentAt, takeNavigation } from "./navigation"
 import { closeTopOverlay, trackOverlays } from "./overlays"
 
 let started = false
@@ -16,7 +17,7 @@ let started = false
 export function startEmbedded(router: AnyRouter): void {
   if (started) return
   started = true
-  const { theme, prints } =
+  const { theme, prints, created } =
     (window as Window & { __worktableApp?: Partial<EmbeddedStart> })
       .__worktableApp ?? {}
   if (theme === "light" || theme === "dark") showTheme(theme)
@@ -24,6 +25,8 @@ export function startEmbedded(router: AnyRouter): void {
     offerPrint()
     window.print = () => send({ type: "print" })
   }
+  const doc = created && documentAt(window.location.pathname)
+  if (doc) noteCreated(doc.spaceId, doc.path)
   trackOverlays()
   takeNavigation(router, router.options.context.queryClient)
   onOpenSettings((section) => {

@@ -1,8 +1,6 @@
 import {
-  createContext,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -13,62 +11,29 @@ import {
 import {
   Animated,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
   View,
 } from "react-native"
-import { useIsFocused, useNavigation } from "@react-navigation/native"
+import { useNavigation } from "@react-navigation/native"
 import { StatusBar } from "expo-status-bar"
 import type { LucideIcon } from "lucide-react-native"
 import Check from "lucide-react-native/icons/check"
-import ChevronLeft from "lucide-react-native/icons/chevron-left"
-import {
-  SafeAreaProvider,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context"
-import { Action, PressRow, TextField } from "./controls"
-import { Covered, useCover, useCovers } from "./covered"
-import { glassy } from "./Glass"
-import { layout, radius, useFit, useLarge } from "./layout"
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context"
+import { PressRow, TextField } from "./controls"
+import { useCover } from "./covered"
+import { layout, useFit, useLarge } from "./layout"
 import { ease, useStill } from "./motion"
 import { Notices } from "./Notice"
+import { anyWay, SheetShown, useCloseOnLeave } from "./over"
 import { useColors } from "./theme"
 
-/**
- * Android draws what is open over a screen on top of every other screen too, so
- * a notification that leads elsewhere has to close it.
- */
-function useCloseOnLeave(close: () => void) {
-  const here = useIsFocused()
-  const latest = useRef(close)
-  latest.current = close
-  useEffect(() => {
-    if (!here) latest.current()
-  }, [here])
-}
-/** The ways up a phone can be held. A Modal alone keeps an iPhone upright. */
-const anyWay: ComponentProps<typeof Modal>["supportedOrientations"] = [
-  "portrait",
-  "portrait-upside-down",
-  "landscape",
-]
-/**
- * An iPhone opens a picker from what is on top, and loses it if that is a sheet
- * on its way out. This is long enough for one to be gone.
- */
-export const sheetGone = () =>
-  new Promise<void>((done) =>
-    Platform.OS === "ios" ? setTimeout(done, 500) : done()
-  )
+export { Sheet } from "./Drawer"
+export { sheetGone } from "./over"
 
 /** An iPhone has no Back key, so a swipe from the edge goes back instead. */
 function useEdgeSwipe(close: () => void) {
@@ -185,7 +150,6 @@ export function useKeyboard(field: RefObject<Field | null>, on: boolean) {
   }, [on])
 }
 type Field = ComponentRef<typeof TextInput>
-const SheetShown = createContext(false)
 /** A sheet's first field, ready to type in once the sheet is up. */
 export function SheetField(props: ComponentProps<typeof TextInput>) {
   const c = useColors()
@@ -207,229 +171,6 @@ export function SheetField(props: ComponentProps<typeof TextInput>) {
   )
 }
 
-/** From iOS 26, a sheet stands clear of the edges. */
-const gap = glassy ? 8 : 0
-const corner = glassy ? 34 : Platform.OS === "android" ? 28 : radius.sheet
-/** As round as a phone with a round screen, so the space beside it is even. */
-const nested = 54
-
-/**
- * What comes up over a screen. One that leads on, such as from a menu to a name
- * to type, stays the same Sheet with other things in it, so it doesn't close
- * and open again.
- */
-export function Sheet({
-  title,
-  sub,
-  close,
-  back,
-  footer,
-  children,
-}: {
-  title?: string
-  /** A few words under the title, such as an address. */
-  sub?: string
-  close: () => void
-  /** To what led here, inside the same Sheet. */
-  back?: () => void
-  /** Stays in sight under what scrolls. */
-  footer?: ReactNode
-  children: ReactNode
-}) {
-  const c = useColors(),
-    insets = useSafeAreaInsets()
-  const round = glassy && insets.bottom ? nested : corner
-  useCloseOnLeave(close)
-  useCover()
-  const covers = useCovers()
-  const large = useLarge()
-  const fit = useFit()
-  const still = useStill()
-  const [shown, setShown] = useState(false)
-  // How far down it is: 0 when open, its own height when out of sight. The
-  // shade behind it follows, and stays where it is.
-  const { width, height: below } = useWindowDimensions()
-  const [y] = useState(() => new Animated.Value(below))
-  const [height, measure] = useState(0)
-  const ready = shown && height > 0
-  const settle = (toValue: number, done?: () => void) =>
-    Animated.timing(y, {
-      toValue,
-      duration: still ? 0 : 240,
-      easing: ease,
-      useNativeDriver: true,
-    }).start(({ finished }) => finished && done?.())
-  const [arrived, arrive] = useState(false)
-  const rise = () => settle(0, () => arrive(true))
-  const [opened, open] = useState(false)
-  if (ready && !opened) open(true)
-  useLayoutEffect(() => {
-    if (!opened) return
-    y.setValue(height + gap)
-    rise()
-    // Only as it opens: what it holds can change its height later.
-  }, [opened])
-  const leave = () => settle(height + gap, close)
-  const pull = (can: () => boolean) =>
-    PanResponder.create({
-      // A Modal takes every touch as it starts, unless something in it does.
-      // An iPhone doesn't scroll what is under a touch taken here.
-      onStartShouldSetPanResponder: can,
-      onMoveShouldSetPanResponder: (_, g) =>
-        can() && g.dy > 8 && g.dy > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => can() && y.setValue(Math.max(0, g.dy)),
-      onPanResponderRelease: (_, g) => {
-        if (can() && (g.dy > 70 || (g.dy > 8 && g.vy > 1))) leave()
-        else rise()
-      },
-      onPanResponderTerminate: rise,
-    }).panHandlers
-  // All of it can be pulled down, unless that scrolls it or is in a field.
-  const [room, setRoom] = useState(0)
-  const [needs, setNeeds] = useState(0)
-  const scrolls = needs > room + 1
-  const top = pull(() => !covers.current)
-  const rest = pull(() => !covers.current && !scrolls && !Keyboard.isVisible())
-  return (
-    <Modal
-      transparent
-      supportedOrientations={anyWay}
-      animationType="fade"
-      navigationBarTranslucent
-      onShow={() => setShown(true)}
-      onRequestClose={back ?? leave}
-      statusBarTranslucent
-    >
-      <KeyboardAvoidingView
-        behavior="padding"
-        style={{
-          flex: 1,
-          justifyContent: "flex-end",
-        }}
-      >
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              backgroundColor: c.backdrop,
-              opacity: y.interpolate({
-                inputRange: [0, height || below],
-                outputRange: [1, 0],
-                extrapolate: "clamp",
-              }),
-            },
-          ]}
-        >
-          <Pressable
-            accessibilityLabel="Close"
-            accessibilityRole="button"
-            onPress={leave}
-            style={layout.fill}
-          />
-        </Animated.View>
-        <Animated.View
-          {...rest}
-          onLayout={(event) => measure(event.nativeEvent.layout.height)}
-          style={{
-            transform: [{ translateY: y }],
-            // Clear of the camera, unless there is already space beside it.
-            paddingHorizontal: Math.max(
-              0,
-              Math.max(insets.left, insets.right) - Math.max(0, width - 640) / 2
-            ),
-            maxHeight: "85%",
-            // On a tablet, or a phone on its side, rows this long are far apart.
-            width: Math.min(640, width - 2 * gap),
-            alignSelf: "center",
-            backgroundColor: c.card,
-            borderTopLeftRadius: round,
-            borderTopRightRadius: round,
-            borderCurve: "continuous",
-            paddingBottom: Math.max(16, insets.bottom),
-            borderColor: c.line,
-            borderTopWidth: StyleSheet.hairlineWidth,
-            ...(glassy && {
-              marginBottom: gap,
-              paddingBottom: 16,
-              borderBottomLeftRadius: round,
-              borderBottomRightRadius: round,
-              borderWidth: StyleSheet.hairlineWidth,
-              // A row held down stays inside the corners.
-              overflow: "hidden",
-            }),
-          }}
-        >
-          <View {...top}>
-            <View
-              style={{
-                width: 38,
-                height: 4,
-                alignSelf: "center",
-                backgroundColor: c.edge,
-                borderRadius: 5,
-                marginTop: 9,
-                marginBottom: 10,
-              }}
-            />
-            {!!title && (
-              <View
-                style={[
-                  layout.row,
-                  layout.inset,
-                  { gap: 0, marginTop: 6, marginBottom: 10 },
-                  back && { paddingLeft: 4, marginTop: -4, marginBottom: 0 },
-                ]}
-              >
-                {back && (
-                  <Action
-                    compact
-                    icon={ChevronLeft}
-                    label="Back"
-                    onPress={back}
-                  />
-                )}
-                <View style={layout.fill}>
-                  <Text
-                    numberOfLines={large ? 3 : 2}
-                    maxFontSizeMultiplier={fit(title, 16, back ? 64 : 32)}
-                    accessibilityRole="header"
-                    style={[layout.title, { color: c.ink }]}
-                  >
-                    {title}
-                  </Text>
-                  {!!sub && (
-                    <Text
-                      numberOfLines={1}
-                      style={[layout.detail, { color: c.muted }]}
-                    >
-                      {sub}
-                    </Text>
-                  )}
-                </View>
-              </View>
-            )}
-          </View>
-          <ScrollView
-            style={{ flexGrow: 0 }}
-            keyboardShouldPersistTaps="handled"
-            scrollEnabled={scrolls}
-            onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
-            onContentSizeChange={(_, tall) => setNeeds(tall)}
-          >
-            {/* An iPhone's keyboard would not lift a sheet still on its way up. */}
-            <SheetShown value={Platform.OS === "ios" ? arrived : shown}>
-              <Covered value={covers}>{children}</Covered>
-            </SheetShown>
-          </ScrollView>
-          {footer && (
-            <View style={[layout.inset, { paddingTop: 10 }]}>{footer}</View>
-          )}
-        </Animated.View>
-        <Notices modal />
-      </KeyboardAvoidingView>
-    </Modal>
-  )
-}
 export function Choice({
   icon: Icon,
   label,
@@ -479,7 +220,7 @@ export function Choice({
       onPress={onPress}
       style={[layout.item, { gap: 14, opacity: disabled ? 0.45 : 1 }]}
     >
-      <Icon color={danger ? color : c.muted} size={22} strokeWidth={1.8} />
+      <Icon color={danger ? color : c.muted} size={22} />
       {large ? <View style={layout.fill}>{words}</View> : words}
     </PressRow>
   )
@@ -522,7 +263,7 @@ export function Option({
           </Text>
         )}
       </View>
-      {on && <Check size={20} color={c.focus} strokeWidth={2.2} />}
+      {on && <Check size={20} color={c.focus} strokeWidth={2.4} />}
     </PressRow>
   )
 }

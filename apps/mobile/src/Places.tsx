@@ -6,13 +6,15 @@ import {
 } from "@react-navigation/bottom-tabs"
 import { createNativeStackNavigator } from "@react-navigation/native-stack"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import { barOptions, CreateButton, tabs } from "./bars"
+import { barOptions } from "./bars"
+import { CornerButton } from "./corner"
 import { useTyping } from "./KeyboardRoom"
 import { layout } from "./layout"
 import { ease, useStill } from "./motion"
 import { useClearance } from "./Notice"
 import { ScreenFrame } from "./ScreenFrame"
-import { useReady, type Destinations, type PlacesProps } from "./tabs"
+import { TabIcon } from "./TabIcon"
+import { tabs, useReady, type Destinations, type PlacesProps } from "./tabs"
 import { useColors } from "./theme"
 
 const Tabs = createBottomTabNavigator<Destinations>()
@@ -27,9 +29,16 @@ const mark = { width: 54, height: 40 }
 
 /**
  * The places in the tab bar. On Android the bar floats at the bottom with
- * Create beside it. `Places.ios.tsx` has the iPhone's own.
+ * Create or Search beside it. `Places.ios.tsx` has the iPhone's own.
  */
-export function Places({ initial, waiting, create, again, page }: PlacesProps) {
+export function Places({
+  initial,
+  waiting,
+  create,
+  search,
+  again,
+  page,
+}: PlacesProps) {
   const { bottom } = useSafeAreaInsets()
   useClearance(tall + gap, true)
   return (
@@ -37,7 +46,12 @@ export function Places({ initial, waiting, create, again, page }: PlacesProps) {
       initialRouteName={initial}
       backBehavior="firstRoute"
       tabBar={(props) => (
-        <FloatingTabs {...props} waiting={waiting} create={create} />
+        <FloatingTabs
+          {...props}
+          waiting={waiting}
+          create={create}
+          search={search}
+        />
       )}
       screenOptions={{
         headerShown: false,
@@ -77,7 +91,8 @@ function FloatingTabs({
   navigation,
   waiting,
   create,
-}: BottomTabBarProps & Pick<PlacesProps, "waiting" | "create">) {
+  search,
+}: BottomTabBarProps & Pick<PlacesProps, "waiting" | "create" | "search">) {
   const c = useColors()
   const { bottom } = useSafeAreaInsets()
   const still = useStill()
@@ -133,7 +148,7 @@ function FloatingTabs({
           }}
         />
         {state.routes.map((route, index) => {
-          const [name, Icon] = tabs[index]!
+          const [name] = tabs[index]!
           const on = index === state.index
           const count = name === "Inbox" ? waiting : 0
           return (
@@ -154,11 +169,7 @@ function FloatingTabs({
               }}
               style={[layout.target, { width: slot, height: tall }]}
             >
-              <Icon
-                size={23}
-                color={on ? c.focus : c.muted}
-                strokeWidth={on ? 2.1 : 1.8}
-              />
+              <TabIcon name={name} color={on ? c.focus : c.muted + "b8"} />
               {!!count && (
                 <View
                   style={{
@@ -189,10 +200,11 @@ function FloatingTabs({
           )
         })}
       </View>
-      <CreateButton
+      <CornerButton
         beside
-        thread={open === "Threads"}
-        onPress={() => create(open)}
+        threads={open === "Threads"}
+        create={() => create(open)}
+        search={() => search(open)}
       />
     </View>
   )

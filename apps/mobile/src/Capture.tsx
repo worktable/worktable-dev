@@ -136,7 +136,6 @@ export function Capture({
             ? {
                 label: "Delete Note",
                 icon: Trash2,
-                symbol: "trash",
                 onPress: remove,
               }
             : {

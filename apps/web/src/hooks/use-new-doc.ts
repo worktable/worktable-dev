@@ -13,6 +13,12 @@ import { useNewDocumentLifetime } from "@/lib/lifetime"
 const justCreated = new Set<string>()
 const createdHere = new Set<string>()
 
+/** Starts the doc's page in its title, and names the doc after it. */
+export function noteCreated(spaceId: string, path: string): void {
+  justCreated.add(`${spaceId}\0${path}`)
+  createdHere.add(`${spaceId}\0${path}`)
+}
+
 /** Whether this tab just created the doc; true only the first time asked. */
 export function takeJustCreated(spaceId: string, path: string): boolean {
   return justCreated.delete(`${spaceId}\0${path}`)
@@ -45,8 +51,7 @@ export function useNewDocIn(onCreated?: () => void) {
           [{ type: "heading", props: { level: 1 }, content: [] }],
           lifetime
         )
-        justCreated.add(`${spaceId}\0${path}`)
-        createdHere.add(`${spaceId}\0${path}`)
+        noteCreated(spaceId, path)
         await Promise.all([
           queryClient.invalidateQueries({
             queryKey: docQueryKeys.docs(spaceId),

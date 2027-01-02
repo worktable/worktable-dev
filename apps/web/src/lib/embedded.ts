@@ -9,6 +9,8 @@ export interface EmbeddedStart {
   theme: "light" | "dark"
   /** Whether it can print the page. */
   prints?: boolean
+  /** The Doc on this page was just made there, and has no title yet. */
+  created?: boolean
 }
 
 /**

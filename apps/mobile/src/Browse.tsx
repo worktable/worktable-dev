@@ -1,10 +1,9 @@
 import { useState } from "react"
-import { Platform, View } from "react-native"
+import { View } from "react-native"
 import { useIsFocused } from "@react-navigation/native"
 import Plus from "lucide-react-native/icons/plus"
-import SearchIcon from "lucide-react-native/icons/search"
-import Compose from "lucide-react-native/icons/square-pen"
 import { AccountSheet } from "./AccountSheet"
+import { useTopAct } from "./corner"
 import { Pinned } from "./edges"
 import { Home } from "./Home"
 import { Inbox } from "./Inbox"
@@ -14,7 +13,7 @@ import { Notes } from "./Notes"
 import { homeFeed, useFresh, useSession } from "./session"
 import { Spaces } from "./Spaces"
 import { Threads } from "./Threads"
-import { Action, Bar, WorktableTile, type BarAct } from "./ui"
+import { Action, Bar, WorktableTile } from "./ui"
 
 const tile = <WorktableTile />
 
@@ -24,47 +23,32 @@ export function Browse({
   page,
   disconnect,
   create,
+  search,
 }: {
   /** Opens pages over all of the places. */
   nav: Nav
   page: Page
   disconnect: () => void
   create: (from: Exclude<Page, "Notes">) => void
+  search: (from: Exclude<Page, "Notes">) => void
 }) {
   const { workspace } = useSession()
   const [account, show] = useState(false)
   const focused = useIsFocused()
+  const act = useTopAct(page === "Threads", {
+    create: () => page !== "Notes" && create(page),
+    search: () => page !== "Notes" && search(page),
+  })
   // Spaces shows what happened in each of them too.
   useFresh(homeFeed, focused && (page === "Home" || page === "Spaces"))
   if (page === "Notes") return <OnlyNotes nav={nav} disconnect={disconnect} />
-  // Each phone has the other one of these in its tab bar.
-  const act: BarAct =
-    Platform.OS === "android"
-      ? {
-          label: "Search",
-          icon: SearchIcon,
-          onPress: () => nav.push("Search", { threads: page === "Threads" }),
-        }
-      : page === "Threads"
-        ? {
-            label: "New Thread",
-            icon: Compose,
-            symbol: "square.and.pencil",
-            onPress: () => create(page),
-          }
-        : {
-            label: "Create",
-            icon: Plus,
-            symbol: "plus",
-            onPress: () => create(page),
-          }
   return (
     <>
       <Bar
         root
         title={page === "Home" ? workspace.name : page}
         lead={page === "Home" ? tile : undefined}
-        onPress={page === "Home" ? () => show(true) : undefined}
+        menu={page === "Home" ? () => show(true) : undefined}
         acts={[act]}
       />
       {page === "Home" ? (

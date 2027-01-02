@@ -1,9 +1,8 @@
-import { useState } from "react"
-import { Text } from "react-native"
+import { useEffect, useState } from "react"
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native"
 import { getDocumentAsync } from "expo-document-picker"
 import { launchImageLibraryAsync } from "expo-image-picker"
 import AppWindow from "lucide-react-native/icons/app-window"
-import Clock from "lucide-react-native/icons/clock-3"
 import Database from "lucide-react-native/icons/database"
 import FileText from "lucide-react-native/icons/file-text"
 import Folder from "lucide-react-native/icons/folder"
@@ -20,16 +19,12 @@ import {
   sanitizeWidgetName,
   validateWidgetName,
 } from "../../web/src/lib/new-items"
-import { Actions, acts, type Act } from "./actions"
+import { acts, type Act, type AnyAct } from "./actions"
 import { Alert } from "./alert"
-import {
-  useCreate,
-  useStartTemporary,
-  type Made,
-  type Place,
-  type Upload,
-} from "./creating"
+import { useCreate, type Made, type Place, type Upload } from "./creating"
 import { leaf } from "./docs"
+import { Floating } from "./Glass"
+import { ActionSheet, backToMenu } from "./Menu"
 import { documentPath, type Row } from "./model"
 import { NameForm } from "./Naming"
 import type { Nav } from "./navigation"
@@ -45,11 +40,10 @@ import { useArrangement } from "./arrange"
 import { Icons } from "./Look"
 import { symbol } from "./pictures"
 import { Groups } from "./SpaceSheet"
-import { Choice, layout as s, Option, Sheet, useColors } from "./ui"
+import { Choice, layout as s, radius, Sheet, sheetGone, useColors } from "./ui"
 
-/** What can be made in a Space, and the words that go with it. */
+/** What is named before it is made, and the words that go with it. */
 const kinds = {
-  doc: { label: "Doc", icon: FileText, name: "Title", max: 200 },
   drawing: { label: "Drawing", icon: Pencil, name: "Name", max: 200 },
   html: {
     label: "HTML Doc",
@@ -69,12 +63,10 @@ const kinds = {
 >
 type Kind = keyof typeof kinds
 type From = "files" | "photos"
+/** What can be made, or brought, once it has a Space. */
+type Wanted = Kind | From | "doc"
 
 const wrong: Partial<Record<Kind, (name: string) => string | undefined>> = {
-  doc: (name) =>
-    /[\\/]/.test(name) || name === "." || name === ".."
-      ? "A title can’t have a slash in it."
-      : undefined,
   html: (name) =>
     /[/]/.test(name)
       ? "A name can’t have a slash in it."
@@ -124,35 +116,35 @@ export function CreateSheet({
   const saved = useRead<Workspace>("workspace").data ?? workspace
   const spaces = useSpaces()
   const create = useCreate()
-  const [temporary, turn] = useStartTemporary()
-  const [wants, want] = useState<Kind | From>()
+  const [wants, want] = useState<Wanted>()
   const [space, pick] = useState(here)
   // A new Space, and which part of it is being chosen.
   const [part, turnTo] = useState<"name" | "icon" | "group">()
   const [draft, setDraft] = useState<SpaceDraft>({ name: "", icon: "folder" })
   const [sending, send] = useState<{ index: number; count: number }>()
 
-  async function send_(from: From, row: Row) {
+  async function bring(from: From, row: Row) {
     const at = { space: row.spaceId!, folder }
     let files: Upload[]
     try {
+      await sheetGone()
       files = await choose(from)
     } catch {
+      close()
       return Alert.alert("Couldn’t open the selected file")
     }
-    if (!files.length) return
+    if (!files.length) return close()
     const count = files.length
     const { paths, problem } = await create.files(at, files, (index) =>
       send({ index, count })
     )
-    send(undefined)
+    close()
     if (problem)
       Alert.alert(
         problem,
         paths.length ? `Uploaded ${paths.length} of ${count} files.` : undefined
       )
     if (!paths.length) return
-    close()
     if (count === 1)
       nav.push("Web", {
         path: documentPath(at.space, paths[0]),
@@ -160,12 +152,19 @@ export function CreateSheet({
       })
     else if (!problem) notice(`${paths.length} files uploaded`)
   }
+  async function write(row: Row) {
+    const made = await create.doc({ space: row.spaceId!, folder })
+    close()
+    if (made.problem !== undefined) return Alert.alert(made.problem)
+    nav.push("Web", { path: made.path, title: made.title, created: true })
+  }
   /** Goes on with what was chosen, now that it has a Space. */
-  const go = (what: Kind | From, row?: Row) => {
+  const go = (what: Wanted, row?: Row) => {
     want(what)
     if (!row) return
     pick(row)
-    if (what === "files" || what === "photos") void send_(what, row)
+    if (what === "files" || what === "photos") void bring(what, row)
+    else if (what === "doc") void write(row)
   }
 
   if (sending)
@@ -190,7 +189,11 @@ export function CreateSheet({
           part === "icon" ? "Icon" : part === "group" ? "Group" : "New Space"
         }
         close={close}
-        back={() => turnTo(part === "name" ? undefined : "name")}
+        back={
+          part === "name"
+            ? backToMenu(() => turnTo(undefined))
+            : () => turnTo("name")
+        }
       >
         {part === "icon" ? (
           <Icons
@@ -222,7 +225,11 @@ export function CreateSheet({
     )
   if (wants && !space)
     return (
-      <Sheet title="Choose a Space" close={close} back={() => want(undefined)}>
+      <Sheet
+        title="Choose a Space"
+        close={close}
+        back={backToMenu(() => want(undefined))}
+      >
         <SpaceChoices editable pick={(row) => go(wants, row)} />
       </Sheet>
     )
@@ -235,10 +242,10 @@ export function CreateSheet({
         title={"New " + label}
         sub={"In " + (folder ? title : space.title)}
         close={close}
-        back={() => {
+        back={backToMenu(() => {
           want(undefined)
           pick(here)
-        }}
+        })}
       >
         <NameForm
           label={ask}
@@ -256,6 +263,8 @@ export function CreateSheet({
       </Sheet>
     )
   }
+  // The phone's own picker is open, or a Doc is on its way.
+  if (wants) return <Waiting />
   const canMake = here
     ? !here.readOnly
     : spaces.rows.some((row) => !row.readOnly)
@@ -265,55 +274,82 @@ export function CreateSheet({
     leads: true,
     run: () => go(kind, here),
   })
+  const add: AnyAct | false = canMake && {
+    icon: UploadIcon,
+    label: "Upload",
+    of: [
+      {
+        icon: Image,
+        label: "Photos",
+        leads: true,
+        run: () => go("photos", here),
+      },
+      {
+        icon: FileText,
+        label: "Files",
+        leads: true,
+        run: () => go("files", here),
+      },
+    ],
+  }
   return (
-    <Sheet title={title} close={close}>
-      <Actions
-        close={close}
-        of={acts(
-          {
-            icon: SquarePen,
-            label: "Thread",
-            run: () => nav.push("New", { space: here?.spaceId }),
-          },
-          canMake && item("doc"),
-          canMake && saved.storageVersion === 2 && item("drawing"),
-          canMake && item("html"),
-          canMake && {
-            icon: Image,
-            label: "Upload Photo",
-            leads: true,
-            run: () => go("photos", here),
-          },
-          canMake && {
-            icon: UploadIcon,
-            label: "Upload File",
-            leads: true,
-            run: () => go("files", here),
-          },
-          canMake && !folder && item("collection"),
-          !here && {
-            icon: FolderPlus,
-            label: "Space",
-            leads: true,
-            run: () => turnTo("name"),
-          },
-          !here && {
-            icon: StickyNote,
-            label: "Private Note",
-            run: () => nav.push("Capture", { item: null }),
-          }
-        )}
-      />
-      {canMake && (
-        <Option
-          leading={<Clock color={c.muted} size={22} strokeWidth={1.8} />}
-          label="Start as Temporary"
-          on={temporary}
-          onPress={turn}
-        />
+    <ActionSheet
+      title={here ? title : undefined}
+      close={close}
+      big={acts<AnyAct>(
+        !here && {
+          icon: StickyNote,
+          label: "Note",
+          run: () => nav.push("Capture", { item: null }),
+        },
+        {
+          icon: SquarePen,
+          label: "Thread",
+          run: () => nav.push("New", { space: here?.spaceId }),
+        },
+        canMake && {
+          icon: FileText,
+          label: "Doc",
+          leads: true,
+          run: () => go("doc", here),
+        },
+        !!here && add
       )}
-    </Sheet>
+      of={acts<AnyAct>(
+        !here && add,
+        canMake && saved.storageVersion === 2 && item("drawing"),
+        canMake && item("html"),
+        canMake && !folder && item("collection"),
+        !here && {
+          icon: FolderPlus,
+          label: "Space",
+          leads: true,
+          run: () => turnTo("name"),
+        }
+      )}
+    />
   )
+}
+
+/** Shows that something is on its way, once that takes longer than a moment. */
+function Waiting() {
+  const c = useColors()
+  const [long, wait] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => wait(true), 700)
+    return () => clearTimeout(timer)
+  }, [])
+  return long ? (
+    <View
+      accessibilityLabel="Loading"
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, s.center]}
+    >
+      <Floating style={{ borderRadius: radius.card, padding: 18 }}>
+        <ActivityIndicator color={c.focus} />
+      </Floating>
+    </View>
+  ) : null
 }
 
 type SpaceDraft = { name: string; icon: string; group?: string }

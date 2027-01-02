@@ -1,7 +1,15 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react"
 import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import {
+  Animated,
   Platform,
   Pressable,
+  StyleSheet,
   Text,
   useWindowDimensions,
   View,
@@ -11,43 +19,25 @@ import type {
   NativeStackNavigationOptions,
   NativeStackNavigationProp,
 } from "@react-navigation/native-stack"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
 import type { LucideIcon } from "lucide-react-native"
 import ArrowLeft from "lucide-react-native/icons/arrow-left"
 import ChevronDown from "lucide-react-native/icons/chevron-down"
 import ChevronLeft from "lucide-react-native/icons/chevron-left"
-import Ellipsis from "lucide-react-native/icons/ellipsis"
-import EllipsisVertical from "lucide-react-native/icons/ellipsis-vertical"
-import House from "lucide-react-native/icons/house"
-import Inbox from "lucide-react-native/icons/inbox"
-import Layers from "lucide-react-native/icons/layers"
-import MessagesSquare from "lucide-react-native/icons/messages-square"
-import Plus from "lucide-react-native/icons/plus"
-import Compose from "lucide-react-native/icons/square-pen"
 import X from "lucide-react-native/icons/x"
-import { Action, keyFinish } from "./controls"
+import { growFrom } from "./anchor"
+import { Action } from "./controls"
 import { Floating, FloatingButton } from "./Glass"
 import { layout } from "./layout"
-import type { Page } from "./model.ts"
+import { ease, useStill } from "./motion"
+import { symbolOf, type HeaderButton } from "./symbols"
 import { font, useColors } from "./theme"
-
-type HeaderItem = ReturnType<
-  NonNullable<NativeStackNavigationOptions["unstable_headerRightItems"]>
->[number]
-type HeaderButton = Extract<HeaderItem, { type: "button" }>
-/** An icon by the name Apple gives it. */
-export type SFSymbol = Extract<
-  NonNullable<HeaderButton["icon"]>,
-  { type: "sfSymbol" }
->["name"]
+import { useTop, useTopState, type Top } from "./top"
 
 /** Something to press at the end of a screen's bar. */
 export type BarAct = {
   label: string
   /** Without one, the bar shows its words. */
   icon?: LucideIcon
-  /** The same icon on an iPhone. */
-  symbol?: SFSymbol
   /** What the page is for, such as Save. */
   main?: boolean
   disabled?: boolean
@@ -87,56 +77,45 @@ export function Bar({
   bare = false,
   root = false,
   lead,
-  onPress,
+  menu,
   back,
   note,
   acts = [],
-  menu,
   color,
 }: {
   title: string
   /** Leaves the name out, for as long as the page shows it. */
   bare?: boolean
-  /** One of the places in the tab bar: its name is large, where Back would be. */
+  /**
+   * One of the places in the tab bar: its name is large, where Back would be.
+   * Its tabs or filters take the name's place once the page has scrolled.
+   */
   root?: boolean
   /** Before the name, such as a Space's icon. Keep it between draws. */
   lead?: ReactNode
-  /** What pressing the name opens. Only a place has this. */
-  onPress?: () => void
+  /** What can be done here. It opens from the name, which has an arrow then. */
+  menu?: () => void
   /** Instead of going back at once. */
   back?: () => void
   /** A few words at the end, such as how far along someone is. */
   note?: string
   acts?: (BarAct | false | undefined)[]
-  /** Everything else that can be done here. */
-  menu?: () => void
   /** The page's own, where it isn't the usual paper. */
   color?: string
 }) {
   const c = useColors()
   const nav = useNavigation<NativeStackNavigationProp<Record<string, object>>>()
-  const all = [
-    ...acts.filter((act): act is BarAct => !!act),
-    ...(menu
-      ? [
-          {
-            label: "More",
-            icon: Platform.OS === "ios" ? Ellipsis : EllipsisVertical,
-            symbol: "ellipsis" as const,
-            onPress: menu,
-          },
-        ]
-      : []),
-  ]
+  const top = useTop()
+  const all = acts.filter((act): act is BarAct => !!act)
   // The bar is told when what it shows changes, not each time the page draws.
-  const latest = useRef({ all, back, onPress })
-  latest.current = { all, back, onPress }
+  const latest = useRef({ all, back, menu })
+  latest.current = { all, back, menu }
   const look = JSON.stringify([
     !!back,
-    !!onPress,
-    all.map(({ label, symbol, main, disabled }) => [
+    !!menu,
+    all.map(({ label, icon, main, disabled }) => [
       label,
-      symbol,
+      symbolOf(icon),
       main,
       disabled,
     ]),
@@ -146,12 +125,14 @@ export function Bar({
     const goBack = latest.current.back && (() => latest.current.back?.())
     const press = (at: number) => () => latest.current.all[at]?.onPress()
     const words = (
-      <Name
+      <Words
         title={title}
+        bare={bare}
         root={root}
         lead={lead}
+        top={root ? top : undefined}
         beside={latest.current.all.length}
-        onPress={latest.current.onPress && (() => latest.current.onPress?.())}
+        menu={latest.current.menu && (() => latest.current.menu?.())}
       />
     )
     const small = !!note && (
@@ -162,33 +143,35 @@ export function Bar({
         {note}
       </Text>
     )
-    // Android makes its own larger with the phone's text, past its bar.
-    const custom = root || !!lead || !ios
     nav.setOptions({
       ...barOptions(c),
       ...(color && {
         headerStyle: { backgroundColor: ios ? "transparent" : color },
       }),
       title,
-      headerTitle: bare || (root && ios) ? "" : custom ? () => words : title,
-      headerBackVisible: goBack || root || !ios ? false : undefined,
+      // Android makes its own larger with the phone's text, past its bar. An
+      // iPhone centers its own, which leaves a long name half of the room.
+      headerTitle: ios ? "" : () => words,
+      headerBackVisible: ios && !goBack && !root,
       unstable_headerLeftItems: !ios
         ? undefined
-        : root
-          ? () => [
-              { type: "custom", element: words, hidesSharedBackground: true },
-            ]
-          : goBack
-            ? () => [
-                {
-                  type: "button",
-                  label: "Back",
-                  accessibilityLabel: "Back",
-                  icon: { type: "sfSymbol", name: "chevron.backward" },
-                  onPress: goBack,
-                },
-              ]
-            : undefined,
+        : () => [
+            ...(goBack
+              ? [
+                  {
+                    type: "button" as const,
+                    label: "Back",
+                    accessibilityLabel: "Back",
+                    icon: {
+                      type: "sfSymbol" as const,
+                      name: "chevron.backward" as const,
+                    },
+                    onPress: goBack,
+                  },
+                ]
+              : []),
+            { type: "custom", element: words, hidesSharedBackground: true },
+          ],
       headerLeft:
         // Android leaves another gap after its own arrow than after one that is
         // the page's, so each page draws it.
@@ -217,22 +200,28 @@ export function Bar({
                 ]
               : []),
             ...latest.current.all.map(
-              ({ label, symbol, main, disabled }, at): HeaderButton => ({
-                type: "button",
-                label,
-                accessibilityLabel: label,
-                icon: symbol && { type: "sfSymbol", name: symbol },
-                variant: main && !disabled ? "prominent" : "plain",
-                tintColor: main ? c.primary : c.ink,
-                labelStyle: {
-                  fontFamily: font.strong,
-                  fontSize: 16,
-                  // Apple's own is too faint to read on this paper.
-                  ...(disabled && { color: c.muted }),
-                },
-                disabled,
-                onPress: press(at),
-              })
+              ({ label, icon, main, disabled }, at): HeaderButton => {
+                const symbol = symbolOf(icon)
+                return {
+                  type: "button",
+                  label,
+                  accessibilityLabel: label,
+                  icon: symbol && { type: "sfSymbol", name: symbol },
+                  variant: main && !disabled ? "prominent" : "plain",
+                  tintColor: main ? c.primary : c.ink,
+                  labelStyle: {
+                    fontFamily: font.strong,
+                    fontSize: 16,
+                    // Apple's own is too faint to read on this paper.
+                    ...(disabled && { color: c.muted }),
+                  },
+                  disabled,
+                  onPress: () => {
+                    growFrom("bar")
+                    press(at)()
+                  },
+                }
+              }
             ),
           ],
       headerRight:
@@ -259,34 +248,129 @@ export function Bar({
               </View>
             ),
     })
-  }, [nav, c, title, bare, root, lead, note, color, look])
+  }, [nav, c, title, bare, root, lead, note, color, look, top])
   return null
 }
 
-/** A screen's name, where it is more than words. */
+type WordsProps = {
+  title: string
+  bare: boolean
+  root: boolean
+  lead?: ReactNode
+  /** Where a place's page says that something takes the name's place. */
+  top?: Top
+  /** How many buttons it shares the bar with. */
+  beside: number
+  menu?: () => void
+}
+
+/** What a bar says: a name, or what took its place as the page scrolled. */
+function Words({ top, ...name }: WordsProps) {
+  return top ? <Trading top={top} {...name} /> : <Name {...name} />
+}
+
+/** From 0 to 1 and back, as something comes and goes. */
+function useShown(on: boolean) {
+  const still = useStill()
+  const [shown] = useState(() => new Animated.Value(on ? 1 : 0))
+  useEffect(() => {
+    Animated.timing(shown, {
+      toValue: on ? 1 : 0,
+      duration: still ? 0 : 180,
+      easing: ease,
+      useNativeDriver: true,
+    }).start()
+  }, [shown, on, still])
+  return shown
+}
+
+function Trading({ top, ...name }: WordsProps & { top: Top }) {
+  const { width } = useWindowDimensions()
+  const { past, row } = useTopState(top)
+  const up = past && !!row
+  const shown = useShown(up)
+  if (!row) return <Name {...name} />
+  return (
+    <View
+      style={{
+        // The edges, the buttons and the gaps between them.
+        width: width - 36 - 46 * name.beside,
+        height: 44,
+        justifyContent: "center",
+      }}
+    >
+      <Animated.View
+        pointerEvents={up ? "none" : "auto"}
+        accessibilityElementsHidden={up}
+        importantForAccessibility={up ? "no-hide-descendants" : "auto"}
+        style={{
+          opacity: shown.interpolate({
+            inputRange: [0, 0.6],
+            outputRange: [1, 0],
+            extrapolate: "clamp",
+          }),
+          transform: [
+            {
+              translateY: shown.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, -10],
+              }),
+            },
+          ],
+        }}
+      >
+        <Name {...name} />
+      </Animated.View>
+      <Animated.View
+        pointerEvents={up ? "box-none" : "none"}
+        accessibilityElementsHidden={!up}
+        importantForAccessibility={up ? "auto" : "no-hide-descendants"}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            justifyContent: "center",
+            opacity: shown,
+            transform: [
+              {
+                translateY: shown.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [16, 0],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        {row}
+      </Animated.View>
+    </View>
+  )
+}
+
+/** A screen's name, with an arrow after it when there is a menu behind it. */
 function Name({
   title,
+  bare,
   root,
   lead,
   beside,
-  onPress,
-}: {
-  title: string
-  root: boolean
-  lead?: ReactNode
-  /** How many buttons it shares the bar with. */
-  beside: number
-  onPress?: () => void
-}) {
+  menu,
+}: Omit<WordsProps, "top">) {
   const c = useColors()
   const { width } = useWindowDimensions()
   const large = root && !lead
+  const shown = useShown(!bare)
+  if (bare && !menu) return null
   return (
     <Pressable
-      disabled={!onPress}
-      onPress={onPress}
-      accessibilityRole={onPress ? "button" : "header"}
-      accessibilityLabel={onPress ? title + ", Menu" : undefined}
+      disabled={!menu}
+      onPress={(event) => {
+        growFrom(event.currentTarget)
+        menu?.()
+      }}
+      hitSlop={6}
+      accessibilityRole={menu ? "button" : "header"}
+      accessibilityLabel={menu ? title + ", Menu" : undefined}
       style={({ pressed }) => [
         layout.row,
         {
@@ -302,23 +386,27 @@ function Name({
       ]}
     >
       {lead}
-      <Text
-        numberOfLines={1}
-        // An iPhone's own doesn't grow at all.
-        maxFontSizeMultiplier={large ? 1.2 : Platform.OS === "ios" ? 1.15 : 1.4}
-        style={[
-          large ? layout.display : layout.heading,
-          // As large as Android's own.
-          Platform.OS === "android" &&
-            !root && { fontSize: 20, lineHeight: 28, letterSpacing: 0 },
-          { color: c.ink, flexShrink: 1 },
-        ]}
-      >
-        {title}
-      </Text>
-      {onPress && (
-        <View style={{ marginLeft: -4 }}>
-          <ChevronDown size={16} color={c.muted} />
+      {!bare && (
+        <Animated.Text
+          numberOfLines={1}
+          // An iPhone's own doesn't grow at all.
+          maxFontSizeMultiplier={
+            large ? 1.2 : Platform.OS === "ios" ? 1.15 : 1.4
+          }
+          style={[
+            large ? layout.display : layout.heading,
+            // As large as Android's own.
+            Platform.OS === "android" &&
+              !root && { fontSize: 20, lineHeight: 28, letterSpacing: 0 },
+            { color: c.ink, flexShrink: 1, opacity: shown },
+          ]}
+        >
+          {title}
+        </Animated.Text>
+      )}
+      {menu && (
+        <View style={{ marginLeft: -3 }}>
+          <ChevronDown size={18} color={c.muted} />
         </View>
       )}
     </Pressable>
@@ -413,54 +501,5 @@ export function ViewerTop({
         right
       )}
     </View>
-  )
-}
-
-export const tabs: [
-  Exclude<Page, "Notes">,
-  LucideIcon,
-  SFSymbol,
-  /** The one that is open. */
-  SFSymbol,
-][] = [
-  ["Home", House, "house", "house.fill"],
-  ["Inbox", Inbox, "tray", "tray.fill"],
-  [
-    "Threads",
-    MessagesSquare,
-    "bubble.left.and.bubble.right",
-    "bubble.left.and.bubble.right.fill",
-  ],
-  ["Spaces", Layers, "square.stack", "square.stack.fill"],
-]
-
-/** Android's button to make something, over the corner a thumb reaches. */
-export function CreateButton({
-  onPress,
-  thread = false,
-  beside = false,
-}: {
-  onPress: () => void
-  thread?: boolean
-  /** It stands next to the tab bar, and not alone in the corner. */
-  beside?: boolean
-}) {
-  const c = useColors()
-  const { bottom } = useSafeAreaInsets()
-  const Icon = thread ? Compose : Plus
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={thread ? "New Thread" : "Create"}
-      onPress={onPress}
-      style={({ pressed }) => [
-        layout.target,
-        { width: 56, height: 56, borderRadius: 18, elevation: 4 },
-        !beside && { position: "absolute", bottom: 16 + bottom, right: 16 },
-        keyFinish(c.key, pressed),
-      ]}
-    >
-      <Icon size={24} color={c.contrast} />
-    </Pressable>
   )
 }

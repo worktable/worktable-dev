@@ -5,12 +5,13 @@ import Clock from "lucide-react-native/icons/clock-3"
 import Pencil from "lucide-react-native/icons/pencil"
 import Send from "lucide-react-native/icons/send"
 import Trash from "lucide-react-native/icons/trash-2"
-import { Actions, acts } from "./actions"
+import { acts } from "./actions"
+import { ActionSheet } from "./Menu"
 import { useRestoreDraft } from "./drafts"
 import { readable } from "./message"
 import { notice } from "./Notice"
 import { held, useSending, type Job } from "./sending"
-import { layout as s, PressRow, radius, Sheet, useColors } from "./ui"
+import { layout as s, PressRow, radius, useColors } from "./ui"
 
 /** What a message says in one line, files and links included. */
 export function summary({ draft }: Job) {
@@ -50,18 +51,17 @@ export function UnsentSheet({
   gone?: () => void
   close: () => void
 }) {
-  const c = useColors()
   const { outbox } = useSending()
   const edit = useEditJob()
   const waits = held(job)
   const failed = job.state === "failed"
   const still = job.state !== "sending"
   return (
-    <Sheet
+    <ActionSheet
       title={summary(job)}
       sub={
         failed
-          ? "Not Sent"
+          ? job.error || "Not Sent"
           : !still
             ? "Sending"
             : waits
@@ -69,46 +69,36 @@ export function UnsentSheet({
               : "Waiting to Send"
       }
       close={close}
-    >
-      {!!job.error && (
-        <Text style={[s.body, s.inset, { color: c.muted, marginBottom: 6 }]}>
-          {job.error}
-        </Text>
-      )}
-      <Actions
-        close={close}
-        of={acts(
-          still && {
-            icon: Send,
-            label: waits ? "Send Now" : failed ? "Send Again" : "Try Now",
-            run: () =>
-              waits ? outbox.release(job.key) : outbox.retry(job.key),
-          },
-          // One that may have reached the server can't be changed any more.
-          still &&
-            !job.tried &&
-            !job.answers && {
-              icon: Pencil,
-              label: "Edit",
-              run: () => {
-                if (edit(job, path)) edited()
-              },
-            },
-          still && {
-            icon: Trash,
-            label: "Delete",
-            danger: true,
+      of={acts(
+        still && {
+          icon: Send,
+          label: waits ? "Send Now" : failed ? "Send Again" : "Try Now",
+          run: () => (waits ? outbox.release(job.key) : outbox.retry(job.key)),
+        },
+        // One that may have reached the server can't be changed any more.
+        still &&
+          !job.tried &&
+          !job.answers && {
+            icon: Pencil,
+            label: "Edit",
             run: () => {
-              const taken = outbox.remove(job.key)
-              if (!taken) return
-              // Its files stay until the next tidy, so it can come back whole.
-              notice("Deleted", () => outbox.restore(taken))
-              gone?.()
+              if (edit(job, path)) edited()
             },
-          }
-        )}
-      />
-    </Sheet>
+          },
+        still && {
+          icon: Trash,
+          label: "Delete",
+          danger: true,
+          run: () => {
+            const taken = outbox.remove(job.key)
+            if (!taken) return
+            // Its files stay until the next tidy, so it can come back whole.
+            notice("Deleted", () => outbox.restore(taken))
+            gone?.()
+          },
+        }
+      )}
+    />
   )
 }
 

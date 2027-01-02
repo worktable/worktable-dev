@@ -1,4 +1,6 @@
 # Worktable
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-worktable-worktable-dev-6f75b35a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-worktable-worktable-dev-6f75b35a)
+
 
 Worktable is an open-source workspace where you and your agents create and
 revise documents, drawings, structured records, and interactive tools. Connect
